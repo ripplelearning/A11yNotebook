@@ -317,15 +317,218 @@ export function sanitizeHtmlFragment(
       // library, but the checkbox must still toggle in the browser, so
       // the reader can check and uncheck tasks in the exported copy. A
       // disabled checkbox is announced as unavailable by screen readers
-      // and cannot be operated at all.
+      // and cannot be operated at all. The label wrapping happens in
+      // renderExportTaskControls below, once the item's text is known.
       output += `<input type="checkbox" aria-label="Checklist item" ${
         safeAttributes.get('data-a11y-task-complete') === 'true' ? 'checked ' : ''
       }>`;
     }
   }
+  // The checkbox is emitted before its item's text is seen, so the
+  // label association cannot happen in the single pass above: this
+  // export-only pass wraps each checkbox in a <label> with its text
+  // and marks the item so the standalone document hides its bullet.
+  // Imports and captures never set renderTaskControls, so they are
+  // untouched.
+  if (options.renderTaskControls) return renderExportTaskControls(output);
   return output;
 }
 
+/** Block-level tags end a task item's label run: the label wraps the checkbox and the item's leading inline text (or the leading paragraph's contents for loose lists), never a nested list, table, or other block. */
+const TASK_LABEL_BLOCK_TAGS = new Set([
+  'article',
+  'blockquote',
+  'div',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'main',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'ul',
+]);
+
+function parseTag(raw: string): { closing: boolean; tag: string; attrs: Array<[string, string]> } | null {
+  const match = /^<\s*(\/?)\s*([a-z][\w:-]*)/i.exec(raw);
+  if (!match) return null;
+  return { closing: Boolean(match[1]), tag: match[2].toLowerCase(), attrs: attributes(raw) };
+}
+
+/**
+ * Index just past the close tag matching the element that opens at
+ * `from` (whose open tag already ended), or -1 when it never closes.
+ * Nested elements with the same tag name deepen the count. The input
+ * here is already-sanitized output, so there are no raw-text elements
+ * or comments to skip.
+ */
+function findMatchingClose(source: string, from: number, tag: string): number {
+  let depth = 1;
+  let cursor = from;
+  while (cursor < source.length) {
+    const start = source.indexOf('<', cursor);
+    if (start < 0) return -1;
+    const end = readTag(source, start);
+    if (end < 0) return -1;
+    const parsed = parseTag(source.slice(start, end));
+    cursor = end;
+    if (!parsed || parsed.tag !== tag) continue;
+    if (parsed.closing) {
+      depth -= 1;
+      if (depth === 0) return end;
+    } else depth += 1;
+  }
+  return -1;
+}
+
+function isExportTaskItem(parsed: { attrs: Array<[string, string]> }): boolean {
+  const byName = new Map(parsed.attrs);
+  return (
+    /^[\w-]{8,80}$/.test(byName.get('data-a11y-task-id') ?? '') &&
+    ['true', 'false'].includes(byName.get('data-a11y-task-complete') ?? '')
+  );
+}
+
+function withTaskListClass(openTag: string): string {
+  const classMatch = /\bclass="([^"]*)"/i.exec(openTag);
+  if (classMatch) {
+    const classes = classMatch[1].split(/\s+/).filter(Boolean);
+    if (!classes.includes('task-list-item')) classes.push('task-list-item');
+    return openTag.replace(classMatch[0], `class="${classes.join(' ')}"`);
+  }
+  return openTag.replace(/>$/, ' class="task-list-item">');
+}
+
+/** The checkbox the sanitizer emitted first inside a task item, if any. */
+function takeExportCheckbox(inner: string): { checked: boolean; rest: string } | null {
+  if (!inner.startsWith('<')) return null;
+  const end = readTag(inner, 0);
+  if (end < 0) return null;
+  const parsed = parseTag(inner.slice(0, end));
+  if (!parsed || parsed.closing || parsed.tag !== 'input') return null;
+  if (parsed.attrs.find(([name]) => name === 'type')?.[1] !== 'checkbox') return null;
+  return {
+    checked: parsed.attrs.some(([name]) => name === 'checked'),
+    rest: inner.slice(end),
+  };
+}
+
+/**
+ * Split a task item's content (after its checkbox) into the leading
+ * run the label wraps and the rest. A loose list's leading paragraph
+ * contributes its contents, and the label sits inside that paragraph;
+ * otherwise the run is the text and inline elements up to the first
+ * block-level tag. The paragraph's own open tag is kept, so any of its
+ * attributes survive.
+ */
+function splitTaskLabelRun(rest: string): { run: string; after: string; paragraphOpen: string | null } {
+  if (rest.startsWith('<')) {
+    const firstEnd = readTag(rest, 0);
+    if (firstEnd >= 0) {
+      const first = parseTag(rest.slice(0, firstEnd));
+      if (first && !first.closing && first.tag === 'p') {
+        const close = findMatchingClose(rest, firstEnd, 'p');
+        const innerEnd = close < 0 ? rest.length : close - '</p>'.length;
+        return {
+          run: rest.slice(firstEnd, innerEnd),
+          after: close < 0 ? '' : rest.slice(close),
+          paragraphOpen: rest.slice(0, firstEnd),
+        };
+      }
+    }
+  }
+  let cursor = 0;
+  while (cursor < rest.length) {
+    const start = rest.indexOf('<', cursor);
+    if (start < 0) return { run: rest, after: '', paragraphOpen: null };
+    const end = readTag(rest, start);
+    if (end < 0) return { run: rest, after: '', paragraphOpen: null };
+    const parsed = parseTag(rest.slice(start, end));
+    if (!parsed) {
+      cursor = end;
+      continue;
+    }
+    if (TASK_LABEL_BLOCK_TAGS.has(parsed.tag))
+      return { run: rest.slice(0, start), after: rest.slice(start), paragraphOpen: null };
+    cursor = end;
+  }
+  return { run: rest, after: '', paragraphOpen: null };
+}
+
+/** Visible text of a label run, for deciding whether it can name the checkbox. */
+function taskLabelText(run: string): string {
+  return run.replace(/<[^>]*>/g, '').trim();
+}
+
+function renderExportTaskItem(openTag: string, inner: string): string {
+  const checkbox = takeExportCheckbox(inner);
+  if (!checkbox) return `${openTag}${renderExportTaskControls(inner)}</li>`;
+  const { run, after, paragraphOpen } = splitTaskLabelRun(checkbox.rest);
+  const text = taskLabelText(run);
+  const input = `<input type="checkbox"${checkbox.checked ? ' checked' : ''}${
+    text ? '' : ' aria-label="Checklist item"'
+  }>`;
+  if (!text) {
+    // An empty task has no text to label with: keep the generic name
+    // the sanitizer gave the checkbox, and leave the item unlabelled
+    // rather than wrapping an empty label around it.
+    return `${withTaskListClass(openTag)}${input}${renderExportTaskControls(checkbox.rest)}</li>`;
+  }
+  const labelled = paragraphOpen
+    ? `${paragraphOpen}<label>${input}${run}</label></p>${renderExportTaskControls(after)}`
+    : `<label>${input}${run}</label>${renderExportTaskControls(after)}`;
+  return `${withTaskListClass(openTag)}${labelled}</li>`;
+}
+
+/**
+ * Export-only task-list pass over already-sanitized HTML: each task
+ * item's checkbox is wrapped in a <label> with the item's text (so a
+ * screen reader announces the task, not "checklist item"), and the
+ * item is marked task-list-item so the standalone document's style
+ * hides its bullet. Nested task items are handled by recursing into
+ * the remainder after each item's label run.
+ */
+export function renderExportTaskControls(fragment: string): string {
+  let output = '';
+  let cursor = 0;
+  while (cursor < fragment.length) {
+    const start = fragment.indexOf('<', cursor);
+    if (start < 0) {
+      output += fragment.slice(cursor);
+      break;
+    }
+    output += fragment.slice(cursor, start);
+    const end = readTag(fragment, start);
+    if (end < 0) {
+      output += fragment.slice(start);
+      break;
+    }
+    const raw = fragment.slice(start, end);
+    cursor = end;
+    const parsed = parseTag(raw);
+    if (!parsed || parsed.closing || parsed.tag !== 'li' || !isExportTaskItem(parsed)) {
+      output += raw;
+      continue;
+    }
+    const close = findMatchingClose(fragment, end, 'li');
+    const inner = fragment.slice(end, close < 0 ? fragment.length : close - '</li>'.length);
+    output += renderExportTaskItem(raw, inner);
+    cursor = close < 0 ? fragment.length : close;
+  }
+  return output;
+}
+
+/** Hides bullets on exported task items; nothing else in the document uses this class. */
+const TASK_LIST_STYLE = 'li.task-list-item{list-style:none}';
+/** SHA-256 of TASK_LIST_STYLE, so the policy below admits exactly this style block and no other inline style. */
+const TASK_LIST_STYLE_HASH = '1pHkVPtncw7F6yhOKdTSir5nZbAuUGObGXBfxw3zNFs=';
+
 export function standaloneHtml(title: string, fragment: string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"><title>${escapeText(title)}</title></head><body>${fragment}</body></html>\n`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-${TASK_LIST_STYLE_HASH}'; img-src data:; base-uri 'none'; form-action 'none'"><title>${escapeText(title)}</title><style>${TASK_LIST_STYLE}</style></head><body>${fragment}</body></html>\n`;
 }

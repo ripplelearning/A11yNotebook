@@ -79,6 +79,36 @@ describe('note format conversion', () => {
     expect(checkboxes[1].checked).toBe(false);
   });
 
+  it('labels exported Markdown task lines with their text and hides their bullets', () => {
+    // 1.9.28 retest item 13, Tristen's exact checklist: the exported
+    // checkboxes must read as their task text, not "checklist item",
+    // and task items must not carry bullets.
+    const converted = convertNoteContent(
+      '- [ ] Another task1\n- [ ] Another Task2',
+      'markdown',
+      'html',
+      'Notes/Tasks.html',
+    );
+    const exported = sanitizeHtmlFragment(converted, { renderTaskControls: true });
+    const template = document.createElement('template');
+    template.innerHTML = exported;
+    const checkboxes = Array.from(template.content.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes).toHaveLength(2);
+    for (const [index, text] of ['Another task1', 'Another Task2'].entries()) {
+      const checkbox = checkboxes[index];
+      // The wrapping label is the programmatic association: the
+      // checkbox's name is the task text, with no generic aria-label.
+      expect(checkbox.getAttribute('aria-label')).toBeNull();
+      expect(checkbox.closest('label')?.textContent).toBe(text);
+      expect(checkbox.closest('li')?.classList.contains('task-list-item')).toBe(true);
+    }
+    // Clicking the label text toggles the checkbox in the browser.
+    const firstLabel = checkboxes[0].closest('label');
+    expect(firstLabel).not.toBeNull();
+    firstLabel!.click();
+    expect(checkboxes[0].checked).toBe(true);
+  });
+
   it('normalizes MM/DD/YYYY task dates to YYYY-MM-DD storage on conversion', () => {
     const html = convertNoteContent(
       '- [x] Read chapter due:10/05/2026 remind:10/05/2026 09:30 priority:high',
