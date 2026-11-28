@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sanitizeHtmlFragment, standaloneHtml } from '../electron/vault/html-sanitize';
 import { canonicalTempDir, dismissTutorial, launchApp } from './helpers';
