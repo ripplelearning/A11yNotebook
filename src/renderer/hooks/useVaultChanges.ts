@@ -15,6 +15,17 @@ export function useVaultChanges(
    * undo resurrect pre-reload content over the reloaded content.
    */
   onContentReplaced?: (path: string) => void,
+  /**
+   * Notes with a save in flight, keyed by path. The watcher reports
+   * the app's own writes as external changes, and a save's write
+   * lands on disk before note.saved catches up — so while a save for
+   * a note is in flight, a disk check must not judge that note: its
+   * own write would read as an outside edit. The in-flight save's
+   * baseline check in the main process is the arbiter instead: if it
+   * fails, its catch re-runs the disk check once the save has
+   * settled, so a genuine outside edit still surfaces.
+   */
+  pendingSavesRef?: { readonly current: ReadonlyMap<string, unknown> },
 ) {
   const notesRef = useRef(notes);
   const rootRef = useRef(vault?.path);
@@ -56,6 +67,13 @@ export function useVaultChanges(
           entries.some((entry) => entry.path === relative || (entry.children && exists(entry.children, relative)));
         for (const snapshot of [...notesRef.current]) {
           if (notePath && snapshot.path !== notePath) continue;
+          // A save for this note is in flight: the disk may already
+          // hold the app's own write while saved still holds the old
+          // baseline, so judging it now would read the app's own
+          // write as an outside edit. The save settles the question
+          // — its baseline check rejects a genuine outside edit, and
+          // its catch re-runs this check once it has settled.
+          if (pendingSavesRef?.current.has(snapshot.path)) continue;
           let disk: string | null;
           try {
             disk = exists(latest.entries, snapshot.path) ? await bridge.readNote(snapshot.path) : null;
@@ -98,7 +116,7 @@ export function useVaultChanges(
         }
       }
     },
-    [announce, setNotes, setVault],
+    [announce, setNotes, setVault, pendingSavesRef],
   );
   const clearAllConflicts = useCallback(() => setConflicts([]), []);
 
