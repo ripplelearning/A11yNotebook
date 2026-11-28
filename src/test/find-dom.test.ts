@@ -3,6 +3,7 @@ import {
   captureDocumentSelection,
   findDomMatches,
   focusReaderSearchBox,
+  headingAtElement,
   renderedHeadingAtSelection,
   restoreDocumentSelection,
   selectDomMatch,
@@ -242,6 +243,25 @@ describe('find-dom', () => {
     const found = renderedHeadingAtSelection(root);
     expect(found.hasPosition).toBe(true);
     expect(found.heading).toBe(setup);
+    root.remove();
+  });
+
+  it('finds the heading at or before a focused element', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<h1>Title</h1><p>Intro text.</p><h2>Setup</h2><p>Details <a href="#">here</a>.</p>';
+    document.body.appendChild(root);
+    const link = root.querySelector('a')!;
+    expect(headingAtElement(root, link)?.textContent).toBe('Setup');
+    expect(headingAtElement(root, root.querySelector('h2')!)?.textContent).toBe('Setup');
+    root.remove();
+  });
+
+  it('returns no heading for an element before the first heading', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<p>Lead text.</p><h1>Title</h1>';
+    document.body.appendChild(root);
+    expect(headingAtElement(root, root.querySelector('p')!)).toBeNull();
+    expect(headingAtElement(root, root)).toBeNull();
     root.remove();
   });
 
