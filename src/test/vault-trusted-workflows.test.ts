@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { lstat, mkdir, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -217,5 +217,61 @@ describe('trusted creation and import workflows', () => {
       }),
     ).rejects.toThrow('Locked');
     expect(await service.getProvenance('Legacy.md')).toBe('unknown');
+  });
+});
+
+describe('one unreadable note does not break task listing (Area F, 1.9.28 retest)', () => {
+  // A cloud placeholder or corrupt file the app cannot read: on this
+  // machine a mode-000 file is unreadable to the test worker. Where the
+  // runner can still read it (root), the strict absence assertions are
+  // skipped — the listing and creation assertions still hold either way.
+  const makeUnreadable = async (relative: string) => {
+    const absolute = path.join(root, relative);
+    await chmod(absolute, 0o000);
+    try {
+      await readFile(absolute);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const restore = async (relative: string) => chmod(path.join(root, relative), 0o600);
+
+  it('lists tasks from readable notes when another note cannot be read', async () => {
+    await service.createFolder('Research');
+    await service.createNote('Research/Guide.md', '# Guide\n\n- [ ] Good task\n');
+    await service.createNote('Research/Broken.md', '# Broken\n\n- [ ] Broken task\n');
+    const unreadable = await makeUnreadable('Research/Broken.md');
+    try {
+      const tasks = await service.getTasks();
+      expect(tasks.some((task) => task.text === 'Good task')).toBe(true);
+      if (unreadable) expect(tasks.some((task) => task.text === 'Broken task')).toBe(false);
+    } finally {
+      await restore('Research/Broken.md');
+    }
+  });
+
+  it('creates a task in Tasks and lists it when another note cannot be read', async () => {
+    await service.createFolder('Research');
+    await service.createNote('Research/Guide.md', '# Guide\n\nArchive guide.\n');
+    await service.createNote('Research/Broken.md', '# Broken\n\n- [ ] Broken task\n');
+    const unreadable = await makeUnreadable('Research/Broken.md');
+    try {
+      await service.createFolder('Tasks');
+      const created = await service.createTask({ notebookPath: 'Tasks', text: 'Review the guide' });
+      const fresh = created.find((task) => task.text === 'Review the guide');
+      expect(fresh).toBeDefined();
+      expect(fresh?.path.startsWith('Tasks/')).toBe(true);
+      if (unreadable) expect(created.some((task) => task.text === 'Broken task')).toBe(false);
+      const vault = await service.getVault();
+      expect(vault.entries.find((entry) => entry.path === 'Tasks')).toBeDefined();
+      expect(
+        vault.entries
+          .find((entry) => entry.path === 'Research')
+          ?.children?.some((entry) => entry.path === 'Research/Tasks'),
+      ).toBe(false);
+    } finally {
+      await restore('Research/Broken.md');
+    }
   });
 });

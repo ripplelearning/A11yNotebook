@@ -2152,7 +2152,17 @@ export function createVaultService(
     collect((await getVault()).entries);
     const taskGroups = await Promise.all(
       notes.map(async (notePath) => {
-        const content = await readNote(notePath);
+        // One unreadable note (a cloud placeholder, a corrupt file)
+        // must not break task listing for the whole library — or task
+        // creation, which returns this list. Its tasks simply do not
+        // contribute until the note can be read again, like the
+        // reminder collection and the front-matter index already do.
+        let content: string;
+        try {
+          content = await readNote(notePath);
+        } catch {
+          return [];
+        }
         return path.extname(notePath).toLowerCase() === '.html'
           ? parseHtmlTasks(content, notePath)
           : parseMarkdownTasks(content, notePath);
@@ -2289,7 +2299,17 @@ export function createVaultService(
     const notes: Array<{ path: string; content: string }> = [];
     const collect = async (entries: VaultEntry[]) => {
       for (const entry of entries) {
-        if (entry.kind === 'note') notes.push({ path: entry.path, content: await readNote(entry.path) });
+        // One unreadable note (a cloud placeholder, a corrupt file)
+        // must not break the link index for the whole library, any
+        // more than it breaks task listing.
+        if (entry.kind === 'note') {
+          try {
+            notes.push({ path: entry.path, content: await readNote(entry.path) });
+          } catch {
+            // Skipped: its links simply do not contribute until the
+            // note can be read again.
+          }
+        }
         if (entry.children) await collect(entry.children);
       }
     };
