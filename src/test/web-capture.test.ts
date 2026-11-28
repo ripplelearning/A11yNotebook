@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { request, type RequestOptions } from 'node:https';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureWebPage, htmlToMarkdown, validateCaptureUrl } from '../../electron/vault/web-capture';
+import { captureWebPage, htmlToMarkdown, replaceImagesWithDescriptions, validateCaptureUrl } from '../../electron/vault/web-capture';
 import { sanitizeHtmlFragment } from '../../electron/vault/html-sanitize';
 
 const { lookup } = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ vi.mock('node:https', () => ({ request: vi.fn() }));
 
 beforeEach(() => vi.clearAllMocks());
 
-async function beginCapture() {
+async function beginCapture(captureOptions?: { downloadImages?: boolean }) {
   const outgoing = Object.assign(new EventEmitter(), {
     end: vi.fn(),
     destroy: vi.fn((error: Error) => {
@@ -24,7 +24,7 @@ async function beginCapture() {
     }),
   });
   vi.mocked(request).mockReturnValue(outgoing as unknown as ClientRequest);
-  const result = captureWebPage('https://example.org/article');
+  const result = captureWebPage('https://example.org/article', 'Web Assets/image-a1b2c3d4-', captureOptions);
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
   const [options, callback] = vi.mocked(request).mock.calls[0] as unknown as [
     RequestOptions,
@@ -45,13 +45,13 @@ describe('web capture conversion and URL validation', () => {
     const output = htmlToMarkdown(
       html,
       'https://example.org/page',
-      new Map([['https://example.org/photo.png', 'Attachments/Capture-1/image-1.png']]),
+      new Map([['https://example.org/photo.png', 'Web Assets/image-a1b2c3d4-1.png']]),
     );
     expect(output).toContain('# Research');
     expect(output).toContain('**bold** & useful page &lt;safe&gt;.');
     expect(output).toContain('&lt;safe&gt;');
     expect(output).toContain('[Read source](https://example.org/source)');
-    expect(output).toContain('![Photo](Attachments/Capture-1/image-1.png)');
+    expect(output).toContain('![Photo](Web Assets/image-a1b2c3d4-1.png)');
     expect(output).not.toContain('steal');
     expect(output).not.toContain('remote.example');
     expect(
@@ -215,5 +215,158 @@ describe('web capture conversion and URL validation', () => {
 
   it('accepts a public IPv6 literal', () => {
     expect(validateCaptureUrl('https://[2606:4700:4700::1111]/')).toBe('https://[2606:4700:4700::1111]/');
+  });
+
+  describe('headings stay semantic in real-world article markup', () => {
+    const page = 'https://www.xda-developers.com/article';
+    const headingsOf = (html: string, options?: { describeImages?: boolean }) =>
+      htmlToMarkdown(html, page, new Map(), options)
+        .split('\n')
+        .filter((line) => /^#{1,6} /.test(line));
+
+    it('keeps a heading wrapped in a link as a heading', () => {
+      const headings = headingsOf('<h2><a href="#pdf-editing">PDF editing</a></h2><p>Body.</p>');
+      expect(headings).toHaveLength(1);
+      expect(headings[0].startsWith('## ')).toBe(true);
+      expect(headings[0]).toContain('PDF editing');
+    });
+
+    it('does not lose a heading after a self-closing svg icon', () => {
+      // Regression: the old strip regex read `<svg ... />` as an opener
+      // and deleted everything up to the next `</svg>` — the article
+      // heading in between vanished entirely.
+      const headings = headingsOf(
+        '<p>Intro.</p><svg viewBox="0 0 24 24" aria-hidden="true" /><h2>PDF editing</h2><p>Body.</p><svg><path d="M1"/></svg>',
+      );
+      expect(headings).toContain('## PDF editing');
+    });
+
+    it('keeps a heading after an unclosed anchor', () => {
+      // Regression: an unclosed `<a>` swallowed the heading into link
+      // text. A link spanning block content is malformed markup: the
+      // blocks survive and the link is dropped.
+      const headings = headingsOf(
+        '<header><a href="https://example.org/share">Share<p>promo</p><h2>PDF editing</h2><p>Body.</p></header><a href="https://example.org/x">after</a>',
+      );
+      expect(headings).toContain('## PDF editing');
+    });
+
+    it('keeps a heading whose open tag has `>` inside a quoted attribute', () => {
+      const headings = headingsOf('<h2 data-note="a > b">PDF editing</h2><p>Body.</p>');
+      expect(headings).toContain('## PDF editing');
+    });
+
+    it('keeps a heading with a line break and an empty anchor on one line', () => {
+      const headings = headingsOf('<h2><a id="pdf-editing"></a>PDF<br>editing</h2><p>Body.</p>');
+      expect(headings).toContain('## PDF editing');
+    });
+
+    it('keeps a heading after an unclosed nav element', () => {
+      const headings = headingsOf('<nav><a href="/x">Menu<h2>PDF editing</h2><p>Body.</p>');
+      expect(headings).toContain('## PDF editing');
+    });
+
+    it('keeps an unclosed heading as a heading line', () => {
+      const headings = headingsOf('<h2>PDF editing<p>Body.</p>');
+      // The open tag alone still starts a `## ` line, as the old
+      // converter did; the paragraph text follows on that line because
+      // the heading never closes.
+      expect(headings).toHaveLength(1);
+      expect(headings[0].startsWith('## PDF editing')).toBe(true);
+    });
+
+    it('keeps bullets for list items without close tags', () => {
+      const output = htmlToMarkdown('<ul><li>One<li>Two</ul>', page);
+      expect(output).toContain('- One');
+      expect(output).toContain('- Two');
+    });
+
+    it('keeps product-card headings and section headings together', () => {
+      const headings = headingsOf(
+        '<div class="card"><h5>iLovePDF</h5><p>A popular platform.</p></div><h2>File conversion</h2><p>Body.</p>',
+      );
+      expect(headings).toEqual(['##### iLovePDF', '## File conversion']);
+    });
+  });
+
+  describe('captures that download no images', () => {
+    it('describes images as text in Markdown, from alt text or the file name', () => {
+      const output = htmlToMarkdown(
+        '<p>Before.</p><img src="/chart.png" alt="Quarterly sales chart"><img src="/photos/hero-1234.png"><p>After.</p>',
+        'https://example.org/page',
+        new Map(),
+        { describeImages: true },
+      );
+      expect(output).toContain('[Image: Quarterly sales chart]');
+      expect(output).toContain('[Image: hero-1234.png]');
+      expect(output).toContain('Before.');
+      expect(output).toContain('After.');
+    });
+
+    it('still links downloaded images when descriptions are off', () => {
+      const output = htmlToMarkdown(
+        '<img src="/chart.png" alt="Quarterly sales chart">',
+        'https://example.org/page',
+        new Map([['https://example.org/chart.png', 'Web Assets/image-a1b2c3d4-1.png']]),
+      );
+      expect(output).toContain('![Quarterly sales chart](Web Assets/image-a1b2c3d4-1.png)');
+    });
+
+    it('replaces images with descriptions in HTML instead of downloading them', () => {
+      expect(
+        replaceImagesWithDescriptions(
+          '<p>Before.</p><img src="/chart.png" alt="Quarterly sales chart"><img src="/photos/hero-1234.png"><p>After.</p>',
+          'https://example.org/page',
+        ),
+      ).toBe('<p>Before.</p>[Image: Quarterly sales chart][Image: hero-1234.png]<p>After.</p>');
+    });
+
+    it('describes images in both saved forms and fetches no image', async () => {
+      const { result, response, outgoing } = await beginCapture({ downloadImages: false });
+      response.emit(
+        'data',
+        Buffer.from(
+          '<title>Research</title><h1>Research</h1><img src="https://example.org/chart.png" alt="Quarterly sales chart"><img src="https://example.org/photos/hero-1234.png">',
+        ),
+      );
+      response.emit('end');
+      outgoing.emit('close');
+      const settled = await result;
+      expect(settled.images).toEqual([]);
+      expect(settled.omittedImages).toBe(0);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(settled.markdown).toContain('[Image: Quarterly sales chart]');
+      expect(settled.markdown).toContain('[Image: hero-1234.png]');
+      expect(settled.html).toContain('Quarterly sales chart');
+      expect(settled.html).toContain('hero-1234.png');
+      expect(settled.html).not.toContain('<img');
+    });
+
+    it('names downloaded image references after the Web Assets folder and capture', async () => {
+      const { result, response, outgoing } = await beginCapture();
+      response.emit(
+        'data',
+        Buffer.from('<title>Research</title><h1>Research</h1><img src="https://example.org/photo.png" alt="Photo">'),
+      );
+      response.emit('end');
+      outgoing.emit('close');
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      const [, imageCallback] = vi.mocked(request).mock.calls[1] as unknown as [
+        RequestOptions,
+        (response: IncomingMessage) => void,
+      ];
+      const imageResponse = Object.assign(new EventEmitter(), {
+        statusCode: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+      imageCallback(imageResponse as unknown as IncomingMessage);
+      imageResponse.emit('data', Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      imageResponse.emit('end');
+      outgoing.emit('close');
+      const capture = await result;
+      expect(capture.images).toHaveLength(1);
+      expect(capture.markdown).toContain('![Photo](Web Assets/image-a1b2c3d4-1.png)');
+      expect(capture.html).toContain('src="Web Assets/image-a1b2c3d4-1.png"');
+    });
   });
 });

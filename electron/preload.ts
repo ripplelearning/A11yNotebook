@@ -374,7 +374,8 @@ const bridge: NotebookBridge = {
     saveCredential: (id, username, password) =>
       ipcRenderer.invoke(CHANNELS.vaultCredentialsSave, id, username, password),
     deleteCredential: (id) => ipcRenderer.invoke(CHANNELS.vaultCredentialsDelete, id),
-    captureWeb: (url, notebookPath, format) => ipcRenderer.invoke(CHANNELS.vaultCaptureWeb, url, notebookPath, format),
+    captureWeb: (url, notebookPath, format, downloadImages) =>
+      ipcRenderer.invoke(CHANNELS.vaultCaptureWeb, url, notebookPath, format, downloadImages),
     exportNote: (relativePath, format, content, protectedConsent) =>
       ipcRenderer.invoke(CHANNELS.vaultExportNote, relativePath, format, content, protectedConsent),
     onSecurityLocked: (callback) => subscribe<boolean>(CHANNELS.vaultSecurityLocked, () => callback()),

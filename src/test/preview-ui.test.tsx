@@ -52,7 +52,20 @@ describe('safe preview rendering and image insertion', () => {
     fireEvent.change(screen.getByLabelText('HTTPS page URL'), { target: { value: 'https://example.org/' } });
     fireEvent.change(screen.getByLabelText('Output format'), { target: { value: 'html' } });
     fireEvent.click(screen.getByRole('button', { name: 'Capture page' }));
-    await waitFor(() => expect(onCapture).toHaveBeenCalledWith('https://example.org/', '', 'html'));
+    await waitFor(() => expect(onCapture).toHaveBeenCalledWith('https://example.org/', '', 'html', true));
+  });
+  it('asks before downloading images and sends No when image downloads are declined', async () => {
+    const onCapture = vi.fn(async () => undefined);
+    render(<WebCaptureDialog notebooks={[]} onCapture={onCapture} onClose={vi.fn()} />);
+    const yes = screen.getByRole('radio', { name: 'Yes, save images in a Web Assets folder in the notebook' });
+    const no = screen.getByRole('radio', { name: 'No, include image descriptions as text instead' });
+    expect(yes).toBeChecked();
+    expect(no).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('HTTPS page URL'), { target: { value: 'https://example.org/' } });
+    fireEvent.click(no);
+    expect(no).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Capture page' }));
+    await waitFor(() => expect(onCapture).toHaveBeenCalledWith('https://example.org/', '', 'markdown', false));
   });
   it('routes PDF previews into the local accessible reader', () => {
     vi.stubGlobal(

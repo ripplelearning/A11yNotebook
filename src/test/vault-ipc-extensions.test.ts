@@ -62,7 +62,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
       if (
         mock.captureExtraUserFile &&
-        String(args[0]).includes('Capture-') &&
+        String(args[0]).includes('Web Assets') &&
         path.basename(String(args[0])).startsWith('.import-')
       ) {
         mock.captureExtraUserFile = false;
@@ -125,7 +125,7 @@ vi.mock('../../electron/vault/web-capture', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../electron/vault/web-capture')>();
   return {
     ...actual,
-    captureWebPage: async (url: string) => {
+    captureWebPage: async (url: string, _prefix?: string, options?: { downloadImages?: boolean }) => {
       actual.validateCaptureUrl(url);
       await mock.captureGate?.();
       return {
@@ -133,7 +133,7 @@ vi.mock('../../electron/vault/web-capture', async (importOriginal) => {
         title: mock.captureTitle,
         markdown: 'Captured content',
         html: '<h1>Research</h1>',
-        images: mock.captureImages,
+        images: options?.downloadImages === false ? [] : mock.captureImages,
         omittedImages: 0,
       };
     },
@@ -746,9 +746,10 @@ describe('extended vault IPC integration', () => {
     };
     const folder = result.vault.entries.find((entry) => entry.path === 'Folder')!;
     const note = folder.children?.find((entry) => entry.path === result.notePath);
-    const image = folder.children?.find((entry) => entry.name === 'Attachments')?.children?.[0].children?.[0];
+    const image = folder.children?.find((entry) => entry.name === 'Web Assets')?.children?.[0];
     expect(note?.provenance).toBe('imported');
     expect(image?.provenance).toBe('imported');
+    expect(image?.path).toMatch(/^Folder\/Web Assets\/image-[0-9a-f]{8}-1\.png$/);
     expect(await readFile(path.join(mock.root, image!.path))).toEqual(bytes);
   });
 
@@ -766,9 +767,9 @@ describe('extended vault IPC integration', () => {
     expect(page?.kind).toBe('webpage');
     expect(page?.provenance).toBe('imported');
     // The file holds the captured HTML, not a note, and its images sit
-    // beside it under the picked notebook.
+    // beside it in the picked notebook's Web Assets folder.
     expect(await readFile(path.join(mock.root, result.notePath), 'utf8')).toBe('<h1>Research</h1>');
-    const image = folder.children?.find((entry) => entry.name === 'Attachments')?.children?.[0].children?.[0];
+    const image = folder.children?.find((entry) => entry.name === 'Web Assets')?.children?.[0];
     expect(image?.provenance).toBe('imported');
     expect(await readFile(path.join(mock.root, image!.path))).toEqual(bytes);
   });
@@ -784,16 +785,55 @@ describe('extended vault IPC integration', () => {
     };
     expect(mock.refreshCount - before).toBe(1);
     const folder = result.vault.entries.find((entry) => entry.path === 'Folder')!;
-    const images = folder.children?.find((entry) => entry.name === 'Attachments')?.children?.[0].children;
+    const images = folder.children?.find((entry) => entry.name === 'Web Assets')?.children;
     expect(images).toHaveLength(3);
     expect(images?.every((entry) => entry.provenance === 'imported')).toBe(true);
     expect(folder.children?.find((entry) => entry.path === result.notePath)?.provenance).toBe('imported');
   });
 
+  it.each(['markdown', 'html', 'webpage'])(
+    'downloads no images and creates no Web Assets folder when image downloads are declined (%s)',
+    async (format) => {
+      const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+      mock.captureImages = [{ extension: '.png', bytes }];
+      const result = (await invoke(
+        IPC_CHANNELS.vaultCaptureWeb,
+        'https://example.com',
+        'Folder',
+        format,
+        false,
+      )) as {
+        vault: import('../shared/types').VaultInfo;
+        notePath: string;
+      };
+      const folder = result.vault.entries.find((entry) => entry.path === 'Folder')!;
+      expect(folder.children?.find((entry) => entry.path === result.notePath)).toBeDefined();
+      // Declining downloads must leave no image folder behind at all —
+      // neither the new Web Assets folder nor the old per-capture folder.
+      expect(folder.children?.find((entry) => entry.name === 'Web Assets')).toBeUndefined();
+      expect(folder.children?.find((entry) => entry.name === 'Attachments')).toBeUndefined();
+      expect(await readdir(path.join(mock.root, 'Folder'))).toEqual([path.basename(result.notePath)]);
+    },
+  );
+
+  it('keeps each capture’s images apart in the shared Web Assets folder', async () => {
+    const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    mock.captureImages = [{ extension: '.png', bytes }];
+    await invoke(IPC_CHANNELS.vaultCaptureWeb, 'https://example.com', 'Folder', 'markdown');
+    await invoke(IPC_CHANNELS.vaultCaptureWeb, 'https://example.com', 'Folder', 'markdown');
+    const files = await readdir(path.join(mock.root, 'Folder', 'Web Assets'));
+    expect(files).toHaveLength(2);
+    expect(new Set(files).size).toBe(2);
+    for (const file of files) {
+      expect(file).toMatch(/^image-[0-9a-f]{8}-1\.png$/);
+      expect(await readFile(path.join(mock.root, 'Folder', 'Web Assets', file))).toEqual(bytes);
+    }
+  });
+
   it('rolls back captured images and their origin records when note creation fails', async () => {
     await reopenWithoutWatcher();
     mock.captureImages = [{ extension: '.png', bytes: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) }];
-    const parent = path.join(mock.root, 'Folder', 'Attachments');
+    const parent = path.join(mock.root, 'Folder', 'Web Assets');
     await mkdir(parent);
     await writeFile(path.join(parent, 'Keep.txt'), 'Existing user file');
     mock.failIndexRefreshAt = mock.refreshCount + 1;
@@ -816,10 +856,9 @@ describe('extended vault IPC integration', () => {
     await expect(invoke(IPC_CHANNELS.vaultCaptureWeb, 'https://example.com', 'Folder', 'markdown')).rejects.toThrow(
       'Index write failed',
     );
-    const parent = path.join(mock.root, 'Folder', 'Attachments');
-    const capture = (await readdir(parent))[0];
-    expect(await readdir(path.join(parent, capture))).toEqual(['Concurrent-user.txt']);
-    expect(await readFile(path.join(parent, capture, 'Concurrent-user.txt'), 'utf8')).toBe('Keep this user data');
+    const parent = path.join(mock.root, 'Folder', 'Web Assets');
+    expect(await readdir(parent)).toEqual(['Concurrent-user.txt']);
+    expect(await readFile(path.join(parent, 'Concurrent-user.txt'), 'utf8')).toBe('Keep this user data');
     expect(
       JSON.parse(await readFile(path.join(mock.root, '.a11ynotebook', 'provenance.json'), 'utf8')).records,
     ).toEqual({});
@@ -1832,7 +1871,7 @@ describe('extended vault IPC integration', () => {
     }
     release.resolve();
     await rejected;
-    expect((await readdir(original)).some((name) => name.startsWith('Research-') || name === 'Attachments')).toBe(
+    expect((await readdir(original)).some((name) => name.startsWith('Research-') || name === 'Web Assets')).toBe(
       false,
     );
   });

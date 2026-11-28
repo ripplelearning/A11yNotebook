@@ -3,7 +3,12 @@ import Modal from '../../components/Modal';
 
 interface Props {
   notebooks: { path: string; name: string }[];
-  onCapture: (url: string, notebookPath: string, format: 'markdown' | 'html' | 'webpage') => Promise<void>;
+  onCapture: (
+    url: string,
+    notebookPath: string,
+    format: 'markdown' | 'html' | 'webpage',
+    downloadImages: boolean,
+  ) => Promise<void>;
   onClose: () => void;
 }
 
@@ -11,6 +16,7 @@ export default function WebCaptureDialog({ notebooks, onCapture, onClose }: Prop
   const [url, setUrl] = useState('');
   const [notebookPath, setNotebookPath] = useState('');
   const [format, setFormat] = useState<'markdown' | 'html' | 'webpage'>('markdown');
+  const [downloadImages, setDownloadImages] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -20,13 +26,13 @@ export default function WebCaptureDialog({ notebooks, onCapture, onClose }: Prop
           event.preventDefault();
           setBusy(true);
           setError('');
-          void onCapture(url, notebookPath, format)
+          void onCapture(url, notebookPath, format, downloadImages)
             .then(onClose)
             .catch((failure: unknown) => setError((failure as Error).message || 'Could not capture this page.'))
             .finally(() => setBusy(false));
         }}
       >
-        <p>Captures public HTTPS pages and saves supported images in the selected library notebook.</p>
+        <p>Captures public HTTPS pages into the selected library notebook.</p>
         <label>
           HTTPS page URL
           <input
@@ -61,6 +67,29 @@ export default function WebCaptureDialog({ notebooks, onCapture, onClose }: Prop
             <option value="webpage">Webpage File</option>
           </select>
         </label>
+        <fieldset>
+          <legend>Download images</legend>
+          <label>
+            <input
+              type="radio"
+              name="web-capture-images"
+              value="yes"
+              checked={downloadImages}
+              onChange={() => setDownloadImages(true)}
+            />{' '}
+            Yes, save images in a Web Assets folder in the notebook
+          </label>{' '}
+          <label>
+            <input
+              type="radio"
+              name="web-capture-images"
+              value="no"
+              checked={!downloadImages}
+              onChange={() => setDownloadImages(false)}
+            />{' '}
+            No, include image descriptions as text instead
+          </label>
+        </fieldset>
         {error ? <p role="alert">{error}</p> : null}
         <button type="submit" disabled={busy || !url.trim()}>
           Capture page

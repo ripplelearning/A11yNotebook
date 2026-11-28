@@ -162,7 +162,8 @@ function validUrl(
   return local;
 }
 
-function readTag(source: string, start: number) {
+/** End of the tag starting at `start` (the `<`), respecting quoted attribute values. */
+export function readTag(source: string, start: number) {
   let end = start + 1;
   let quote = '';
   while (end < source.length) {
@@ -193,7 +194,8 @@ function findRawTextEnd(source: string, from: number, tag: string): number {
   return end < 0 ? source.length : end;
 }
 
-function attributes(raw: string) {
+/** Lower-cased attribute name/value pairs of a raw tag string, for other HTML readers. */
+export function attributes(raw: string) {
   const result: Array<[string, string]> = [];
   const opening = /^<\s*\/?\s*[a-z][\w:-]*/i.exec(raw)?.[0].length ?? 0;
   const content = raw.slice(opening, -1);
