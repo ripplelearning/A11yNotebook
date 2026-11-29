@@ -9575,13 +9575,13 @@ export default function App() {
         <WebCaptureDialog
           notebooks={[...notebooks.map((relative) => ({ path: relative, name: relative }))]}
           onClose={closeDialog}
-          onCapture={async (url, notebookPath, format) => {
+          onCapture={async (url, notebookPath, format, downloadImages) => {
             if (openNotes.some((note) => note.content !== note.saved) || activeConflict) {
               throw new Error('Save or resolve note changes before capturing a page.');
             }
             const capture = window.a11yNotebook?.vault.captureWeb;
             if (!capture) throw new Error('Web capture is unavailable.');
-            const result = await capture(url, notebookPath, format);
+            const result = await capture(url, notebookPath, format, downloadImages);
             setVault(result.vault);
             // Captured pages never open automatically: the user opens them
             // when ready (Tristen, 1.9.17 retest).

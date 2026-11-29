@@ -2358,57 +2358,65 @@ export function setupVaultIpc(
       resetIdleLock();
     });
   });
-  ipcMain.handle(IPC_CHANNELS.vaultCaptureWeb, async (event, url: unknown, notebookPath: unknown, format: unknown) => {
-    assertTrusted(event, isTrustedSender);
-    if (
-      typeof url !== 'string' ||
-      typeof notebookPath !== 'string' ||
-      notebookPath.length > 2048 ||
-      !['markdown', 'html', 'webpage'].includes(String(format))
-    ) {
-      throw new Error('Invalid web capture request.');
-    }
-    const access = captureVaultAccess(event, isTrustedSender);
-    const vault = access.vault;
-    const root = (await vault.getVault()).path;
-    const notebook = notebookPath ? await vault.resolveEntry(notebookPath) : root;
-    if (!(await lstat(notebook)).isDirectory()) throw new Error('Choose a notebook folder for the capture.');
-    const captureId = randomUUID();
-    const captureFolder = path.posix.join(notebookPath, 'Attachments', `Capture-${captureId}`);
-    const noteDirectory = notebookPath ? `${notebookPath}/` : '';
-    let attachmentFolder: string | undefined;
-    let attachmentParent: string | undefined;
-    let attachmentFolderCreated = false;
-    let attachmentParentCreated = false;
-    let pageCreated = false;
-    const createdFiles: Array<{ absolute: string; dev: number | bigint; ino: number | bigint }> = [];
-    const rememberCreated = (absolute: string, identity: { dev: number | bigint; ino: number | bigint }) => {
-      createdFiles.push({ absolute, ...identity });
-    };
-    try {
-      const capture = await captureWebPage(url, `Attachments/Capture-${captureId}/`);
-      return await serializeVaultOperation(async () => {
-        access.assertCurrent();
-        attachmentParent = await vault.resolveEntry(path.posix.dirname(captureFolder), true);
-        try {
-          await mkdir(attachmentParent);
-          attachmentParentCreated = true;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-          if (!(await lstat(attachmentParent)).isDirectory())
-            throw new Error('Capture attachments require a notebook folder.');
-        }
-        attachmentFolder = await vault.resolveEntry(captureFolder, true);
-        access.assertCurrent();
-        await mkdir(attachmentFolder);
-        attachmentFolderCreated = true;
-        for (const [index, image] of capture.images.entries()) {
+  ipcMain.handle(
+    IPC_CHANNELS.vaultCaptureWeb,
+    async (event, url: unknown, notebookPath: unknown, format: unknown, downloadImages: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (
+        typeof url !== 'string' ||
+        typeof notebookPath !== 'string' ||
+        notebookPath.length > 2048 ||
+        !['markdown', 'html', 'webpage'].includes(String(format)) ||
+        (downloadImages !== undefined && typeof downloadImages !== 'boolean')
+      ) {
+        throw new Error('Invalid web capture request.');
+      }
+      const shouldDownloadImages = downloadImages !== false;
+      const access = captureVaultAccess(event, isTrustedSender);
+      const vault = access.vault;
+      const root = (await vault.getVault()).path;
+      const notebook = notebookPath ? await vault.resolveEntry(notebookPath) : root;
+      if (!(await lstat(notebook)).isDirectory()) throw new Error('Choose a notebook folder for the capture.');
+      const captureId = randomUUID();
+      const shortId = captureId.slice(0, 8);
+      // Captured images live in a "Web Assets" folder in the picked
+      // notebook, beside the note — never in a per-capture folder, and
+      // never at the library root when a notebook was picked. File
+      // names carry the capture id, so two captures of similar pages
+      // never overwrite each other's images in the shared folder.
+      const assetsFolder = path.posix.join(notebookPath, 'Web Assets');
+      const noteDirectory = notebookPath ? `${notebookPath}/` : '';
+      let assetsAbsolute: string | undefined;
+      let assetsFolderCreated = false;
+      let pageCreated = false;
+      const createdFiles: Array<{ absolute: string; dev: number | bigint; ino: number | bigint }> = [];
+      const rememberCreated = (absolute: string, identity: { dev: number | bigint; ino: number | bigint }) => {
+        createdFiles.push({ absolute, ...identity });
+      };
+      try {
+        const capture = await captureWebPage(url, `Web Assets/image-${shortId}-`, {
+          downloadImages: shouldDownloadImages,
+        });
+        return await serializeVaultOperation(async () => {
           access.assertCurrent();
-          const imagePath = path.posix.join(captureFolder, `image-${index + 1}${image.extension}`);
-          await vault.createDocument(imagePath, image.bytes, 'imported', access.assertCurrent, rememberCreated, {
-            deferRefresh: true,
-          });
-        }
+          if (capture.images.length) {
+            assetsAbsolute = await vault.resolveEntry(assetsFolder, true);
+            try {
+              await mkdir(assetsAbsolute);
+              assetsFolderCreated = true;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+              if (!(await lstat(assetsAbsolute)).isDirectory())
+                throw new Error('Captured images require a notebook folder.');
+            }
+            for (const [index, image] of capture.images.entries()) {
+              access.assertCurrent();
+              const imagePath = path.posix.join(assetsFolder, `image-${shortId}-${index + 1}${image.extension}`);
+              await vault.createDocument(imagePath, image.bytes, 'imported', access.assertCurrent, rememberCreated, {
+                deferRefresh: true,
+              });
+            }
+          }
         const safeTitle =
           [...capture.title]
             .filter(
@@ -2427,7 +2435,7 @@ export function setupVaultIpc(
         // a file of Type "Webpage" instead of as an editable note.
         const isWebpage = format === 'webpage';
         const extension = isWebpage ? '.webpage.html' : format === 'html' ? '.html' : '.md';
-        const notePath = `${noteDirectory}${safeTitle}-${captureId.slice(0, 8)}${extension}`;
+        const notePath = `${noteDirectory}${safeTitle}-${shortId}${extension}`;
         const content =
           format === 'html' || isWebpage
             ? capture.html
@@ -2447,8 +2455,7 @@ export function setupVaultIpc(
           if (current?.isFile() && current.dev === created.dev && current.ino === created.ino)
             await unlink(created.absolute).catch(() => undefined);
         }
-        if (attachmentFolderCreated && attachmentFolder) await rmdir(attachmentFolder).catch(() => undefined);
-        if (attachmentParentCreated && attachmentParent) await rmdir(attachmentParent).catch(() => undefined);
+        if (assetsFolderCreated && assetsAbsolute) await rmdir(assetsAbsolute).catch(() => undefined);
         await vault.pruneProvenance(access.assertCurrent).catch(() => undefined);
         await vault.refreshSearchIndex().catch(() => undefined);
       }

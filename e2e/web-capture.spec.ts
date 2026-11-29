@@ -62,6 +62,13 @@ test('capture dialog lists Markdown Note, HTML Note, and Webpage File', async ()
     const options = await dialog.getByLabel('Output format').locator('option').allTextContents();
     expect(options).toEqual(['Markdown Note', 'HTML Note', 'Webpage File']);
 
+    // The dialog asks before downloading images: Yes by default, with
+    // No describing images as text instead.
+    const yesImages = dialog.getByRole('radio', { name: 'Yes, save images in a Web Assets folder in the notebook' });
+    const noImages = dialog.getByRole('radio', { name: 'No, include image descriptions as text instead' });
+    await expect(yesImages).toBeChecked();
+    await expect(noImages).not.toBeChecked();
+
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
     expect(pageErrors).toEqual([]);
