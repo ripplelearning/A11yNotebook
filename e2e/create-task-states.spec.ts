@@ -16,6 +16,7 @@ import {
   launchApp,
   openNotebook,
   pressShortcut,
+  runPaletteCommand,
   seedLibrary,
   switchView,
   waitForApp,
@@ -102,7 +103,11 @@ test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in root 
 test('Scenario D: Quick Task with a notebook open writes into that notebook — and lists on the Tasks view', async () => {
   const { app, page, paths } = await launchWithExistingTasks();
   try {
-    await pressShortcut(page, 'Control+q');
+    // Quick Task has no keyboard binding on macOS by design: its
+    // registry shortcut is Ctrl+Q with an empty macShortcut, because
+    // Cmd+Q is the system Quit shortcut. The palette is the path that
+    // works on every platform, so use it here instead of Ctrl+Q.
+    await runPaletteCommand(page, 'Quick Task');
     const dialog = page.getByRole('dialog', { name: 'Quick Task' });
     await expect(dialog).toBeVisible({ timeout: 5000 });
     await dialog.getByLabel('Quick Task').fill('Quick task in Archive');
