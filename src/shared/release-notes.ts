@@ -87,6 +87,7 @@ export const RELEASE_NOTES_SECTIONS: { heading: string; items: string[] }[] = [
       'The Tasks view lists tasks again: one unreadable note in the library no longer blanks the whole task list, and the same fix covers the link index.',
       'The app’s own saves no longer raise a spurious “Note changed on disk” message while you are editing; task schedule and priority changes now wait while a note has unsaved edits.',
       'Exported task checkboxes are now labeled with their item text and shown without bullets.',
+      'The Mac build ships again: 1.9.29 was Windows-only because its Mac release build failed on an end-to-end test that pressed the Quick Task shortcut, which has no Mac binding by design — the test now opens Quick Task from the command palette.',
     ],
   },
 ];
