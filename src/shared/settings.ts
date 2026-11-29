@@ -54,6 +54,16 @@ export interface NotebookSettings {
    * 500 MB). Undefined until the user chooses; the dialog asks.
    */
   transcriptionModel?: 'smaller' | 'larger';
+  /**
+   * Transcription models whose files have actually downloaded at least
+   * once. A chosen model is not a downloaded one: the choice is saved
+   * when the user picks it, but the files download later, when
+   * transcription first runs — and in 1.9.28 that download could never
+   * succeed in the shipped build, so a saved choice silently meant no
+   * model at all. Dictation asks again when the chosen model is not in
+   * this list. Not a user setting; recorded after a successful load.
+   */
+  transcriptionModelsDownloaded?: ('smaller' | 'larger')[];
   /** Last notebook open in this library, restored on reopen. Not a user setting; recorded as notebooks are selected. */
   lastNotebookPath?: string;
   /**
@@ -346,6 +356,10 @@ export function validateSettings(
     settings.autoFocusGridsOnViewSwitch === undefined ? false : settings.autoFocusGridsOnViewSwitch;
   const transcriptionModel =
     settings.transcriptionModel === undefined ? undefined : settings.transcriptionModel;
+  const transcriptionModelsDownloaded =
+    settings.transcriptionModelsDownloaded === undefined
+      ? undefined
+      : settings.transcriptionModelsDownloaded;
   const lastNotebookPath = settings.lastNotebookPath === undefined ? undefined : settings.lastNotebookPath;
   const templatesSeeded = settings.templatesSeeded === undefined ? undefined : settings.templatesSeeded;
   if (
@@ -392,6 +406,11 @@ export function validateSettings(
     typeof immersiveFocusMode !== 'boolean' ||
     typeof autoFocusGridsOnViewSwitch !== 'boolean' ||
     (transcriptionModel !== undefined && transcriptionModel !== 'smaller' && transcriptionModel !== 'larger') ||
+    (transcriptionModelsDownloaded !== undefined &&
+      (!Array.isArray(transcriptionModelsDownloaded) ||
+        transcriptionModelsDownloaded.some(
+          (model) => model !== 'smaller' && model !== 'larger',
+        ))) ||
     (lastNotebookPath !== undefined && typeof lastNotebookPath !== 'string') ||
     (templatesSeeded !== undefined && typeof templatesSeeded !== 'boolean') ||
     !settings.shortcuts ||
@@ -460,6 +479,7 @@ export function validateSettings(
     immersiveFocusMode,
     autoFocusGridsOnViewSwitch,
     transcriptionModel,
+    transcriptionModelsDownloaded,
     lastNotebookPath,
     templatesSeeded,
   };

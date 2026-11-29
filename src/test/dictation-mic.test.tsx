@@ -4,7 +4,7 @@ import App from '../renderer/App';
 import type { NotebookBridge } from '../shared/bridge';
 import type { MenuCommand } from '../shared/ipc';
 import type { VaultInfo } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/settings';
+import { DEFAULT_SETTINGS, type NotebookSettings } from '../shared/settings';
 import { vaultExtensions } from './vault-extensions';
 
 const NOTE_CONTENT = '# Idea\n\nSome text to dictate into.\n';
@@ -50,7 +50,10 @@ class FakeMediaRecorder {
 
 let mediaDevicesDescriptor: PropertyDescriptor | undefined;
 
-function installBridge(getUserMedia: (constraints: { audio: boolean }) => Promise<unknown>) {
+function installBridge(
+  getUserMedia: (constraints: { audio: boolean }) => Promise<unknown>,
+  settingsOverride: Partial<NotebookSettings> = {},
+) {
   const vault: VaultInfo = {
     name: 'Study',
     path: '/study',
@@ -63,6 +66,7 @@ function installBridge(getUserMedia: (constraints: { audio: boolean }) => Promis
       get: vi.fn(async () => vault),
       readNote: vi.fn(async () => NOTE_CONTENT),
       saveNote: vi.fn(async () => undefined),
+      saveSettings: vi.fn(async () => undefined),
       getTasks: vi.fn(async () => []),
       getLinkIndex: vi.fn(async () => ({ links: [] })),
       getBookmarks: vi.fn(async () => []),
@@ -71,6 +75,11 @@ function installBridge(getUserMedia: (constraints: { audio: boolean }) => Promis
         autosaveDelay: 0,
         showCommandButtons: true,
         transcriptionModel: 'smaller',
+        // The model counts as downloaded, so dictation starts straight
+        // away: a saved choice without this record re-opens the model
+        // chooser instead (see dictation-transcribe.test.tsx).
+        transcriptionModelsDownloaded: ['smaller'],
+        ...settingsOverride,
       })),
     },
     updater: {
@@ -166,6 +175,41 @@ describe('dictation microphone', () => {
     fireEvent.keyDown(window, { key: 'd', ctrlKey: true, altKey: true });
     expect(await screen.findByRole('alertdialog', { name: 'Microphone is blocked' })).toBeInTheDocument();
     expect(getUserMedia).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not ask for the model again in the same session after the microphone was denied', async () => {
+    // The model was chosen in this session, but its files never
+    // downloaded: the microphone was denied before any transcription
+    // ran. Dictating again must go straight back to the microphone —
+    // the re-ask for a never-downloaded model is for a choice saved in
+    // an earlier session, not one confirmed in this one. Before the
+    // session confirmation, this second Dictate opened the model
+    // chooser instead of the blocked dialog.
+    const getUserMedia = vi.fn(async () => {
+      throw new DOMException('Permission denied', 'NotAllowedError');
+    });
+    installBridge(getUserMedia, {
+      transcriptionModel: undefined,
+      transcriptionModelsDownloaded: undefined,
+    });
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Download model' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Microphone is blocked' });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('alertdialog', { name: 'Microphone is blocked' })).not.toBeInTheDocument(),
+    );
+
+    fireEvent.keyDown(window, { key: 'd', ctrlKey: true, altKey: true });
+    expect(await screen.findByRole('alertdialog', { name: 'Microphone is blocked' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Choose a transcription model' })).not.toBeInTheDocument();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
   it('F9 mutes and unmutes the microphone during dictation without ending the session', async () => {

@@ -113,7 +113,22 @@ export class AudioRecorder {
     }
     this.stream = stream;
     this.mimeType = pickRecordingMimeType(this.deps.isTypeSupported);
-    const recorder = this.deps.createRecorder(stream, { mimeType: this.mimeType });
+    // The recorder constructor can throw (an unsupported stream, a
+    // browser that cannot create a recorder for it), and start() used
+    // to let that escape: the caller awaited it with no catch, so the
+    // failure was an unhandled rejection with no announcement and the
+    // microphone stayed held. Report it like any other start failure
+    // instead, so the caller can announce it and offer a retry.
+    let recorder: RecorderLike;
+    try {
+      recorder = this.deps.createRecorder(stream, { mimeType: this.mimeType });
+    } catch (error) {
+      this.stopTracks();
+      this.status = 'error';
+      const details = thrownErrorDetails(error, 'Recording could not start.');
+      this.onError(details.message, details.name);
+      return;
+    }
     this.recorder = recorder;
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) this.chunks.push(event.data);
