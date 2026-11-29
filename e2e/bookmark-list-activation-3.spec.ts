@@ -82,6 +82,66 @@ function seedLongLibrary(): SeedPaths {
   return seedLibrary([{ name: 'Seeded', files: [{ name: 'Field Notes.md', content: NOTE_CONTENT }] }]);
 }
 
+// The bookmarked heading is the last one, with only a couple of lines
+// after it, so scrolling can never bring it to the top of the viewport.
+const END_NOTE_CONTENT =
+  '# Field Notes\n' +
+  '\n' +
+  'Intro paragraph at the top of the note.\n' +
+  '\n' +
+  FILLER +
+  '\n' +
+  '## Findings\n' +
+  '\n' +
+  'Findings details here. These are the findings.\n' +
+  '\n' +
+  FILLER +
+  '\n' +
+  '## Tests\n' +
+  '\n' +
+  'Tests details here. These are the tests.\n' +
+  '\n' +
+  'Tests second line, a couple of lines past the heading.\n';
+
+function writeSavedPosition(paths: SeedPaths, heading: string): void {
+  writeFileSync(
+    path.join(paths.libraryDir, '.a11ynotebook', 'reading-positions.json'),
+    JSON.stringify(
+      [
+        {
+          path: 'Seeded/Field Notes.md',
+          heading,
+          occurrence: 0,
+          updated: new Date().toISOString(),
+        },
+      ],
+      null,
+      2,
+    ),
+    'utf8',
+  );
+}
+
+function seedEndNoteLibrary(): SeedPaths {
+  const paths = seedLibrary([{ name: 'Seeded', files: [{ name: 'Field Notes.md', content: END_NOTE_CONTENT }] }]);
+  writeSavedPosition(paths, 'Findings');
+  return paths;
+}
+
+async function savedHeading(page: import('@playwright/test').Page): Promise<string | null> {
+  return page.evaluate(async () => {
+    const saved = await window.a11yNotebook?.vault.getReadingPosition('Seeded/Field Notes.md');
+    return saved?.heading ?? null;
+  });
+}
+
+async function focusedHeading(page: import('@playwright/test').Page): Promise<{ tag: string; text: string }> {
+  return page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return { tag: active?.tagName ?? '', text: active?.textContent ?? '' };
+  });
+}
+
 async function launchSeededApp(paths: SeedPaths) {
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
@@ -386,6 +446,119 @@ test('activation of a file-level (anchor-less) bookmark moves focus', async () =
       .poll(() => readingJumpState(page), { timeout: 10000 })
       .toEqual({ tag: 'H2', text: savedHeading ?? '', selection: savedHeading ?? '' });
     await expect(statusLine(page)).toContainText(`Jumped to ${savedHeading}.`, { timeout: 30000 });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('jump to a bookmark near the end of the note saves it and restores it', async () => {
+  // 1.9.28 Area A item 1: the jump landed on the bookmarked heading,
+  // but reopening resumed at the previous heading. The tracker derived
+  // the position from scroll geometry alone, and a heading near the end
+  // of the note never reaches the top of the viewport, so the geometry
+  // reported the section before it. The landing now records the
+  // bookmarked heading directly, and a scroll keeps it while it is
+  // still on screen. Fails on the unmodified base (the saved heading
+  // stays Findings, and reopening lands there).
+  test.setTimeout(180000);
+  const paths = seedEndNoteLibrary();
+  const { app, page, pageErrors } = await launchSeededApp(paths);
+  try {
+    await openNote(page);
+    // Reopening resumes at the pre-seeded Findings position.
+    await expect.poll(() => focusedHeading(page), { timeout: 10000 }).toEqual({ tag: 'H2', text: 'Findings' });
+    await placeReadingSelection(page, 'Tests details here.');
+    await bookmarkCurrentHeading(page, 'Tests');
+    await moveToSection(page, 'Findings details here.');
+    const bookmarkButton = page.getByRole('button', { name: 'Tests — Field Notes.md' });
+    await bookmarkButton.focus();
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => readingJumpState(page), { timeout: 10000 })
+      .toEqual({ tag: 'H2', text: 'Tests', selection: 'Tests' });
+    // Read a couple of lines past the heading, the way she did: move
+    // the selection only, no scrolling, no click.
+    await placeReadingSelection(page, 'Tests second line');
+    await page.waitForTimeout(1000);
+    expect(await savedHeading(page)).toBe('Tests');
+    const closeButton = page.getByRole('button', { name: 'Close Field Notes' });
+    await closeButton.click();
+    await page.waitForTimeout(1000);
+    expect(await savedHeading(page)).toBe('Tests');
+    await openGridEntry(page, 'Field Notes.md');
+    await expect(page.getByRole('heading', { name: 'Field Notes', level: 1 })).toBeVisible({ timeout: 30000 });
+    await expect.poll(() => focusedHeading(page), { timeout: 10000 }).toEqual({ tag: 'H2', text: 'Tests' });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('reading under a later heading without scrolling it to the top saves that heading', async () => {
+  // 1.9.28 Area A item 2: changing the reading position then closing
+  // and reopening did not restore the new position. The tracker only
+  // listened to scroll events, and scrolling a section into view
+  // without bringing its heading to the top of the viewport still
+  // reported the previous heading. Focus and selection moves now record
+  // the place directly. Fails on the unmodified base (the saved heading
+  // stays Setup, and reopening lands there).
+  test.setTimeout(180000);
+  const paths = seedLongLibrary();
+  writeSavedPosition(paths, 'Setup');
+  const { app, page, pageErrors } = await launchSeededApp(paths);
+  try {
+    await openNote(page);
+    await expect.poll(() => focusedHeading(page), { timeout: 10000 }).toEqual({ tag: 'H2', text: 'Setup' });
+    // Read under Usage: scroll the paragraph into view — its heading
+    // stays below the top of the viewport — and click into it.
+    await moveToSection(page, 'Usage details here.');
+    expect(await savedHeading(page)).toBe('Usage');
+    const closeButton = page.getByRole('button', { name: 'Close Field Notes' });
+    await closeButton.click();
+    await page.waitForTimeout(1000);
+    await openGridEntry(page, 'Field Notes.md');
+    await expect(page.getByRole('heading', { name: 'Field Notes', level: 1 })).toBeVisible({ timeout: 30000 });
+    await expect.poll(() => focusedHeading(page), { timeout: 10000 }).toEqual({ tag: 'H2', text: 'Usage' });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('focus-less activation right after reopening lands and stays', async () => {
+  // 1.9.28 Area A item 11: activation from the Bookmarks list did not
+  // consistently move focus. The keyboard path was already covered;
+  // this guards the screen-reader browse-mode path — a click with no
+  // prior focus on the button — while the saved-position resume is
+  // still in flight. The #281 guard keeps the resume from stealing the
+  // landing. Passes on the unmodified base; it guards the behavior the
+  // other two tests rely on.
+  test.setTimeout(180000);
+  const { app, page, paths, pageErrors } = await launchSeededApp(seedLongLibrary());
+  try {
+    await openNote(page);
+    await createBothBookmarks(page);
+    await moveToSection(page, 'Appendix details here.');
+    const closeButton = page.getByRole('button', { name: 'Close Field Notes' });
+    await closeButton.click();
+    await expect(page.getByRole('button', { name: 'Usage — Field Notes.md' })).toBeVisible({
+      timeout: 30000,
+    });
+    // Reopen and activate at once, no settle wait: the resume is still
+    // in flight. A browse-mode click leaves DOM focus where opening the
+    // note left it.
+    await openGridEntry(page, 'Field Notes.md');
+    await expect(page.getByRole('heading', { name: 'Field Notes', level: 1 })).toBeVisible({ timeout: 30000 });
+    await clickListBookmarkFocusless(page, 'Usage — Field Notes.md');
+    await expect
+      .poll(() => readingJumpState(page), { timeout: 10000 })
+      .toEqual({ tag: 'H2', text: 'Usage', selection: 'Usage' });
+    const start = Date.now();
+    while (Date.now() - start < 3000) {
+      expect(await readingJumpState(page)).toEqual({ tag: 'H2', text: 'Usage', selection: 'Usage' });
+      await page.waitForTimeout(250);
+    }
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

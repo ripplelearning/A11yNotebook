@@ -67,6 +67,33 @@ export function selectElementText(element: HTMLElement): boolean {
   return selection.rangeCount > 0 && selection.toString().length > 0;
 }
 
+/**
+ * The rendered heading at or before `element` in `root`: the element
+ * itself when it is a heading, the heading containing it, or the last
+ * heading preceding it in document order. Null when the element is
+ * before the first heading (or the element is the root itself, which
+ * precedes every heading). The heading at or before a focused element
+ * is where the reader is — a bookmark jump focuses its heading, and
+ * focus on a link or paragraph sits under its section heading.
+ */
+export function headingAtElement(root: HTMLElement, element: Node): HTMLElement | null {
+  const headings = [...root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+  let current: HTMLElement | null = null;
+  for (const heading of headings) {
+    const position = heading.compareDocumentPosition(element);
+    if (
+      position === 0 ||
+      position & Node.DOCUMENT_POSITION_CONTAINED_BY ||
+      position & Node.DOCUMENT_POSITION_FOLLOWING
+    ) {
+      current = heading;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
 /** Where the reader is in a rendered document, for bookmarking from it. */
 export interface RenderedHeadingPosition {
   /** The rendered heading at or before the reading position, or null when the position is before the first heading. */
@@ -85,7 +112,6 @@ export interface RenderedHeadingPosition {
  * note has just opened and reading has not started yet.
  */
 export function renderedHeadingAtSelection(root: HTMLElement): RenderedHeadingPosition {
-  const headings = [...root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
   const selection = window.getSelection();
   const anchor = selection?.anchorNode ?? null;
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -99,19 +125,7 @@ export function renderedHeadingAtSelection(root: HTMLElement): RenderedHeadingPo
   // document order; the first heading after the anchor ends the search.
   // An anchor that is the heading itself (focusing a heading can leave
   // the selection anchored on it) counts as that heading.
-  let current: HTMLElement | null = null;
-  for (const heading of headings) {
-    const position = heading.compareDocumentPosition(anchor);
-    if (
-      position === 0 ||
-      position & Node.DOCUMENT_POSITION_CONTAINED_BY ||
-      position & Node.DOCUMENT_POSITION_FOLLOWING
-    ) {
-      current = heading;
-    } else {
-      break;
-    }
-  }
+  const current = headingAtElement(root, anchor);
   if (current) return { heading: current, hasPosition: true };
   return { heading: focusedHeading, hasPosition: true };
 }

@@ -80,6 +80,7 @@ import {
   captureDocumentSelection,
   findDomMatches,
   focusReaderSearchBox,
+  headingAtElement,
   renderedHeadingAtSelection,
   restoreDocumentSelection,
   selectDomMatch,
@@ -555,6 +556,121 @@ export default function App() {
   // resume effect, and forgotten when the note is left, so reopening
   // the note resumes normally.
   const bookmarkJumpRef = useRef<{ path: string; anchor: BookmarkAnchor } | null>(null);
+  // The heading the reader is on in the current note, and the debounce
+  // for writing it as the saved reading position — lifted out of the
+  // tracking effect so a bookmark landing, which happens outside that
+  // effect, can record the place directly, and so the write still
+  // happens when the reader leaves the note from edit mode, where the
+  // tracker does not run. The place is recorded together with the
+  // position: while its heading is still on screen, a scroll keeps it
+  // instead of overwriting it with the scroll-geometry heading (see
+  // readingPlaceIfVisible).
+  const readingPositionRef = useRef<{ path: string; heading: string; occurrence: number } | null>(null);
+  const readingPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readerPlaceRef = useRef<{ path: string; heading: string; occurrence: number } | null>(null);
+  const saveReadingPositionNow = (position: {
+    path: string;
+    heading: string;
+    occurrence: number;
+  }) => {
+    void window.a11yNotebook?.vault
+      ?.setReadingPosition?.(position.path, { heading: position.heading, occurrence: position.occurrence })
+      .catch(() => undefined);
+  };
+  const recordReadingPosition = (path: string, heading: string, occurrence: number) => {
+    const next = { path, heading, occurrence };
+    const prev = readingPositionRef.current;
+    readerPlaceRef.current = next;
+    if (prev && prev.path === path && prev.heading === heading && prev.occurrence === occurrence) return;
+    readingPositionRef.current = next;
+    if (readingPositionTimerRef.current) clearTimeout(readingPositionTimerRef.current);
+    readingPositionTimerRef.current = setTimeout(() => {
+      readingPositionTimerRef.current = null;
+      const last = readingPositionRef.current;
+      if (last) saveReadingPositionNow(last);
+    }, 600);
+  };
+  const flushReadingPosition = (path: string) => {
+    if (readingPositionTimerRef.current) {
+      clearTimeout(readingPositionTimerRef.current);
+      readingPositionTimerRef.current = null;
+    }
+    const last = readingPositionRef.current;
+    if (last && last.path === path) saveReadingPositionNow(last);
+  };
+  // The { heading, occurrence } of the heading at or before `element`
+  // in the reading view — the rendered heading text, the form the
+  // tracker stores — for recording where the reader is from DOM focus
+  // or the document selection. The occurrence counts same-text headings
+  // the way the resume matches them, so a repeated heading reopens on
+  // the same one.
+  const headingPositionForElement = (
+    container: HTMLElement,
+    element: HTMLElement,
+  ): { heading: string; occurrence: number } | null => {
+    const target = headingAtElement(container, element);
+    if (!target) return null;
+    const heading = target.textContent?.trim() ?? '';
+    if (!heading) return null;
+    const wanted = normalizeHeadingText(heading);
+    const headings = [...container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+    let occurrence = 0;
+    for (const candidate of headings) {
+      if (candidate === target) break;
+      if (normalizeHeadingText(candidate.textContent?.trim() ?? '') === wanted) occurrence += 1;
+    }
+    return { heading, occurrence };
+  };
+  // The recorded place, when its heading is still on screen: the reader
+  // is still there, even when the heading sits below the top of the
+  // viewport — a bookmarked heading near the end of a note never
+  // reaches the top, so the scroll geometry would report the section
+  // before it instead. Null when the heading has scrolled off screen
+  // (the reader moved on) or the note changed, so the scroll geometry
+  // takes over.
+  const readingPlaceIfVisible = (
+    container: HTMLElement,
+    path: string,
+  ): { heading: string; occurrence: number } | null => {
+    const place = readerPlaceRef.current;
+    if (!place || place.path !== path) return null;
+    const headings = [...container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+    const wanted = normalizeHeadingText(place.heading);
+    const matches = headings.filter(
+      (heading) => normalizeHeadingText(heading.textContent?.trim() ?? '') === wanted,
+    );
+    const target = matches[place.occurrence] ?? matches[0];
+    if (!target) return null;
+    const rect = target.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight) return null;
+    return { heading: place.heading, occurrence: place.occurrence };
+  };
+  // Record the heading a bookmark jump landed on as the reading
+  // position, so reopening resumes there. The landing is recorded
+  // directly — not left to the scroll tracker — because the jumped-to
+  // heading can sit below the top of the viewport (near the end of the
+  // note), where the scroll geometry would report the section before it
+  // instead. A reading-mode landing records the rendered heading it
+  // focused; an edit-mode landing has no rendered heading, so it
+  // records the anchor's heading from the source.
+  const recordJumpLanding = (
+    path: string,
+    content: string,
+    isHtml: boolean,
+    anchor: BookmarkAnchor,
+    target?: HTMLElement | null,
+  ) => {
+    const container = annotationTools.documentRef.current;
+    if (target && container) {
+      const position = headingPositionForElement(container, target);
+      if (position) {
+        recordReadingPosition(path, position.heading, position.occurrence);
+        return;
+      }
+    }
+    const jumpHeading = readingJumpHeading(content, isHtml, anchor);
+    if (jumpHeading) recordReadingPosition(path, jumpHeading.text, jumpHeading.occurrence);
+  };
   // The reader's document selection while the bookmark naming dialog
   // is open: the dialog destroys it (see restoreDocumentSelection), so
   // it is captured before the dialog opens and put back when the dialog
@@ -4673,12 +4789,14 @@ export default function App() {
           textarea.selectionEnd === end
         ) {
           bookmarkJumpRef.current = { path, anchor };
+          recordJumpLanding(path, content, isHtml, anchor);
           setPendingBookmarkAnchor(null);
           announce();
           return;
         }
       } else if (mode === 'edit' && focusRichTextBookmark(content, isHtml, anchor)) {
         bookmarkJumpRef.current = { path, anchor };
+        recordJumpLanding(path, content, isHtml, anchor);
         setPendingBookmarkAnchor(null);
         announce();
         return;
@@ -4686,6 +4804,7 @@ export default function App() {
         const target = landReadingBookmark(content, isHtml, anchor);
         if (target && document.activeElement === target) {
           bookmarkJumpRef.current = { path, anchor };
+          recordJumpLanding(path, content, isHtml, anchor, target);
           setPendingBookmarkAnchor(null);
           announce();
           return;
@@ -4739,18 +4858,21 @@ export default function App() {
         textarea.selectionEnd === end
       ) {
         bookmarkJumpRef.current = { path: note.path, anchor };
+        recordJumpLanding(note.path, content, isHtml, anchor);
         return true;
       }
       return false;
     }
     if (mode === 'edit' && focusRichTextBookmark(content, isHtml, anchor)) {
       bookmarkJumpRef.current = { path: note.path, anchor };
+      recordJumpLanding(note.path, content, isHtml, anchor);
       return true;
     }
     if (mode !== 'edit') {
       const target = landReadingBookmark(content, isHtml, anchor);
       if (target && document.activeElement === target) {
         bookmarkJumpRef.current = { path: note.path, anchor };
+        recordJumpLanding(note.path, content, isHtml, anchor, target);
         return true;
       }
       return false;
@@ -4950,19 +5072,20 @@ export default function App() {
   }, [mode, currentNote?.path]);
 
   // Track the heading reached while reading, and save it (debounced, with
-  // a flush when leaving the note) so reopening resumes there.
+  // a flush when leaving the note) so reopening resumes there. The
+  // position is where the reader actually is, not only where the window
+  // scrolled to: a bookmark jump lands focus on its heading, and a click
+  // or a screen-reader move puts the selection in a section, and either
+  // can sit below the top of the viewport — the last heading at or above
+  // the viewport top is then the section BEFORE the reader's place, so
+  // deriving the position from scroll geometry alone saves the wrong
+  // heading and reopening resumes there. Focus and selection moves
+  // record the place directly, and a scroll keeps the recorded place
+  // while its heading is still on screen instead of overwriting it with
+  // the geometry value.
   useEffect(() => {
     if (mode !== 'read-only' || !currentNote) return;
-    const bridge = window.a11yNotebook?.vault;
-    if (!bridge?.setReadingPosition) return;
     const path = currentNote.path;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let last: { heading: string; occurrence: number } | null = null;
-    const flush = () => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      if (last) void bridge.setReadingPosition!(path, last).catch(() => undefined);
-    };
     const onScroll = () => {
       const container = annotationTools.documentRef.current;
       if (!container) return;
@@ -4970,17 +5093,33 @@ export default function App() {
         text: heading.textContent?.trim() ?? '',
         top: heading.getBoundingClientRect().top,
       }));
-      const current = notePositionFromHeadings(headings);
-      if (current && (current.heading !== last?.heading || current.occurrence !== last?.occurrence)) {
-        last = current;
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(flush, 600);
-      }
+      const current = readingPlaceIfVisible(container, path) ?? notePositionFromHeadings(headings);
+      if (current) recordReadingPosition(path, current.heading, current.occurrence);
+    };
+    const onFocusIn = () => {
+      const container = annotationTools.documentRef.current;
+      if (!container) return;
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !container.contains(focused) || focused === container) return;
+      const position = headingPositionForElement(container, focused);
+      if (position) recordReadingPosition(path, position.heading, position.occurrence);
+    };
+    const onSelectionChange = () => {
+      const container = annotationTools.documentRef.current;
+      if (!container) return;
+      const { heading } = renderedHeadingAtSelection(container);
+      if (!heading) return;
+      const position = headingPositionForElement(container, heading);
+      if (position) recordReadingPosition(path, position.heading, position.occurrence);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('focusin', onFocusIn);
+    document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       window.removeEventListener('scroll', onScroll);
-      flush();
+      window.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      flushReadingPosition(path);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, currentNote?.path]);
