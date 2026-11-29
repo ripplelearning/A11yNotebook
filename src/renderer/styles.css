@@ -951,6 +951,12 @@ a:focus-visible,
   display: grid;
   min-width: 13rem;
   max-width: min(24rem, calc(100vw - 1rem));
+  /* A long menu (the tree-note menu has ~20 items) must never grow past
+     the window: cap it at the viewport and scroll inside it, so the
+     bottom items stay reachable by mouse on short windows. */
+  max-height: calc(100vh - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.35rem;
   border: 1px solid #94a3b8;
   border-radius: 0.4rem;

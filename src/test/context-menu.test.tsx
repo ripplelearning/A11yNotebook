@@ -65,4 +65,31 @@ describe('global context menu', () => {
     expect(onSelect).toHaveBeenCalledWith('context-open');
     expect(screen.getByRole('button', { name: 'Open actions' })).toHaveFocus();
   });
+
+  it('scrolls a keyboard-focused item into view inside a capped menu', () => {
+    // jsdom does no layout, so stand in for a menu taller than the
+    // viewport: 100px of visible height, 40px-spaced 36px-tall items.
+    const onSelect = vi.fn();
+    render(<MenuHarness onSelect={onSelect} />);
+    const menu = screen.getByRole('menu', { name: 'Actions for Note.md' });
+    const items = within(menu).getAllByRole('menuitem');
+    Object.defineProperty(menu, 'clientHeight', { value: 100, configurable: true });
+    items.forEach((item, index) => {
+      Object.defineProperty(item, 'offsetTop', { value: index * 40, configurable: true });
+      Object.defineProperty(item, 'offsetHeight', { value: 36, configurable: true });
+    });
+    // End jumps to the last item, which starts below the visible area.
+    fireEvent.keyDown(items[0], { key: 'End' });
+    expect(items.at(-1)).toHaveFocus();
+    expect(menu.scrollTop).toBe((items.length - 1) * 40 + 36 - 100);
+    // Home returns to the first item, which scrolls back to the top.
+    fireEvent.keyDown(items.at(-1)!, { key: 'Home' });
+    expect(items[0]).toHaveFocus();
+    expect(menu.scrollTop).toBe(0);
+    // ArrowDown past the visible area scrolls just enough to reveal it.
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+    fireEvent.keyDown(items[1], { key: 'ArrowDown' });
+    expect(items[2]).toHaveFocus();
+    expect(menu.scrollTop).toBe(2 * 40 + 36 - 100);
+  });
 });
