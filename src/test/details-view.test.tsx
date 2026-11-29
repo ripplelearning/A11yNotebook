@@ -293,6 +293,40 @@ describe('accessible details view', () => {
     expect(onDelete).not.toHaveBeenCalled();
   });
 
+  it('cuts, copies, and pastes the focused item with Ctrl+X, Ctrl+C, and Ctrl+V', () => {
+    const onCut = vi.fn();
+    const onCopy = vi.fn();
+    const onPaste = vi.fn();
+    renderDetails({ onCut, onCopy, onPaste });
+    const alpha = screen.getByRole('gridcell', { name: 'Alpha.md' });
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: 'x', ctrlKey: true });
+    expect(onCut).toHaveBeenCalledTimes(1);
+    expect(onCut).toHaveBeenCalledWith(items[2]);
+    fireEvent.keyDown(alpha, { key: 'c', ctrlKey: true });
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(onCopy).toHaveBeenCalledWith(items[2]);
+    fireEvent.keyDown(alpha, { key: 'v', ctrlKey: true });
+    expect(onPaste).toHaveBeenCalledTimes(1);
+    expect(onPaste).toHaveBeenCalledWith(items[2]);
+    // A bare letter is type-ahead, not a cut: the clipboard stays untouched.
+    fireEvent.keyDown(alpha, { key: 'x' });
+    expect(onCut).toHaveBeenCalledTimes(1);
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(onPaste).toHaveBeenCalledTimes(1);
+  });
+
+  it('pastes into the current notebook from a header when no row has focus', () => {
+    const onPaste = vi.fn();
+    renderDetails({ onPaste });
+    const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    const nameHeader = within(grid).getByRole('columnheader', { name: 'Name' });
+    nameHeader.focus();
+    fireEvent.keyDown(nameHeader, { key: 'v', ctrlKey: true });
+    expect(onPaste).toHaveBeenCalledTimes(1);
+    expect(onPaste).toHaveBeenCalledWith(undefined);
+  });
+
   it('moves focus to a nearby item if the focused identity is removed', () => {
     const { rerender } = render(
       <DetailsView label="Notebook items" items={items} selectedPath={null} onSelect={vi.fn()} onOpen={vi.fn()} />,

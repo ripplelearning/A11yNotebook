@@ -105,6 +105,9 @@ export type CommandId =
   | 'context-cut'
   | 'context-copy'
   | 'context-paste'
+  | 'library-cut'
+  | 'library-copy'
+  | 'library-paste'
   | 'context-open-external'
   | 'context-copy-link'
   | 'context-toggle-task'
@@ -461,6 +464,33 @@ export const COMMANDS: CommandDefinition[] = [
     requiresSelection: true,
   },
   { id: 'context-paste', label: 'Paste', description: 'Paste text into the editor.', contexts: ['editor-selection'] },
+  {
+    // Library entry clipboard for the Notes and Files and Notebooks
+    // grids, mirroring the Organize Library dialog's model: cutting and
+    // pasting moves an item, copying and pasting duplicates it. These
+    // carry no registry shortcut on purpose: the grid handles Ctrl+X,
+    // Ctrl+C, and Ctrl+V where it has focus, exactly like the dialog's
+    // tree, so the global handler never steals those keys from text
+    // editing, the calendar, or a spreadsheet. The menu shows the keys
+    // (App.tsx adds them for display), and the shortcuts document lists
+    // them under the Details grid navigation keys.
+    id: 'library-cut',
+    label: 'Cut selected item',
+    description: 'Cut the selected note, file, link, or notebook so pasting it elsewhere moves it.',
+    contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
+  },
+  {
+    id: 'library-copy',
+    label: 'Copy selected item',
+    description: 'Copy the selected note, file, link, or notebook so pasting it elsewhere duplicates it.',
+    contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
+  },
+  {
+    id: 'library-paste',
+    label: 'Paste item',
+    description: 'Paste the cut or copied item here.',
+    contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
+  },
   {
     id: 'context-open-external',
     label: 'Open external link',

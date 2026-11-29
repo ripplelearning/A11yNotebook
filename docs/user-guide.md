@@ -141,8 +141,18 @@ Open With rather than being quietly treated as app-made notes. F2 opens
 a rename dialog. Delete asks before moving an item to the Recycle Bin;
 Shift+Delete deletes permanently. Deleting a note or notebook that holds
 tasks first warns you how many tasks will go with it, since tasks live
-inside notes and have no copy of their own. Space selects a row. To
-arrange notebooks, notes, and files in the library tree, use the
+inside notes and have no copy of their own. Space selects a row. Cut,
+copy, and paste work in these grids too, with Ctrl+X, Ctrl+C, and Ctrl+V
+or from the context menu: cutting and pasting moves an item into the
+notebook you paste into, with links fixed up as a move fixes them;
+copying and pasting duplicates it under a name that does not clash.
+Pasting on a notebook row puts the item inside that notebook; pasting
+anywhere else puts it in the notebook you are viewing, or in the Library
+root from the Notebooks view with nothing selected. A whole notebook can
+be cut or copied the same way, with everything inside it. A protected
+item cannot be moved this way: pasting it opens the same Unprotect
+dialog as moving it, and a copy of a protected item starts unprotected.
+To arrange notebooks, notes, and files in the library tree, use the
 Organize Library dialog below.
 
 Use **File → New note**, **File → New notebook**, or **Tools → Import

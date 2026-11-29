@@ -19,6 +19,21 @@ export default function GlobalContextMenu({ commands, label, x, y, invoker, disa
   const [position, setPosition] = useState({ x, y });
   const [activeIndex, setActiveIndex] = useState(0);
 
+  // The menu scrolls internally when it is capped at the viewport, so a
+  // keyboard-focused item near the bottom can sit below the visible area.
+  // Scroll the menu just enough to bring the focused item into view.
+  // (Manual scrollTop math, not scrollIntoView: the menu is the only
+  // scrollable ancestor, and this never scrolls the page behind it.)
+  const ensureVisible = (item: HTMLElement) => {
+    const element = menu.current;
+    if (!element) return;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < element.scrollTop) element.scrollTop = top;
+    else if (bottom > element.scrollTop + element.clientHeight)
+      element.scrollTop = bottom - element.clientHeight;
+  };
+
   useEffect(() => {
     const element = menu.current;
     const first = element?.querySelector<HTMLElement>('[role="menuitem"]');
@@ -97,7 +112,10 @@ export default function GlobalContextMenu({ commands, label, x, y, invoker, disa
             type="button"
             role="menuitem"
             tabIndex={index === activeIndex ? 0 : -1}
-            onFocus={() => setActiveIndex(index)}
+            onFocus={(event) => {
+              setActiveIndex(index);
+              ensureVisible(event.currentTarget);
+            }}
             aria-disabled={isDisabled}
             aria-description={command.description}
             title={command.description}

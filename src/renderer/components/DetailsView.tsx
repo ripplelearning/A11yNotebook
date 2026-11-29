@@ -28,6 +28,11 @@ export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
   onDelete?: (entry: T) => void;
   /** Shift+Delete handler; without it, Shift+Delete falls back to onDelete. */
   onDeletePermanent?: (entry: T) => void;
+  /** Library entry clipboard: Ctrl+X cuts, Ctrl+C copies, Ctrl+V pastes. */
+  onCut?: (entry: T) => void;
+  onCopy?: (entry: T) => void;
+  /** Paste target is the focused item when there is one; without a focused row the paste goes to the view's current notebook. */
+  onPaste?: (entry: T | undefined) => void;
   onContextMenu?: (entry: T, invoker: HTMLElement, pointer?: { x: number; y: number }) => void;
   emptyMessage?: string;
   /** Columns to display; defaults to Name and Type, the notebooks and notes grids. */
@@ -75,6 +80,9 @@ export default function DetailsView<T extends DetailsViewItem>({
   onRename,
   onDelete,
   onDeletePermanent,
+  onCut,
+  onCopy,
+  onPaste,
   onContextMenu,
   emptyMessage = 'No items to display.',
   columns = DEFAULT_COLUMNS,
@@ -269,6 +277,43 @@ export default function DetailsView<T extends DetailsViewItem>({
     }));
   };
 
+  const handleGridKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Library entry clipboard, handled here at the grid level so it works
+    // from a body cell, a header, or an empty grid — mirroring VaultTree,
+    // which owns Ctrl+X, Ctrl+C, and Ctrl+V for the Organize Library
+    // dialog tree. Cell handlers run first and preventDefault the keys
+    // they own, so a key already handled never reaches this handler. A
+    // cut or copy needs a focused row; a paste without one goes to the
+    // view's current notebook, so an empty notebook can still receive a
+    // pasted item.
+    if (event.defaultPrevented) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      // The focused cell names its item; a header or the empty-grid cell
+      // names none, so a paste from there goes to the view's current
+      // notebook. Reading the item off the event target keeps the cut
+      // on the row the user is actually on, rather than on whichever
+      // row the focus state last recorded.
+      const target = event.target instanceof HTMLElement ? event.target.closest('[data-path]') : null;
+      const path = target instanceof HTMLElement ? target.dataset.path : undefined;
+      const item = path ? sortedItems.find((entry) => entry.path === path) : undefined;
+      if (key === 'x' && onCut && item) {
+        event.preventDefault();
+        onCut(item);
+        return;
+      }
+      if (key === 'c' && onCopy && item) {
+        event.preventDefault();
+        onCopy(item);
+        return;
+      }
+      if (key === 'v' && onPaste) {
+        event.preventDefault();
+        onPaste(item);
+      }
+    }
+  };
+
   return (
     <div
       ref={grid}
@@ -278,6 +323,7 @@ export default function DetailsView<T extends DetailsViewItem>({
       aria-rowcount={sortedItems.length + 1}
       aria-colcount={columns.length}
       aria-multiselectable="false"
+      onKeyDown={handleGridKeyDown}
     >
       <div role="row" aria-rowindex={1}>
         {columns.map((column) => (
