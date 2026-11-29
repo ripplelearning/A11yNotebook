@@ -42,9 +42,7 @@ export function templateNameExists(templatePaths: string[], name: string): boole
 }
 
 export interface TemplateContext {
-  title: string;
   notebook: string;
-  now?: Date;
 }
 
 export interface ExpandedTemplate {
@@ -84,37 +82,31 @@ export const BUILT_IN_TEMPLATES: NoteTemplate[] = [
 ];
 
 /**
- * The filled-in text for each known placeholder (everything except
- * {{cursor}}, which is a position marker, not text). Shared by
- * expandTemplate() and by the template reading-view preview, so a
- * preview shows exactly what a filled copy would fill in.
+ * The filled-in text for the one auto-filled placeholder, {{notebook}}.
+ * Shared by expandTemplate() and by the template reading-view preview,
+ * so a preview shows exactly what a filled copy would fill in. Every
+ * other placeholder stays literal and renders as a fillable field.
  */
 export function knownPlaceholderValues(context: TemplateContext): Record<string, string> {
-  const now = context.now ?? new Date();
-  const pad = (value: number) => String(value).padStart(2, '0');
   return {
-    title: context.title,
     notebook: context.notebook,
-    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
-    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
-    weekday: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][now.getDay()],
   };
 }
 
-/** Expand known placeholders in a single pass; unknown placeholders remain literal. */
+/** Expand the {{notebook}} placeholder in a single pass; every other placeholder remains literal. */
 export function expandTemplate(template: string, context: TemplateContext): ExpandedTemplate {
   const values = knownPlaceholderValues(context);
   let content = '';
-  let cursor: number | undefined;
   let previous = 0;
-  for (const match of template.matchAll(/\{\{(title|notebook|date|time|weekday|cursor)\}\}/g)) {
+  for (const match of template.matchAll(/\{\{(notebook)\}\}/g)) {
     content += template.slice(previous, match.index);
-    if (match[1] === 'cursor') cursor ??= content.length;
-    else content += values[match[1]];
+    content += values[match[1]];
     previous = match.index + match[0].length;
   }
   content += template.slice(previous);
-  return { content, cursor: cursor ?? content.length };
+  // No placeholder positions the editing cursor any more: a note
+  // created from a template opens with the cursor at the end.
+  return { content, cursor: content.length };
 }
 
 export function validateNoteTitle(title: string): string | null {

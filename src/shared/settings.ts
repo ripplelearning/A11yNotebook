@@ -40,7 +40,7 @@ export interface NotebookSettings {
   autoBackupKeepCount?: number;
   /** Folder that holds automatic backups; blank means a Backups folder next to the library. */
   autoBackupFolder?: string;
-  /** ISO timestamp of the last completed automatic backup, or ''. */
+  /** ISO timestamp of the last completed automatic backup of this library, or ''. Per-library, like templatesSeeded and lastNotebookPath below: never carried over from another library's settings. */
   lastAutoBackupAt?: string;
   /** Keep the calendar offline: hide provider sync setup and never run a sync. */
   calendarOffline?: boolean;
@@ -305,6 +305,24 @@ function resolveShortcutConflicts(
       }
     }
   }
+}
+
+/**
+ * The settings that belong to one library, not to the user: whether its
+ * built-ins were seeded, which notebook was last open in it, and when
+ * it was last backed up. The settings file is mirrored to a shared
+ * global copy, and a library with no settings file of its own — every
+ * newly created library — falls back to that mirror. Returning those
+ * fields from the mirror would make the new library inherit the old
+ * one's state: its built-ins would never seed (the Templates folder
+ * never appears), its last notebook could restore from the wrong
+ * library, and its first automatic backup would wait out the old
+ * library's interval. Strip them at the fallback, so a library without
+ * its own settings always starts from "not seeded, no last notebook,
+ * never backed up" while keeping the user's own preferences.
+ */
+export function stripLibraryScopedSettings(settings: NotebookSettings): NotebookSettings {
+  return { ...settings, templatesSeeded: undefined, lastNotebookPath: undefined, lastAutoBackupAt: '' };
 }
 
 export function validateSettings(

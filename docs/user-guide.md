@@ -1104,9 +1104,11 @@ ordinary notes, so open one to edit it; editing a library's copy changes
 only that library's copy, and deleting a built-in copy leaves it deleted.
 Put your own safe, editable Markdown or HTML templates in `Templates/`
 to add more; HTML templates are cleaned up after they are filled in.
-You can use `{{title}}`, `{{date}}`, `{{time}}`, `{{weekday}}`,
-`{{notebook}}`, and `{{cursor}}`; the first cursor marker sets where
-the editing cursor lands. Built-ins change to the format you pick.
+Only `{{notebook}}` fills itself in, with the name of the notebook the
+new note is created in. `{{title}}`, `{{date}}`, `{{time}}`,
+`{{weekday}}`, and `{{cursor}}` are fillable textboxes like any other
+`{{Name}}` (see below), so fill them in while reading. Built-ins change
+to the format you pick.
 
 **Save note as template** (Ctrl+Shift+S) saves the open note as a
 template: choose a template name (already filled in with the note's
@@ -1115,7 +1117,7 @@ template is made. The template keeps the note's format (Markdown or
 HTML). If a template with that name already exists, the dialog asks
 whether to replace it.
 
-Any other `{{Name}}` in a template is a fillable textbox: opening a note
+Any `{{Name}}` other than `{{notebook}}` in a template is a fillable textbox: opening a note
 made from the template shows a textbox named for it in the reading view
 (a name used twice gets numbered names, such as "Client Name 1" and
 "Client Name 2"). Fill the boxes in while reading; the rest of the note

@@ -8,34 +8,27 @@ import {
   validateNoteTitle,
 } from '../shared/templates';
 
-const now = new Date(2026, 9, 3, 9, 5);
-
 describe('template expansion', () => {
-  it('expands local date, time, title, notebook, and weekday with exact cursor offset', () => {
+  it('expands only the notebook placeholder and leaves the rest as fillable markers', () => {
     const expanded = expandTemplate('{{title}} {{date}} {{time}} {{weekday}} {{notebook}} {{cursor}}hello', {
-      title: 'My note',
       notebook: 'Work',
-      now,
     });
-    expect(expanded.content).toBe('My note 2026-10-03 09:05 Saturday Work hello');
-    expect(expanded.content.slice(expanded.cursor)).toBe('hello');
+    expect(expanded.content).toBe('{{title}} {{date}} {{time}} {{weekday}} Work {{cursor}}hello');
+    expect(expanded.cursor).toBe(expanded.content.length);
   });
 
-  it('does not recursively expand injected placeholders and preserves unknown tokens', () => {
-    expect(
-      expandTemplate('{{title}} {{unknown}} {{cursor}}a{{cursor}}b', { title: '{{date}}', notebook: '', now }),
-    ).toEqual({
-      content: '{{date}} {{unknown}} ab',
-      cursor: 21,
-    });
+  it('leaves unknown tokens and former placeholders literal', () => {
+    const expanded = expandTemplate('{{title}} {{unknown}} {{cursor}}a{{cursor}}b', { notebook: '' });
+    expect(expanded.content).toBe('{{title}} {{unknown}} {{cursor}}a{{cursor}}b');
+    expect(expanded.cursor).toBe(expanded.content.length);
   });
 
-  it('uses end-of-content when no cursor token is present and textarea UTF-16 offsets', () => {
-    expect(expandTemplate('😀{{cursor}}x', { title: '', notebook: '', now }).cursor).toBe(2);
-    expect(expandTemplate('hello', { title: '', notebook: '', now })).toEqual({ content: 'hello', cursor: 5 });
+  it('uses end-of-content for the cursor and textarea UTF-16 offsets', () => {
+    expect(expandTemplate('😀{{cursor}}x', { notebook: '' }).cursor).toBe(13);
+    expect(expandTemplate('hello', { notebook: '' })).toEqual({ content: 'hello', cursor: 5 });
   });
 
-  it('provides all five built-in templates with a usable cursor', () => {
+  it('provides all five built-in templates with the notebook expanded and the rest as fields', () => {
     expect(BUILT_IN_TEMPLATES.map((template) => template.name)).toEqual([
       'Daily',
       'Meeting',
@@ -44,12 +37,17 @@ describe('template expansion', () => {
       'Lecture',
     ]);
     for (const template of BUILT_IN_TEMPLATES) {
-      const expanded = expandTemplate(template.content, { title: 'Test', notebook: 'Work', now });
-      expect(expanded.content).toContain('# Test');
-      expect(expanded.content).not.toContain('{{');
-      expect(expanded.cursor).toBeGreaterThan(0);
-      expect(expanded.cursor).toBeLessThanOrEqual(expanded.content.length);
+      const expanded = expandTemplate(template.content, { notebook: 'Work' });
+      expect(expanded.content).not.toContain('{{notebook}}');
+      expect(expanded.content).toContain('{{title}}');
+      expect(expanded.content).toContain('{{cursor}}');
+      expect(expanded.cursor).toBe(expanded.content.length);
     }
+    expect(
+      expandTemplate(BUILT_IN_TEMPLATES.find((template) => template.id === 'project')!.content, {
+        notebook: 'Work',
+      }).content,
+    ).toContain('Notebook: Work');
   });
 });
 
