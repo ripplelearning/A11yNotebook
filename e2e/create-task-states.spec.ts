@@ -15,6 +15,7 @@ import {
   dismissTutorial,
   launchApp,
   openNotebook,
+  pressShortcut,
   seedLibrary,
   switchView,
   waitForApp,
@@ -83,7 +84,7 @@ test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in root 
     await switchView(page, 'Control+4', async () => page.getByRole('heading', { name: 'Tasks' }).count());
     // The Tasks view lists the pre-existing task.
     await expect(page.getByRole('checkbox', { name: 'Old task' })).toBeVisible({ timeout: 10000 });
-    await page.keyboard.press('Control+n');
+    await pressShortcut(page, 'Control+n');
     const dialog = page.getByRole('dialog', { name: 'New task' });
     await expect(dialog).toBeVisible({ timeout: 5000 });
     await dialog.getByLabel('Task description').fill('Task from the Tasks view');
@@ -101,7 +102,7 @@ test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in root 
 test('Scenario D: Quick Task with a notebook open writes into that notebook — and lists on the Tasks view', async () => {
   const { app, page, paths } = await launchWithExistingTasks();
   try {
-    await page.keyboard.press('Control+q');
+    await pressShortcut(page, 'Control+q');
     const dialog = page.getByRole('dialog', { name: 'Quick Task' });
     await expect(dialog).toBeVisible({ timeout: 5000 });
     await dialog.getByLabel('Quick Task').fill('Quick task in Archive');
