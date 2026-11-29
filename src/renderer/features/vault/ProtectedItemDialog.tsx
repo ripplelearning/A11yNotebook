@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Modal from '../../components/Modal';
 
-export type ProtectedAction = 'edit' | 'rename' | 'move' | 'delete' | 'delete-permanent';
+export type ProtectedAction = 'edit' | 'rename' | 'move' | 'paste-move' | 'delete' | 'delete-permanent';
 
 interface Props {
   itemName: string;
@@ -16,6 +16,7 @@ const ACTION_PHRASE: Record<ProtectedAction, string> = {
   edit: 'edit it',
   rename: 'rename it',
   move: 'move it',
+  'paste-move': 'move it',
   delete: 'delete it',
   'delete-permanent': 'delete it',
 };

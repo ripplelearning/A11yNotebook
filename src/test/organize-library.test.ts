@@ -14,6 +14,7 @@ import {
   relocateNode,
   remapPathAfterOps,
   setProtectedFlag,
+  validateLivePaste,
   validateStageDelete,
   validateStageRelocate,
 } from '../renderer/features/vault/organize-library';
@@ -161,6 +162,45 @@ describe('organize-library helpers', () => {
     expect(remapPathAfterOps('Archive/Old.md', ops)).toBe('Archive/Old.md');
     const once = remapPathAfterOps('Work/Guide.md', ops);
     expect(once && remapPathAfterOps(once, ops)).toBe(once);
+  });
+
+  it('validates live pastes for the grids: cut moves, copy duplicates, protection blocks cuts only', () => {
+    const entries = fixture();
+    // A cut across notebooks is a move; cutting a root item to the
+    // Library root changes nothing, so it is refused.
+    expect(validateLivePaste(entries, 'Work/Guide.md', 'Archive', 'cut')).toEqual({
+      kind: 'ok',
+      destination: 'Archive',
+    });
+    expect(validateLivePaste(entries, 'Top.md', 'Archive', 'cut')).toEqual({
+      kind: 'ok',
+      destination: 'Archive',
+    });
+    expect(validateLivePaste(entries, 'Top.md', '', 'cut').kind).toBe('error');
+    // A copy into the same notebook is fine: the copy takes a new name.
+    expect(validateLivePaste(entries, 'Work/Guide.md', 'Work', 'copy')).toEqual({
+      kind: 'ok',
+      destination: 'Work',
+    });
+    // A cut back into the same notebook changes nothing.
+    expect(validateLivePaste(entries, 'Work/Guide.md', 'Work', 'cut').kind).toBe('error');
+    // Neither a cut nor a copy may land inside itself or a descendant.
+    expect(validateLivePaste(entries, 'Work', 'Work', 'cut').kind).toBe('error');
+    expect(validateLivePaste(entries, 'Work', 'Work', 'copy').kind).toBe('error');
+    // A protected item blocks a cut, and so does a notebook holding one;
+    // a copy of a protected item is allowed and starts unprotected.
+    const protectedCut = validateLivePaste(entries, 'Work/Tasks.md', 'Archive', 'cut');
+    expect(protectedCut.kind).toBe('protected');
+    if (protectedCut.kind === 'protected') expect(protectedCut.block.path).toBe('Work/Tasks.md');
+    const protectedNotebook = validateLivePaste(entries, 'Work', 'Archive', 'cut');
+    expect(protectedNotebook.kind).toBe('protected');
+    if (protectedNotebook.kind === 'protected') expect(protectedNotebook.block.path).toBe('Work/Tasks.md');
+    expect(validateLivePaste(entries, 'Work/Tasks.md', 'Archive', 'copy').kind).toBe('ok');
+    expect(validateLivePaste(entries, 'Work', 'Archive', 'copy').kind).toBe('ok');
+    // A missing source or a destination that is not a notebook is an error.
+    expect(validateLivePaste(entries, 'Missing.md', 'Archive', 'cut').kind).toBe('error');
+    expect(validateLivePaste(entries, 'Top.md', 'Missing', 'cut').kind).toBe('error');
+    expect(validateLivePaste(entries, 'Top.md', 'Archive/Old.md', 'cut').kind).toBe('error');
   });
 
   it('clones entries deeply and exposes parent and base names', () => {

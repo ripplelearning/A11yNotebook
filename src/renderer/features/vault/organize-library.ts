@@ -141,6 +141,12 @@ export type StageCheck =
   | { kind: 'error'; message: string }
   | { kind: 'protected'; block: { path: string; name: string } };
 
+/** A live paste check for the Notes and Files and Notebooks grids. */
+export type LivePasteCheck =
+  | { kind: 'ok'; destination: string }
+  | { kind: 'error'; message: string }
+  | { kind: 'protected'; block: { path: string; name: string } };
+
 function siblingNames(entries: VaultEntry[], parent: string): Set<string> {
   if (!parent) return new Set(entries.map((entry) => entry.name));
   const folder = findEntryInTree(entries, parent);
@@ -175,6 +181,48 @@ export function validateStageDelete(entries: VaultEntry[], targetPath: string): 
   const block = findProtectionBlockInTree(entries, targetPath);
   if (block) return { kind: 'protected', block };
   return { kind: 'ok' };
+}
+
+/**
+ * Validate pasting a cut or copied entry from the live library into a
+ * notebook, for the Notes and Files and Notebooks grids. The grids apply
+ * immediately — unlike the Organize Library dialog, which stages — so
+ * this checks the live tree instead of a draft. A cut is a move: it
+ * refuses pasting back into the same notebook, moving into itself or a
+ * descendant, and any protected item at or below the source. A copy
+ * only refuses placing the copy inside itself or a descendant; a
+ * protected source copies fine, and the copy starts unprotected,
+ * exactly like the dialog's copy.
+ */
+export function validateLivePaste(
+  entries: VaultEntry[],
+  sourcePath: string,
+  destinationNotebook: string,
+  mode: 'cut' | 'copy',
+): LivePasteCheck {
+  const node = findEntryInTree(entries, sourcePath);
+  if (!node) return { kind: 'error', message: 'The cut or copied item is no longer in the library.' };
+  if (destinationNotebook) {
+    const destination = findEntryInTree(entries, destinationNotebook);
+    if (!destination || destination.kind !== 'notebook')
+      return { kind: 'error', message: 'The destination notebook is no longer in the library.' };
+  }
+  if (mode === 'cut' && parentPath(sourcePath) === destinationNotebook)
+    return {
+      kind: 'error',
+      message: destinationNotebook ? `Already in ${baseName(destinationNotebook)}.` : 'Already at the Library root.',
+    };
+  if (destinationNotebook && isAtOrUnder(destinationNotebook, sourcePath))
+    return {
+      kind: 'error',
+      message:
+        mode === 'cut' ? 'An item cannot be moved inside itself.' : 'A copy cannot be placed inside itself.',
+    };
+  if (mode === 'cut') {
+    const block = findProtectionBlockInTree(entries, sourcePath);
+    if (block) return { kind: 'protected', block };
+  }
+  return { kind: 'ok', destination: destinationNotebook };
 }
 
 /**

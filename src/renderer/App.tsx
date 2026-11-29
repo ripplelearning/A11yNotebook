@@ -114,9 +114,13 @@ import OrganizeLibraryDialog from './features/vault/OrganizeLibraryDialog';
 import ItemPropertiesDialog from './features/vault/ItemPropertiesDialog';
 import ProtectedItemDialog, { type ProtectedAction } from './features/vault/ProtectedItemDialog';
 import {
+  baseName,
   findEntryInTree,
   findProtectionBlockInTree,
+  nonCollidingCopyName,
+  parentPath,
   remapPathAfterOps,
+  validateLivePaste,
   type StagedOp,
 } from './features/vault/organize-library';
 import { useUpdater } from './hooks/useUpdater';
@@ -587,6 +591,16 @@ export default function App() {
   );
   const [selectedTab, setSelectedTab] = useState('notes-files');
   const [contextMenu, setContextMenu] = useState<ContextMenuRequest | null>(null);
+  /**
+   * The library entry clipboard for the Notes and Files and Notebooks
+   * grids, mirroring the Organize Library dialog's model: a cut entry is
+   * moved when pasted, a copied entry is duplicated, and a copy stays on
+   * the clipboard for repeated pastes. Unlike the dialog, the grids
+   * apply immediately — nothing here is staged.
+   */
+  const [entryClipboard, setEntryClipboard] = useState<{ mode: 'cut' | 'copy'; path: string } | null>(null);
+  const entryClipboardRef = useRef(entryClipboard);
+  entryClipboardRef.current = entryClipboard;
   const [deleteLibraryTarget, setDeleteLibraryTarget] = useState<{ name: string; path: string; permanent: boolean } | null>(null);
   const [deleteGuard, setDeleteGuard] = useState<{
     path: string;
@@ -1300,6 +1314,8 @@ export default function App() {
     blockingIsTarget: boolean;
     action: ProtectedAction;
   } | null>(null);
+  /** A paste held while the Protected dialog asks about its cut source; Unprotect resumes it. */
+  const pendingPasteRef = useRef<{ source: string; destination: string } | null>(null);
   const [attachment, setAttachment] = useState<AttachmentPreview | null>(null);
   const [externalFile, setExternalFile] = useState<VaultEntry | null>(null);
   const externalOperationGeneration = useRef(0);
@@ -5256,6 +5272,10 @@ export default function App() {
       renameEntry(request.targetPath, true);
     } else if (request.action === 'move') {
       setItemDialog({ action: 'move', path: request.targetPath });
+    } else if (request.action === 'paste-move') {
+      const pending = pendingPasteRef.current;
+      pendingPasteRef.current = null;
+      if (pending) void runLibraryPaste(pending.source, pending.destination, true);
     } else if (request.action === 'delete') {
       void deleteEntry(request.targetPath, true);
     } else if (request.action === 'delete-permanent') {
@@ -5444,6 +5464,62 @@ export default function App() {
     setItemDialog({ action: 'rename', path: entryPath, name: entryPath.split('/').at(-1) });
   };
 
+  /**
+   * Remap open notes, the selected tab, the tree selection, and the
+   * selected notebook after an entry moves from `source` to
+   * `destination`, then re-read the moved notes. Shared by the Move and
+   * Rename dialog (submitItem) and by cut-and-paste moves: the
+   * filesystem move has committed, so the annotations load and the
+   * external-change check must see the new paths, not the stale old
+   * ones, while the content re-read below awaits — a load for the old
+   * path rejects with ENOENT and a missing file reads as an external
+   * deletion. A move never changes content, so the synchronous remap
+   * lands first and the re-read follows.
+   */
+  const remapOpenStateAfterMove = async (source: string, destination: string) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) return;
+    const moved = (relative: string) =>
+      relative === source || relative.startsWith(`${source}/`) ? destination + relative.slice(source.length) : relative;
+    setSelectedNotebookPath((current) => (current ? moved(current) : current));
+    setOpenNotes(
+      openNotes.map((note) => {
+        const nextPath = moved(note.path);
+        if (nextPath === note.path) return note;
+        return {
+          ...note,
+          id: nextPath,
+          path: nextPath,
+          title: nextPath
+            .split('/')
+            .at(-1)!
+            .replace(/\.(?:md|html|htm|txt)$/i, ''),
+        };
+      }),
+    );
+    setSelectedTab(moved(selectedTab));
+    setTreeSelection(destination);
+    for (const note of openNotes) synchronization.clearConflict(note.path);
+    const refreshed = await Promise.all(
+      openNotes.map(async (note) => {
+        const nextPath = moved(note.path);
+        const content = await bridge.readNote(nextPath);
+        return {
+          ...note,
+          id: nextPath,
+          path: nextPath,
+          title: nextPath
+            .split('/')
+            .at(-1)!
+            .replace(/\.(?:md|html|htm|txt)$/i, ''),
+          content,
+          saved: content,
+        };
+      }),
+    );
+    setOpenNotes(refreshed);
+  };
+
   const submitItem = async (
     name: string,
     notebook: string,
@@ -5531,48 +5607,7 @@ export default function App() {
       setRelocatingPath(undefined);
     }
     if (findEntry(updated.entries, source)) return; // Native confirmation was cancelled.
-    // Remap open-note paths synchronously first: the filesystem move has
-    // committed, so the annotations load and the external-change check
-    // must see the new paths, not the stale old ones, while the content
-    // re-read below awaits — same stale-path window as
-    // applyOrganizeResult (a load for the old path rejects with ENOENT
-    // and a missing file reads as an external deletion).
-    setOpenNotes(
-      openNotes.map((note) => {
-        const nextPath = moved(note.path);
-        if (nextPath === note.path) return note;
-        return {
-          ...note,
-          id: nextPath,
-          path: nextPath,
-          title: nextPath
-            .split('/')
-            .at(-1)!
-            .replace(/\.(?:md|html|htm|txt)$/i, ''),
-        };
-      }),
-    );
-    setSelectedTab(moved(selectedTab));
-    setTreeSelection(destination);
-    for (const note of openNotes) synchronization.clearConflict(note.path);
-    const refreshed = await Promise.all(
-      openNotes.map(async (note) => {
-        const nextPath = moved(note.path);
-        const content = await bridge.readNote(nextPath);
-        return {
-          ...note,
-          id: nextPath,
-          path: nextPath,
-          title: nextPath
-            .split('/')
-            .at(-1)!
-            .replace(/\.(?:md|html|htm|txt)$/i, ''),
-          content,
-          saved: content,
-        };
-      }),
-    );
-    setOpenNotes(refreshed);
+    await remapOpenStateAfterMove(source, destination);
     setStatusMessage('Item moved and local links repaired.');
   };
 
@@ -5597,6 +5632,131 @@ export default function App() {
           ? window.a11yNotebook?.vault.reveal(entry.path)
           : window.a11yNotebook?.vault.openExternal(entry.path)
       )?.catch(() => setStatusMessage('Could not open the selected item.'));
+  };
+
+  /**
+   * The notebook a grid paste goes into, mirroring the Organize Library
+   * dialog: a focused notebook is the destination, otherwise the
+   * notebook the focused item sits in. With no focused item, the
+   * selected notebook counts, then the open Notes and Files notebook;
+   * the Notebooks view with nothing selected pastes to the Library root.
+   */
+  const pasteTargetNotebook = (focusedPath?: string): string => {
+    const focused = focusedPath ? findEntry(vault?.entries ?? [], focusedPath) : undefined;
+    if (focused?.kind === 'notebook') return focused.path;
+    if (focused) return parentPath(focused.path);
+    const selected = findEntry(vault?.entries ?? [], treeSelection);
+    if (selected?.kind === 'notebook') return selected.path;
+    if (selectedTab === 'notes-files') return selectedNotebookPath ?? '';
+    return '';
+  };
+
+  const cutLibraryEntry = (entry: VaultEntry) => {
+    setEntryClipboard({ mode: 'cut', path: entry.path });
+    setStatusMessage(`Cut ${entry.name}. Paste into a notebook to move it.`);
+  };
+
+  const copyLibraryEntry = (entry: VaultEntry) => {
+    setEntryClipboard({ mode: 'copy', path: entry.path });
+    setStatusMessage(`Copied ${entry.name}. Paste into a notebook to duplicate it.`);
+  };
+
+  /** Strip the Electron IPC wrapper from a bridge error, as the import flow does. */
+  const cleanBridgeError = (failure: unknown): string =>
+    (failure instanceof Error ? failure.message : '').replace(
+      /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
+      '',
+    );
+
+  /**
+   * Paste the entry clipboard into a notebook. A cut moves the item
+   * (links fixed up, open notes remapped, exactly like the Move dialog);
+   * a copy duplicates it under a name that does not clash and stays on
+   * the clipboard for repeated pastes. Protection blocks a cut the same
+   * way it blocks a move: the Protected dialog offers Unprotect, which
+   * resumes this paste once the protection is gone.
+   */
+  const runLibraryPaste = async (sourcePath: string, destinationNotebook: string, bypassProtection = false) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge || !vault) return;
+    const clipboard = entryClipboardRef.current;
+    if (!clipboard || clipboard.path !== sourcePath) {
+      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      return;
+    }
+    const entries = vault.entries;
+    const source = findEntry(entries, sourcePath);
+    if (!source) {
+      setEntryClipboard(null);
+      setStatusMessage('The cut or copied item is no longer in the library.');
+      return;
+    }
+    const check = validateLivePaste(entries, sourcePath, destinationNotebook, clipboard.mode);
+    if (check.kind === 'error') {
+      setStatusMessage(check.message);
+      return;
+    }
+    if (check.kind === 'protected') {
+      if (bypassProtection) {
+        // Protection was just removed; the backend enforces it again below.
+      } else {
+        pendingPasteRef.current = { source: sourcePath, destination: destinationNotebook };
+        openProtectedRequest(sourcePath, 'paste-move');
+        return;
+      }
+    }
+    const destinationName = destinationNotebook ? baseName(destinationNotebook) : 'Library root';
+    // Focus the pasted row only when it lands in the notebook whose
+    // Notes and Files grid is open; otherwise the focus request would
+    // linger and yank focus on a later visit to that view.
+    const focusPasted = selectedTab === 'notes-files' && destinationNotebook === (selectedNotebookPath ?? '');
+    try {
+      if (clipboard.mode === 'cut') {
+        if (openNotes.some((note) => note.content !== note.saved)) {
+          setStatusMessage('Save or resolve all unsaved notes before moving.');
+          return;
+        }
+        const destination = [destinationNotebook, source.name].filter(Boolean).join('/');
+        setRelocatingPath(sourcePath);
+        try {
+          const updated = await bridge.move(sourcePath, destination);
+          if (!updated) return;
+          setVault(updated);
+          if (findEntry(updated.entries, sourcePath)) return; // Native confirmation was cancelled.
+          setEntryClipboard(null);
+          await remapOpenStateAfterMove(sourcePath, destination);
+          if (focusPasted) setPendingGridFocusPath(destination);
+          setStatusMessage(`Moved ${source.name} into ${destinationName}.`);
+        } finally {
+          setRelocatingPath(undefined);
+        }
+      } else {
+        if (!bridge.copyEntry) {
+          setStatusMessage('Copying is unavailable.');
+          return;
+        }
+        const name = nonCollidingCopyName(entries, destinationNotebook, source.name);
+        const destination = [destinationNotebook, name].filter(Boolean).join('/');
+        const updated = await bridge.copyEntry(sourcePath, destination);
+        if (!updated) return;
+        setVault(updated);
+        setTreeSelection(destination);
+        if (focusPasted) setPendingGridFocusPath(destination);
+        setStatusMessage(`Copied ${source.name} as ${name} into ${destinationName}.`);
+      }
+    } catch (failure) {
+      const message = cleanBridgeError(failure);
+      setStatusMessage(message ? `Could not paste ${source.name}. ${message}` : `Could not paste ${source.name}.`);
+    }
+  };
+
+  const pasteLibraryEntry = (focusedPath?: string) => {
+    const clipboard = entryClipboardRef.current;
+    if (!clipboard) {
+      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      return;
+    }
+    void runLibraryPaste(clipboard.path, pasteTargetNotebook(focusedPath));
   };
 
   const openContextMenu = (target: HTMLElement, pointer?: { x: number; y: number }) => {
@@ -6008,6 +6168,12 @@ export default function App() {
         else next.add(request.tabId!);
         return next;
       });
+    } else if (commandId === 'library-cut' && entry) {
+      cutLibraryEntry(entry);
+    } else if (commandId === 'library-copy' && entry) {
+      copyLibraryEntry(entry);
+    } else if (commandId === 'library-paste') {
+      pasteLibraryEntry(request.path);
     } else if (commandId === 'context-cut' || commandId === 'context-copy') {
       try {
         await navigator.clipboard.writeText(request.selection ?? '');
@@ -7334,6 +7500,22 @@ export default function App() {
       else setStatusMessage('Select an item before revealing it.');
       return;
     }
+    if (commandId === 'library-cut' || commandId === 'library-copy') {
+      const entry = findEntry(vault?.entries ?? [], treeSelection);
+      if (!entry) {
+        setStatusMessage(
+          commandId === 'library-cut' ? 'Select an item before cutting it.' : 'Select an item before copying it.',
+        );
+        return;
+      }
+      if (commandId === 'library-cut') cutLibraryEntry(entry);
+      else copyLibraryEntry(entry);
+      return;
+    }
+    if (commandId === 'library-paste') {
+      pasteLibraryEntry();
+      return;
+    }
     if (commandId === 'encrypt-current-note') {
       if (currentNote && securityEnabled && encryptedNotePath !== currentNote.path) {
         setNotePasswordDialog({
@@ -8131,6 +8313,9 @@ export default function App() {
     }
     if (id === 'toggle-read-only-mode') return !currentNote || currentNoteEditLocked || currentNoteIsWebpage;
     if (id === 'organize-library') return !vault;
+    if (id === 'library-cut' || id === 'library-copy')
+      return !window.a11yNotebook || !vault || !treeSelection;
+    if (id === 'library-paste') return !window.a11yNotebook || !vault || !entryClipboard;
     if (id === 'enable-reading-mode') return !currentNote;
     if (id === 'find-in-document')
       return !currentNote && !(selectedTab === 'attachment' && attachment);
@@ -8254,17 +8439,27 @@ export default function App() {
               ? { ...command, label: 'Unpin tab' }
               : command.id === 'context-protect' && contextEntry?.protected
                 ? { ...command, label: 'Unprotect selected item' }
-                : command.id === 'new-task' &&
-                    (contextMenu.context === 'tree-note' ||
-                      contextMenu.context === 'attachment' ||
-                      contextMenu.context === 'link')
-                  ? { ...command, label: 'Create task' }
-                  : command.id === 'context-delete' &&
-                      contextEntry &&
-                      isAliusPath(contextEntry.path) &&
-                      contextEntry.aliusBroken
-                    ? { ...command, label: 'Remove the Alius' }
-                    : command,
+                : // The library clipboard commands carry no registry
+                  // shortcut (the grid owns the keys), so the menu shows
+                  // the short dialog-style labels and the keys instead
+                  // of the registry's longer labels.
+                  command.id === 'library-cut'
+                  ? { ...command, label: 'Cut', shortcut: 'Ctrl+X' }
+                  : command.id === 'library-copy'
+                    ? { ...command, label: 'Copy', shortcut: 'Ctrl+C' }
+                    : command.id === 'library-paste'
+                      ? { ...command, label: 'Paste', shortcut: 'Ctrl+V' }
+                      : command.id === 'new-task' &&
+                          (contextMenu.context === 'tree-note' ||
+                            contextMenu.context === 'attachment' ||
+                            contextMenu.context === 'link')
+                        ? { ...command, label: 'Create task' }
+                        : command.id === 'context-delete' &&
+                            contextEntry &&
+                            isAliusPath(contextEntry.path) &&
+                            contextEntry.aliusBroken
+                          ? { ...command, label: 'Remove the Alius' }
+                          : command,
         )
     : [];
   // Alius records share the link context, but their extra actions live
@@ -8306,6 +8501,7 @@ export default function App() {
     disabledContextCommands.add('context-reveal');
   if (contextMenu?.context === 'tree-note' && (!securityEnabled || encryptedNotePath === contextMenu.path))
     disabledContextCommands.add('context-encrypt-note');
+  if (!entryClipboard) disabledContextCommands.add('library-paste');
   const contextMenuLabel = contextMenu?.path
     ? `Actions for ${contextMenu.path.split('/').at(-1)}`
     : contextMenu?.tabId
@@ -8705,6 +8901,9 @@ export default function App() {
               onRename={(entry) => renameEntry(entry.path)}
               onDelete={(entry) => void deleteEntry(entry.path)}
               onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
+              onCut={(entry) => cutLibraryEntry(entry)}
+              onCopy={(entry) => copyLibraryEntry(entry)}
+              onPaste={(entry) => pasteLibraryEntry(entry?.path)}
               onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
             />
           ) : null}
@@ -8851,6 +9050,9 @@ export default function App() {
                 onRename={(entry) => renameEntry(entry.path)}
                 onDelete={(entry) => void deleteEntry(entry.path)}
                 onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
+                onCut={(entry) => cutLibraryEntry(entry)}
+                onCopy={(entry) => copyLibraryEntry(entry)}
+                onPaste={(entry) => pasteLibraryEntry(entry?.path)}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
               />
             ) : selectedTab === 'notes-files' ? (
@@ -8869,6 +9071,9 @@ export default function App() {
                 onRename={(entry) => renameEntry(entry.path)}
                 onDelete={(entry) => void deleteEntry(entry.path)}
                 onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
+                onCut={(entry) => cutLibraryEntry(entry)}
+                onCopy={(entry) => copyLibraryEntry(entry)}
+                onPaste={(entry) => pasteLibraryEntry(entry?.path)}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
               />
             ) : selectedTab === 'calendar' ? (
