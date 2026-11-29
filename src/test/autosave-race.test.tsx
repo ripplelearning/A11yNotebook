@@ -29,6 +29,12 @@ function setup() {
   let lock: () => void = () => undefined;
   const reminderListeners = new Set<(event: VaultReminderEvent) => void>();
   const saveNoteResolvers: Array<() => void> = [];
+  // Models IPC latency for disk reads: while held, readNote stays
+  // in flight, so a disk check the watcher triggered can still be
+  // running when more keystrokes land — as in the real app, where
+  // the check crosses two IPC round trips.
+  let readsHeld = false;
+  const readResolvers: Array<() => void> = [];
   const vault: VaultInfo = {
     name: 'Study',
     path: '/study',
@@ -46,9 +52,25 @@ function setup() {
       ...vaultExtensions(),
       open: vi.fn(async () => vault),
       get: vi.fn(async () => vault),
-      readNote: vi.fn(async () => content),
-      saveNote: vi.fn(async (_path: string, value: string) => {
+      readNote: vi.fn(async () => {
+        if (readsHeld) {
+          await new Promise<void>((resolve) => readResolvers.push(resolve));
+        }
+        return content;
+      }),
+      saveNote: vi.fn(async (_path: string, value: string, expected?: string) => {
+        // Models the main process faithfully: the baseline check
+        // rejects a write whose expected content no longer matches
+        // the disk, the rename lands (and the watcher reports it)
+        // before the IPC resolves — the search-index rebuild holds
+        // the promise open past the watcher event.
+        if (expected !== undefined && expected !== content) {
+          throw new Error('Note changed on disk. Resolve the conflict before saving.');
+        }
         content = value;
+        changedListeners.forEach((callback) =>
+          callback({ vaultPath: '/study', paths: ['Note.md'], changedAt: Date.now() }),
+        );
         return new Promise<void>((resolve) => {
           saveNoteResolvers.push(resolve);
         });
@@ -144,6 +166,19 @@ function setup() {
     lock: () => lock(),
     reminder: (event: VaultReminderEvent) => reminderListeners.forEach((callback) => callback(event)),
     readContent: () => content,
+    holdReads: () => {
+      readsHeld = true;
+    },
+    releaseReads: () => {
+      readsHeld = false;
+      readResolvers.splice(0).forEach((resolve) => resolve());
+    },
+    writeExternal: (value: string) => {
+      content = value;
+      changedListeners.forEach((callback) =>
+        callback({ vaultPath: '/study', paths: ['Note.md'], changedAt: Date.now() }),
+      );
+    },
     resolveSaves: () => {
       saveNoteResolvers.splice(0).forEach((resolve) => resolve());
     },
@@ -184,5 +219,113 @@ describe('autosave/manual-save race', () => {
     });
     expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
     expect(within(screen.getByLabelText('Status bar')).getByRole('status')).toHaveTextContent('Saved Note.');
+  });
+
+  it('an autosave in flight does not turn the app’s own write into a conflict', async () => {
+    const { bridge, resolveSaves, holdReads, releaseReads } = setup();
+    const editor = await editNote();
+    vi.useFakeTimers();
+    fireEvent.change(editor, { target: { value: 'first edit' } });
+    holdReads();
+    await vi.advanceTimersByTimeAsync(900);
+    // The autosave fired and its write landed on disk, but the save
+    // is still in flight: the main-process index rebuild holds the
+    // IPC open past the watcher event, and the disk check it
+    // triggered is still waiting on its read.
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(1);
+    // More keystrokes land while the save — and the disk check — are
+    // still in flight.
+    fireEvent.change(editor, { target: { value: 'first edit more' } });
+    await act(async () => {
+      releaseReads();
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    // The watcher reported the app's own write in the meantime; it
+    // must not raise a conflict while the save that made it is still
+    // pending.
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The follow-up autosave for the remaining edits fires with the
+    // fresh baseline and succeeds.
+    await vi.advanceTimersByTimeAsync(900);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(2);
+    expect(bridge.vault.saveNote).toHaveBeenLastCalledWith('Note.md', 'first edit more', 'first edit');
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
+    expect(within(screen.getByLabelText('Status bar')).getByRole('status')).toHaveTextContent('Saved Note.');
+  });
+
+  it('a second autosave does not fire with the stale baseline while the first is in flight', async () => {
+    const { bridge, resolveSaves } = setup();
+    const editor = await editNote();
+    vi.useFakeTimers();
+    fireEvent.change(editor, { target: { value: 'first edit' } });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(1);
+    fireEvent.change(editor, { target: { value: 'first edit more' } });
+    // Past the next autosave deadline while the first save is still
+    // in flight: without the fix the second save fires with the
+    // pre-save baseline and the main process rejects it as "Note
+    // changed on disk".
+    await vi.advanceTimersByTimeAsync(900);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(2);
+    expect(bridge.vault.saveNote).toHaveBeenLastCalledWith('Note.md', 'first edit more', 'first edit');
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
+  });
+
+  it('a manual save waits for an in-flight autosave instead of racing it', async () => {
+    const { bridge, resolveSaves } = setup();
+    const editor = await editNote();
+    vi.useFakeTimers();
+    fireEvent.change(editor, { target: { value: 'first edit' } });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(1);
+    fireEvent.change(editor, { target: { value: 'first edit more' } });
+    fireEvent.keyDown(editor, { key: 's', ctrlKey: true });
+    // The manual save waits for the autosave: no second save fires yet.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The waited manual save now runs with the fresh baseline.
+    expect(bridge.vault.saveNote).toHaveBeenCalledTimes(2);
+    expect(bridge.vault.saveNote).toHaveBeenLastCalledWith('Note.md', 'first edit more', 'first edit');
+    await act(async () => {
+      resolveSaves();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).not.toBeInTheDocument();
+    expect(within(screen.getByLabelText('Status bar')).getByRole('status')).toHaveTextContent('Saved Note.');
+  });
+
+  it('a genuine outside edit still raises the conflict dialog', async () => {
+    const { writeExternal } = setup();
+    const editor = await editNote();
+    vi.useFakeTimers();
+    fireEvent.change(editor, { target: { value: 'my unsaved edits' } });
+    await act(async () => {
+      writeExternal('changed by another program');
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Note changed on disk' })).toBeInTheDocument();
   });
 });

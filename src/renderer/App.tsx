@@ -448,6 +448,66 @@ export default function App() {
   // manual save has already written the note — that stale-baseline
   // save throws "Note changed on disk".
   const autosaveTimeoutRef = useRef<number | null>(null);
+  // Saves in flight per note path: the app's own writes reach the
+  // disk before note.saved catches up, and the watcher reports them
+  // as external changes — so while a save for a note is in flight,
+  // the disk check must not judge that note, and no second save may
+  // fire with the pre-save baseline. Every saveNote call that
+  // carries a baseline registers here until it settles.
+  const pendingNoteSavesRef = useRef(
+    new Map<string, { content: string; done: Promise<string | null>; resolve: (settled: string | null) => void }>(),
+  );
+  const beginNoteSave = useCallback((notePath: string, content: string) => {
+    let resolve!: (settled: string | null) => void;
+    const done = new Promise<string | null>((fulfill) => {
+      resolve = fulfill;
+    });
+    const entry = { content, done, resolve };
+    pendingNoteSavesRef.current.set(notePath, entry);
+    return {
+      finish: (settledContent: string | null) => {
+        if (pendingNoteSavesRef.current.get(notePath) === entry) {
+          pendingNoteSavesRef.current.delete(notePath);
+        }
+        resolve(settledContent);
+      },
+    };
+  }, []);
+  // A note save that registers in pendingNoteSavesRef until it
+  // settles. The entry is cleared before the returned promise
+  // settles, so a catch that re-runs the disk check sees the note
+  // unguarded.
+  const saveNoteTracked = useCallback(
+    (notePath: string, content: string, expectedContent?: string): Promise<void> => {
+      const pendingSave = beginNoteSave(notePath, content);
+      return window.a11yNotebook!.vault.saveNote(notePath, content, expectedContent).then(
+        () => {
+          pendingSave.finish(content);
+        },
+        (error: unknown) => {
+          pendingSave.finish(null);
+          throw error;
+        },
+      );
+    },
+    [beginNoteSave],
+  );
+  // The content of the save in flight for a note, once it settles:
+  // null when there is none, when it fails, or when the wait times
+  // out. A waiter re-entering a manual save uses the settled content
+  // as its baseline — its own closure's note.saved predates the
+  // settled save, because the render carrying the saved update has
+  // not flushed yet when the wait resolves.
+  const waitForPendingNoteSave = async (notePath: string): Promise<string | null> => {
+    const entry = pendingNoteSavesRef.current.get(notePath);
+    if (!entry) return null;
+    // Bounded like the disk-check wait in saveActiveNote: a save that
+    // never settles must not block the next save forever.
+    return Promise.race([
+      entry.done,
+      new Promise<string | null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
+    ]);
+  };
   // The caret each still-open note was last at, same lifetime as the
   // mode memory: tabbing away and back restores it, closing forgets it.
   const noteCaretRef = useRef<Partial<Record<string, { start: number; end: number }>>>({});
@@ -481,7 +541,9 @@ export default function App() {
   const templateFieldValuesRef = useRef<Record<string, string[]>>({});
   // Latest saveActiveNote, so a save deferred while a disk check drains
   // can re-enter with fresh state (see saveActiveNote).
-  const saveActiveNoteRef = useRef<(skipCheckWait?: boolean) => Promise<void>>(async () => {});
+  const saveActiveNoteRef = useRef<
+    (skipCheckWait?: boolean, skipPendingWait?: boolean, settledBaseline?: string) => Promise<void>
+  >(async () => {});
   // A filled-in template note awaiting its filled-copy dialog: the baked
   // content and the template it came from.
   const [filledCopyRequest, setFilledCopyRequest] = useState<{
@@ -1258,8 +1320,14 @@ export default function App() {
   // Set when an opened library should hand focus to the Notebooks grid.
   const [pendingNotebooksGridFocus, setPendingNotebooksGridFocus] = useState(false);
   const updater = useUpdater();
-  const synchronization = useVaultChanges(vault, openNotes, setOpenNotes, setVault, setStatusMessage, (replacedPath) =>
-    invalidateEditHistory(replacedPath),
+  const synchronization = useVaultChanges(
+    vault,
+    openNotes,
+    setOpenNotes,
+    setVault,
+    setStatusMessage,
+    (replacedPath) => invalidateEditHistory(replacedPath),
+    pendingNoteSavesRef,
   );
   const { checking: checkingDisk, checkDisk, clearAllConflicts } = synchronization;
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -2969,6 +3037,16 @@ export default function App() {
 
   const saveTaskSchedule = async (task: VaultTask, schedule: TaskSchedule) => {
     if (!window.a11yNotebook) return;
+    // This write goes to the disk content, not the editor's: refuse
+    // while the note holds unsaved edits, like toggleTask does —
+    // otherwise the write lands under the editor, the watcher reads
+    // it as an outside edit, and the next autosave throws on the
+    // stale baseline.
+    if (openNotes.some((note) => note.path === task.path && note.content !== note.saved)) {
+      setStatusMessage('Save or resolve unsaved note changes before updating this task.');
+      return;
+    }
+    await waitForPendingNoteSave(task.path);
     if (task.htmlTask) {
       if (!window.a11yNotebook.vault.setHtmlTaskSchedule) {
         throw new Error('This build does not support setting a task schedule.');
@@ -2999,13 +3077,29 @@ export default function App() {
     const line = lines[task.line - 1];
     if (!line) return;
     lines[task.line - 1] = updateMarkdownTaskLine(line, { schedule });
-    await window.a11yNotebook.vault.saveNote(task.path, lines.join('\n'), source);
+    await saveNoteTracked(task.path, lines.join('\n'), source);
+    const note = openNotes.find((item) => item.path === task.path);
+    if (note) {
+      const content = await window.a11yNotebook.vault.readNote(task.path);
+      // Record the schedule change in the fallback history so it can
+      // be undone; then mark it saved.
+      updateNoteContent(note.id, content, 'edit');
+      setOpenNotes((items) => items.map((item) => (item.id === note.id ? { ...item, saved: content } : item)));
+    }
     setTasks(await window.a11yNotebook.vault.getTasks());
     setStatusMessage('Task due date updated.');
   };
 
   const saveTaskPriority = async (task: VaultTask, priority: string) => {
     if (!window.a11yNotebook) return;
+    // Same guard as saveTaskSchedule: this write goes to the disk
+    // content, not the editor's, so it must not run under unsaved
+    // edits.
+    if (openNotes.some((note) => note.path === task.path && note.content !== note.saved)) {
+      setStatusMessage('Save or resolve unsaved note changes before updating this task.');
+      return;
+    }
+    await waitForPendingNoteSave(task.path);
     if (task.htmlTask) {
       if (!window.a11yNotebook.vault.setHtmlTaskPriority) {
         throw new Error('This build does not support setting a task priority.');
@@ -3036,7 +3130,15 @@ export default function App() {
     const line = lines[task.line - 1];
     if (!line) return;
     lines[task.line - 1] = updateMarkdownTaskLine(line, { priority });
-    await window.a11yNotebook.vault.saveNote(task.path, lines.join('\n'), source);
+    await saveNoteTracked(task.path, lines.join('\n'), source);
+    const note = openNotes.find((item) => item.path === task.path);
+    if (note) {
+      const content = await window.a11yNotebook.vault.readNote(task.path);
+      // Record the priority change in the fallback history so it can
+      // be undone; then mark it saved.
+      updateNoteContent(note.id, content, 'edit');
+      setOpenNotes((items) => items.map((item) => (item.id === note.id ? { ...item, saved: content } : item)));
+    }
     setTasks(await window.a11yNotebook.vault.getTasks());
     setStatusMessage('Task priority updated.');
   };
@@ -4031,6 +4133,10 @@ export default function App() {
       return;
     }
     try {
+      // A save for this note may still be in flight: read the disk
+      // only once it has landed, so the retarget builds on the latest
+      // content instead of the pre-save baseline.
+      await waitForPendingNoteSave(link.sourcePath);
       const before = await bridge.readNote(link.sourcePath);
       const after = retargetLinkContent(before, link.sourcePath, link.writtenTarget, newPath);
       if (after === null) {
@@ -4038,7 +4144,7 @@ export default function App() {
         await refreshLinkIndex();
         return;
       }
-      await bridge.saveNote(link.sourcePath, after, before);
+      await saveNoteTracked(link.sourcePath, after, before);
       if (open) {
         updateNoteContent(open.id, after, 'edit');
         setOpenNotes((items) => items.map((item) => (item.id === open.id ? { ...item, saved: after } : item)));
@@ -6087,7 +6193,7 @@ export default function App() {
       }
       const content = choice === 'mine' ? note.content : disk;
       if (choice === 'mine') {
-        await bridge.saveNote(note.path, content, disk);
+        await saveNoteTracked(note.path, content, disk);
         clearEditLock(note.path);
       }
       // Resolving with the disk version replaces the content the
@@ -6116,7 +6222,7 @@ export default function App() {
    * name. Editing the template happens in editing mode, where the raw
    * {{Name}} markers are plain text.
    */
-  const saveTemplateFields = async (note: OpenNote): Promise<boolean> => {
+  const saveTemplateFields = async (note: OpenNote, savedBaseline?: string): Promise<boolean> => {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge) return false;
     const format = /\.html?$/i.test(note.path) ? 'html' : /\.md$/i.test(note.path) ? 'markdown' : null;
@@ -6140,7 +6246,7 @@ export default function App() {
     }
     const contentToSave = format === 'html' ? sanitizeNoteHtml(baked, note.path) : baked;
     try {
-      await bridge.saveNote(note.path, contentToSave, note.saved);
+      await saveNoteTracked(note.path, contentToSave, savedBaseline ?? note.saved);
       setOpenNotes((current) =>
         current.map((item) =>
           item.id === note.id ? { ...item, content: contentToSave, saved: contentToSave } : item,
@@ -6195,7 +6301,11 @@ export default function App() {
     }
   };
 
-  const saveActiveNote = async (skipCheckWait = false): Promise<void> => {
+  const saveActiveNote = async (
+    skipCheckWait = false,
+    skipPendingWait = false,
+    settledBaseline?: string,
+  ): Promise<void> => {
     const note = openNotes.find((item) => item.id === selectedTab);
     if (!note) {
       if (selectedTab === 'attachment' && window.a11yNotebook && spreadsheetSaveRef.current) {
@@ -6206,6 +6316,24 @@ export default function App() {
       return;
     }
     if (!window.a11yNotebook || activeConflict) return;
+    if (pendingNoteSavesRef.current.has(note.path) && !skipPendingWait) {
+      // A save for this note is still in flight (for example an
+      // autosave): firing now would send the pre-save baseline, which
+      // the main process rejects once the in-flight write lands. Wait
+      // for it, then re-enter with fresh state — the same bounded
+      // wait-and-retry shape as the disk-check wait below. The
+      // re-enter skips the wait, so a save that never settles cannot
+      // loop here forever. The settled save's content rides along as
+      // the baseline: this closure's note.saved predates it, because
+      // the render carrying the saved update has not flushed yet
+      // when the wait resolves.
+      const settledContent = await waitForPendingNoteSave(note.path);
+      window.setTimeout(
+        () => void saveActiveNoteRef.current(true, true, settledContent ?? undefined),
+        0,
+      );
+      return;
+    }
     if (synchronization.checking && !skipCheckWait) {
       // A manual save that lands while a disk check is in flight (for
       // example, the check queue draining after the built-in templates
@@ -6224,7 +6352,11 @@ export default function App() {
     }
     // A filled-in template note saves as a filled copy (or bakes its
     // values into its own text); that path handles the save itself.
-    if (await saveTemplateFields(note)) return;
+    // The baseline is the settled save's content when this save
+    // re-entered after waiting for one (see above); otherwise the
+    // note's saved content.
+    const baseline = settledBaseline ?? note.saved;
+    if (await saveTemplateFields(note, baseline)) return;
     // A manual save supersedes any pending autosave: clear its timer
     // now, before the disk write, so the autosave cannot fire during
     // this save with the pre-save baseline and throw "Note changed on
@@ -6235,7 +6367,7 @@ export default function App() {
     }
     const contentToSave = /\.html?$/i.test(note.path) ? sanitizeNoteHtml(note.content, note.path) : note.content;
     try {
-      await window.a11yNotebook.vault.saveNote(note.path, contentToSave, note.saved);
+      await saveNoteTracked(note.path, contentToSave, baseline);
       setOpenNotes((current) =>
         current.map((item) => (item.id === note.id ? { ...item, saved: contentToSave } : item)),
       );
@@ -6428,10 +6560,20 @@ export default function App() {
     )
       return;
     const contentToSave = /\.html?$/i.test(note.path) ? sanitizeNoteHtml(note.content, note.path) : note.content;
-    const timeout = window.setTimeout(() => {
+    let timeout: number;
+    const fire = () => {
+      if (pendingNoteSavesRef.current.has(note.path)) {
+        // A save for this note is still in flight: firing now would
+        // send the pre-save baseline, which the main process rejects
+        // once the in-flight write lands. Wait it out instead — the
+        // effect re-runs when the save settles and its saved update
+        // lands, scheduling a fresh timer with the new baseline.
+        timeout = window.setTimeout(fire, settings.autosaveDelay);
+        autosaveTimeoutRef.current = timeout;
+        return;
+      }
       autosaveTimeoutRef.current = null;
-      void window.a11yNotebook?.vault
-        .saveNote(note.path, contentToSave, note.saved)
+      void saveNoteTracked(note.path, contentToSave, note.saved)
         .then(() => {
           setOpenNotes((current) =>
             current.map((item) => (item.id === note.id ? { ...item, saved: contentToSave } : item)),
@@ -6449,7 +6591,8 @@ export default function App() {
           setStatusMessage(`Could not save ${note.title}.`);
           void checkDisk(note.path);
         });
-    }, settings.autosaveDelay);
+    };
+    timeout = window.setTimeout(fire, settings.autosaveDelay);
     autosaveTimeoutRef.current = timeout;
     return () => {
       window.clearTimeout(timeout);
@@ -6464,6 +6607,7 @@ export default function App() {
     settings.autosaveDelay,
     itemDialog,
     vault?.path,
+    saveNoteTracked,
   ]);
 
   const navigateScreen = (screen: string) => {
