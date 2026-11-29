@@ -6498,7 +6498,7 @@ export default function App() {
         copyNumber += 1;
       }
       const notebookName = directory.split('/').at(-1) ?? '';
-      const expanded = expandTemplate(templateContent, { title: copyName, notebook: notebookName });
+      const expanded = expandTemplate(templateContent, { notebook: notebookName });
       setVault(await bridge.createNote(copyPath, expanded.content));
       await bridge.saveTemplateLink?.(copyPath, templatePath)?.catch(() => undefined);
       setTemplateLinksByPath((current) => ({ ...current, [copyPath]: templatePath }));

@@ -30,7 +30,6 @@ export interface NewFromTemplateDialogProps {
    * IDs must be unique.
    */
   templates?: NoteTemplate[];
-  now?: Date;
   initialNotebookPath?: string;
 }
 
@@ -39,7 +38,6 @@ export default function NewFromTemplateDialog({
   onCreate,
   onClose,
   templates = [],
-  now,
   initialNotebookPath,
 }: NewFromTemplateDialogProps) {
   const id = useId();
@@ -50,11 +48,9 @@ export default function NewFromTemplateDialog({
   const [format, setFormat] = useState<'markdown' | 'html'>('markdown');
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
-  const [openedAt] = useState(() => now ?? new Date());
   const template = availableTemplates.find((item) => item.id === templateId) ?? availableTemplates[0];
   const notebook = notebooks.find((item) => item.path === notebookPath);
   const sourceFormat = template?.format ?? 'markdown';
-  const templateTitle = title.trim().replace(/\.(?:md|html)$/i, '') || 'Untitled';
   const previewPath = templateNotePath(
     notebookPath,
     validateNoteTitle(title) ? 'Untitled' : title || 'Untitled',
@@ -68,9 +64,7 @@ export default function NewFromTemplateDialog({
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   const expanded = expandTemplate(template?.content ?? '', {
-    title: sourceFormat === 'html' ? escapeHtml(templateTitle) : templateTitle,
     notebook: sourceFormat === 'html' ? escapeHtml(notebook?.name ?? '') : (notebook?.name ?? ''),
-    now: openedAt,
   });
   const cursorMarker = 'A11YNOTEBOOKCURSORPOSITION7F41';
   const marked = `${expanded.content.slice(0, expanded.cursor)}${cursorMarker}${expanded.content.slice(expanded.cursor)}`;

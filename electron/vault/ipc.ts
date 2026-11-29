@@ -36,7 +36,7 @@ import { fetchDictionaryDefinitions } from './dictionary';
 import { fetchCitationMetadata } from './citation-metadata';
 import { sanitizeHtmlFragment, standaloneHtml } from './html-sanitize';
 import { planLinkRepair, type NoteSource } from './link-repair';
-import { DEFAULT_SETTINGS, validateSettings } from '../../src/shared/settings';
+import { DEFAULT_SETTINGS, stripLibraryScopedSettings, validateSettings } from '../../src/shared/settings';
 import { isAudioPath } from '../../src/shared/audio';
 import { sanitizeBookmarkAnchor } from '../../src/shared/bookmark-anchors';
 import { dropLinksForDeletedPath, dropLinksToDeletedPath } from '../../src/shared/task-links';
@@ -3978,7 +3978,11 @@ export function setupVaultIpc(
         JSON.parse(await readFile(path.join(app.getPath('userData'), 'settings.json'), 'utf8')),
       );
       idleLockMinutes = validated.vaultLockMinutes ?? 15;
-      return validated;
+      // The shared mirror is only a fallback for a library with no
+      // settings file of its own: never let another library's
+      // per-library markers (seeded flag, last notebook, last backup)
+      // leak into this one (see stripLibraryScopedSettings).
+      return stripLibraryScopedSettings(validated);
     } catch {
       return { ...DEFAULT_SETTINGS, shortcuts: {} };
     }

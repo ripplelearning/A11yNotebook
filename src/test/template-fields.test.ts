@@ -8,12 +8,19 @@ import {
 } from '../shared/template-fields';
 
 describe('parseTemplateFields', () => {
-  it('turns unknown placeholders into fields and skips the six known ones', () => {
+  it('turns every placeholder but notebook into a field', () => {
     const fields = parseTemplateFields(
       '# {{title}}\n\nClient: {{Client Name}}\nDate: {{date}} at {{time}} ({{weekday}}) in {{notebook}}\n\n{{cursor}}',
       'markdown',
     );
-    expect(fields).toEqual([{ name: 'Client Name', label: 'Client Name', index: 0 }]);
+    expect(fields).toEqual([
+      { name: 'title', label: 'title', index: 0 },
+      { name: 'Client Name', label: 'Client Name', index: 1 },
+      { name: 'date', label: 'date', index: 2 },
+      { name: 'time', label: 'time', index: 3 },
+      { name: 'weekday', label: 'weekday', index: 4 },
+      { name: 'cursor', label: 'cursor', index: 5 },
+    ]);
   });
 
   it('treats a typo of a known placeholder as a field', () => {
@@ -60,13 +67,13 @@ describe('parseTemplateFields', () => {
 });
 
 describe('fillTemplateFields', () => {
-  it('bakes values in order and leaves known placeholders untouched', () => {
+  it('bakes values in order and leaves the notebook placeholder untouched', () => {
     const filled = fillTemplateFields(
-      '# {{title}}\n\nClient: {{Client Name}}\nDate: {{date}}',
-      ['Ada Lovelace'],
+      '# {{title}}\n\nClient: {{Client Name}}\nNotebook: {{notebook}}\nDate: {{date}}',
+      ['My note', 'Ada Lovelace', '2026-10-03'],
       'markdown',
     );
-    expect(filled).toBe('# {{title}}\n\nClient: Ada Lovelace\nDate: {{date}}');
+    expect(filled).toBe('# My note\n\nClient: Ada Lovelace\nNotebook: {{notebook}}\nDate: 2026-10-03');
   });
 
   it('leaves a field marker in place when its value is null', () => {

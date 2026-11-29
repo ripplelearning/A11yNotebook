@@ -26,14 +26,6 @@ function renderReading(
   );
 }
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-function expectedDate(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 describe('template fields in reading view', () => {
   it('renders an unknown placeholder as a textbox named for the field', () => {
     renderReading('Client: {{Client Name}}', { onTemplateFieldChange: vi.fn() });
@@ -43,11 +35,17 @@ describe('template fields in reading view', () => {
     expect(document.body.textContent).not.toContain('{{Client Name}}');
   });
 
-  it('leaves the six known placeholders as literal text', () => {
-    renderReading('# {{title}}\n\nDate: {{date}} at {{time}} ({{weekday}}) in {{notebook}}');
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(document.body.textContent).toContain('{{title}}');
-    expect(document.body.textContent).toContain('{{date}}');
+  it('leaves only the notebook placeholder as literal text and renders the rest as textboxes', () => {
+    renderReading('# {{title}}\n\nDate: {{date}} at {{time}} ({{weekday}}) in {{notebook}}\n\n{{cursor}}', {
+      onTemplateFieldChange: vi.fn(),
+    });
+    expect(screen.getByRole('textbox', { name: 'title' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'date' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'time' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'weekday' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'cursor' })).toBeEnabled();
+    expect(screen.queryByRole('textbox', { name: 'notebook' })).toBeNull();
+    expect(document.body.textContent).toContain('{{notebook}}');
   });
 
   it('numbers repeated field names and keeps them independent', () => {
@@ -108,21 +106,18 @@ describe('template fields in reading view', () => {
     expect(screen.queryByRole('textbox', { name: 'Client Name' })).toBeNull();
   });
 
-  it('expands known placeholders as a preview in a template note', () => {
+  it('previews only the notebook placeholder in a template note and renders the rest as textboxes', () => {
     renderReading('# {{title}}\n\nNotebook: {{notebook}}\nDate: {{date}} at {{time}} ({{weekday}})', {
       notePath: 'Templates/Intake.md',
+      onTemplateFieldChange: vi.fn(),
     });
     const text = document.body.textContent ?? '';
-    expect(text).toContain('Intake');
     expect(text).toContain('Notebook: Templates');
-    expect(text).toContain(`Date: ${expectedDate()}`);
-    expect(text).toContain(`(${WEEKDAYS[new Date().getDay()]})`);
-    expect(text).toMatch(/\d{2}:\d{2}/);
-    expect(text).not.toContain('{{title}}');
     expect(text).not.toContain('{{notebook}}');
-    expect(text).not.toContain('{{date}}');
-    expect(text).not.toContain('{{time}}');
-    expect(text).not.toContain('{{weekday}}');
+    expect(screen.getByRole('textbox', { name: 'title' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'date' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'time' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'weekday' })).toBeEnabled();
   });
 
   it('still renders unknown names as textboxes in a template note', () => {
@@ -130,39 +125,46 @@ describe('template fields in reading view', () => {
       notePath: 'Templates/Intake.md',
       onTemplateFieldChange: vi.fn(),
     });
-    expect(document.body.textContent).toContain('Intake');
-    expect(document.body.textContent).not.toContain('{{title}}');
+    expect(screen.getByRole('textbox', { name: 'title' })).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Client Name' })).toBeEnabled();
   });
 
-  it('expands known placeholders in a template note with no fillable fields', () => {
-    renderReading('Date: {{date}}', { notePath: 'Templates/Daily.md' });
-    expect(document.body.textContent).toContain(`Date: ${expectedDate()}`);
-    expect(document.body.textContent).not.toContain('{{date}}');
+  it('renders the date placeholder as a textbox in a template note', () => {
+    renderReading('Date: {{date}}', { notePath: 'Templates/Daily.md', onTemplateFieldChange: vi.fn() });
+    expect(screen.getByRole('textbox', { name: 'date' })).toBeEnabled();
   });
 
-  it('renders the cursor placeholder as nothing in a template note', () => {
-    renderReading('Start here:{{cursor}} done.', { notePath: 'Templates/Intake.md' });
-    expect(document.body.textContent).toContain('Start here: done.');
-    expect(document.body.textContent).not.toContain('{{cursor}}');
+  it('renders the cursor placeholder as a textbox in a template note', () => {
+    renderReading('Start here:{{cursor}} done.', {
+      notePath: 'Templates/Intake.md',
+      onTemplateFieldChange: vi.fn(),
+    });
+    expect(screen.getByRole('textbox', { name: 'cursor' })).toBeEnabled();
+    expect(document.body.textContent).toContain('Start here:');
+    expect(document.body.textContent).toContain('done.');
   });
 
-  it('leaves known placeholders literal in a non-template note', () => {
-    renderReading('# {{title}}\n\nDate: {{date}}', { notePath: 'Notes/Intake.md' });
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(document.body.textContent).toContain('{{title}}');
-    expect(document.body.textContent).toContain('{{date}}');
+  it('leaves only the notebook placeholder literal in a non-template note', () => {
+    renderReading('# {{title}}\n\nDate: {{date}}\nNotebook: {{notebook}}', {
+      notePath: 'Notes/Intake.md',
+      onTemplateFieldChange: vi.fn(),
+    });
+    expect(screen.getByRole('textbox', { name: 'title' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'date' })).toBeEnabled();
+    expect(screen.queryByRole('textbox', { name: 'notebook' })).toBeNull();
+    expect(document.body.textContent).toContain('{{notebook}}');
   });
 
-  it('expands known placeholders in an HTML template note', () => {
-    renderReading('<h1>{{title}}</h1><p>Date: {{date}}</p>', {
+  it('previews only the notebook placeholder in an HTML template note', () => {
+    renderReading('<h1>{{title}}</h1><p>Notebook: {{notebook}}</p><p>Date: {{date}}</p>', {
       format: 'html',
       notePath: 'Templates/Intake.html',
+      onTemplateFieldChange: vi.fn(),
     });
-    expect(document.body.textContent).toContain('Intake');
-    expect(document.body.textContent).toContain(`Date: ${expectedDate()}`);
-    expect(document.body.textContent).not.toContain('{{title}}');
-    expect(document.body.textContent).not.toContain('{{date}}');
+    expect(document.body.textContent).toContain('Notebook: Templates');
+    expect(document.body.textContent).not.toContain('{{notebook}}');
+    expect(screen.getByRole('textbox', { name: 'title' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'date' })).toBeEnabled();
   });
 
   it('shows raw known placeholders in editing mode for a template note', () => {

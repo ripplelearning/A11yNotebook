@@ -1,22 +1,23 @@
 // Fillable {{Name}} fields in templates.
 //
-// The six placeholders expandTemplate() already knows (title, notebook,
-// date, time, weekday, cursor) fill themselves in when a note is created
-// from a template. Any other {{Name}} in a template note renders as a
-// fillable textbox in the reading view, with that name as its accessible
-// name. Saving bakes the typed values into the note text (see
-// fillTemplateFields); a filled note remembers its source template in
-// the template-links sidecar (electron/vault/template-links.ts).
+// Only {{notebook}} fills itself in, when a note is created from a
+// template (see expandTemplate). Every other {{Name}} in a template
+// note — including {{title}}, {{date}}, {{time}}, {{weekday}}, and
+// {{cursor}} — renders as a fillable textbox in the reading view, with
+// that name as its accessible name. Saving bakes the typed values into
+// the note text (see fillTemplateFields); a filled note remembers its
+// source template in the template-links sidecar
+// (electron/vault/template-links.ts).
 //
 // Parsing and filling share one scanner, so a marker that never renders
 // as a field (inside a fenced code block, inline code, or — for HTML
-// notes — inside a tag) is never baked either. A typo'd known
-// placeholder such as {{dat}} becomes a textbox instead of staying
-// visible as literal text; that trade-off is stated in the templates
-// scope doc and is visible to the template author.
+// notes — inside a tag) is never baked either. A typo'd placeholder
+// such as {{dat}} becomes a textbox instead of staying visible as
+// literal text; that trade-off is stated in the templates scope doc and
+// is visible to the template author.
 
 /** Placeholders expandTemplate() fills in; everything else is a field. */
-export const KNOWN_TEMPLATE_PLACEHOLDERS = ['title', 'notebook', 'date', 'time', 'weekday', 'cursor'] as const;
+export const KNOWN_TEMPLATE_PLACEHOLDERS = ['notebook'] as const;
 
 export type TemplateNoteFormat = 'markdown' | 'html';
 
@@ -103,8 +104,8 @@ export function parseTemplateFields(content: string, format: TemplateNoteFormat)
 /**
  * Replace each field marker with its value, in document order. A null
  * or missing value leaves that marker in place, so saving a partly
- * filled note keeps the unfilled fields fillable. Known placeholders
- * and markers inside code or HTML tags are never replaced.
+ * filled note keeps the unfilled fields fillable. The {{notebook}}
+ * placeholder and markers inside code or HTML tags are never replaced.
  */
 export function fillTemplateFields(
   content: string,

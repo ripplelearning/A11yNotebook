@@ -62,13 +62,12 @@ const KNOWN_PLACEHOLDERS = new Set<string>(KNOWN_TEMPLATE_PLACEHOLDERS);
 
 /**
  * Reading view renders a template's {{Name}} markers as fillable
- * textboxes. The six known placeholders are left as literal text,
- * except in a template note itself, where `preview` shows them filled
- * in as a display-only preview using the template's own context (its
- * title, its notebook, and the current date/time) — the stored note
- * still holds the raw markers, so a filled copy expands them with the
- * copy's own context. {{cursor}} previews as nothing: it is a position
- * marker, not text. Every other marker becomes an <input> whose accessible name is the field
+ * textboxes. Only the {{notebook}} placeholder is left as literal
+ * text, except in a template note itself, where `preview` shows it
+ * filled in as a display-only preview using the template's own context
+ * (its notebook) — the stored note still holds the raw marker, so a
+ * filled copy expands it with the copy's own context. Every other
+ * marker becomes an <input> whose accessible name is the field
  * name (numbered when the name repeats: "Client Name 1", "Client Name
  * 2"). The walk only visits visible text: markers inside <code> or
  * <pre> stay literal, matching parseTemplateFields, which skips fenced
@@ -122,10 +121,10 @@ function renderTemplateFields(
       if (!name) continue;
       if (KNOWN_PLACEHOLDERS.has(name)) {
         // Known placeholder: literal text, unless this is a template
-        // note previewing its own filled-in values.
+        // note previewing its own filled-in value.
         if (!previewValues) continue;
         fragment.append(document.createTextNode(text.slice(previous, match.index)));
-        if (name !== 'cursor') fragment.append(document.createTextNode(previewValues[name] ?? ''));
+        fragment.append(document.createTextNode(previewValues[name] ?? ''));
         previous = match.index + match[0].length;
         replaced = true;
         continue;
@@ -155,16 +154,13 @@ function renderTemplateFields(
 
 /**
  * The preview context for a template note's reading view: the
- * template's own title (file name without extension) and notebook
- * (parent folder name). Undefined for non-template notes, which keep
- * known placeholders literal.
+ * template's notebook (parent folder name). Undefined for non-template
+ * notes, which keep the {{notebook}} placeholder literal.
  */
 function templatePreviewContext(notePath: string | undefined): TemplateContext | undefined {
   if (!notePath || !isTemplateNotePath(notePath)) return undefined;
   const segments = notePath.split('/');
-  const fileName = segments.at(-1) ?? '';
   return {
-    title: fileName.replace(/\.(?:md|html?|txt)$/i, ''),
     notebook: segments.slice(0, -1).at(-1) ?? '',
   };
 }
@@ -560,8 +556,8 @@ export default function MarkdownDocument({
   // the raw {{Name}} markers). Markdown and HTML notes share this path:
   // both render to sanitized HTML first, and the field walk replaces
   // markers in visible text for either format. In a template note the
-  // walk also previews the known placeholders with the template's own
-  // context; other notes keep them literal.
+  // walk also previews the {{notebook}} placeholder with the template's
+  // own context; other notes keep it literal.
   const withTemplateFields =
     mode === 'read-only' && (format === 'markdown' || format === 'html')
       ? renderTemplateFields(

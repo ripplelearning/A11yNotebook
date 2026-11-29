@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, normalizeShortcut, settingsLoadStatusMessage, shortcutConflicts, validateSettings } from '../shared/settings';
+import {
+  DEFAULT_SETTINGS,
+  normalizeShortcut,
+  settingsLoadStatusMessage,
+  shortcutConflicts,
+  stripLibraryScopedSettings,
+  validateSettings,
+} from '../shared/settings';
 
 describe('settings and shortcut validation', () => {
   it('defaults missing command-button preferences to menu-first and persists either mode', () => {
@@ -357,5 +364,29 @@ describe('settings load conflict tolerance', () => {
     expect(() => validateSettings({ ...DEFAULT_SETTINGS, templatesSeeded: 'yes' as never })).toThrow(
       'Invalid settings values.',
     );
+  });
+
+  it('strips library-scoped settings from the shared global fallback', () => {
+    // A new library has no settings file of its own, so it falls back
+    // to the shared mirror — which carries the previous library's
+    // per-library markers. Those must never leak across: a stale
+    // templatesSeeded flag would skip seeding the new library entirely,
+    // a stale last notebook could restore from the wrong library, and
+    // a stale last backup would delay the new library's first backup.
+    const stripped = stripLibraryScopedSettings(
+      validateSettings({
+        ...DEFAULT_SETTINGS,
+        theme: 'light',
+        fontSize: 18,
+        templatesSeeded: true,
+        lastNotebookPath: 'Research',
+        lastAutoBackupAt: '2026-11-28T00:00:00.000Z',
+      }),
+    );
+    expect(stripped.templatesSeeded).toBeUndefined();
+    expect(stripped.lastNotebookPath).toBeUndefined();
+    expect(stripped.lastAutoBackupAt).toBe('');
+    expect(stripped.theme).toBe('light');
+    expect(stripped.fontSize).toBe(18);
   });
 });

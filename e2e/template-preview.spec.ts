@@ -5,18 +5,19 @@ import { readFileSync } from 'node:fs';
 import { closeApp, dismissTutorial, launchApp, seedLibrary, waitForApp } from './helpers';
 
 /**
- * Template reading-view preview: a template note shows the six known
- * placeholders filled in with the template's own context (its title,
- * its notebook, and the current date/time), while unknown {{Name}}
- * markers still render as fillable textboxes and the stored template
- * keeps the raw markers. A regular note keeps known placeholders
- * literal. {{cursor}} previews as nothing.
+ * Template reading-view preview: a template note shows only the
+ * {{notebook}} placeholder filled in with the template's own context
+ * (its folder), while every other {{Name}} marker — including the
+ * former auto-filled {{title}}, {{date}}, {{time}}, {{weekday}}, and
+ * {{cursor}} — renders as a fillable textbox, and the stored template
+ * keeps the raw markers. A regular note keeps {{notebook}} literal and
+ * renders the rest as textboxes too.
  */
 
 const PREVIEW_CONTENT =
   '# {{title}}\n\nNotebook: {{notebook}}\nDate: {{date}}\nClient: {{Client Name}}\n\n{{cursor}}\n';
 
-const REGULAR_CONTENT = '# {{title}}\n\nDate: {{date}}\n';
+const REGULAR_CONTENT = '# {{title}}\n\nNotebook: {{notebook}}\nDate: {{date}}\n';
 
 function seed() {
   return seedLibrary([
@@ -37,13 +38,7 @@ async function openNote(page: Page, fileName: string) {
   await noteCell.dblclick();
 }
 
-function expectedDate(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-test('a template note previews known placeholders with its own context', async () => {
+test('a template note previews only the notebook placeholder', async () => {
   let app: ElectronApplication | null = null;
   const paths = seed();
   try {
@@ -58,11 +53,14 @@ test('a template note previews known placeholders with its own context', async (
     await openNote(page, 'Preview.md');
     const body = page.locator('.document-body');
     await expect(body).toBeVisible();
-    // Title previews from the template's file name, notebook from its folder.
-    await expect(body.getByRole('heading', { name: 'Preview' })).toBeVisible();
+    // Notebook previews from the template's folder; title, date, and
+    // cursor are fillable textboxes now, like any other {{Name}}.
     await expect(body).toContainText('Notebook: Templates');
-    await expect(body).toContainText(`Date: ${expectedDate()}`);
-    // No literal markers remain in the reading view; the cursor marker renders nothing.
+    await expect(body).not.toContainText('{{notebook}}');
+    await expect(page.getByRole('textbox', { name: 'title' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'date' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'cursor' })).toBeVisible();
+    // No literal markers remain in the reading view.
     await expect(body).not.toContainText('{{');
     // Unknown names still render as fillable textboxes.
     await expect(page.getByRole('textbox', { name: 'Client Name' })).toBeVisible();
@@ -76,7 +74,7 @@ test('a template note previews known placeholders with its own context', async (
   }
 });
 
-test('a regular note keeps known placeholders literal', async () => {
+test('a regular note keeps only the notebook placeholder literal', async () => {
   let app: ElectronApplication | null = null;
   const paths = seed();
   try {
@@ -91,8 +89,9 @@ test('a regular note keeps known placeholders literal', async () => {
     await openNote(page, 'Regular.md');
     const body = page.locator('.document-body');
     await expect(body).toBeVisible();
-    await expect(body).toContainText('{{title}}');
-    await expect(body).toContainText('{{date}}');
+    await expect(body).toContainText('{{notebook}}');
+    await expect(page.getByRole('textbox', { name: 'title' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'date' })).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   } finally {

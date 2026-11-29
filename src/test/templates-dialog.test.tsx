@@ -15,7 +15,6 @@ describe('new note from template dialog', () => {
         onCreate={onCreate}
         onClose={onClose}
         templates={BUILT_IN_TEMPLATES}
-        now={new Date(2026, 9, 3)}
       />,
     );
     expect(screen.getByRole('dialog', { name: 'New note from template' })).toBeInTheDocument();
@@ -24,12 +23,14 @@ describe('new note from template dialog', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Planning' } });
     const preview = screen.getByRole('textbox', { name: 'Markdown preview' }) as HTMLTextAreaElement;
     expect(preview.readOnly).toBe(true);
-    expect(preview.value).toContain('# Planning');
-    expect(preview.value).not.toContain('{{cursor}}');
+    // Only {{notebook}} fills in at creation; the rest stay as fillable
+    // markers, and the editing cursor lands at the end of the note.
+    expect(preview.value).toContain('# {{title}}');
+    expect(preview.value).toContain('{{cursor}}');
     fireEvent.click(screen.getByRole('button', { name: 'Create note' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(onCreate).toHaveBeenCalledWith('Work/Planning.md', preview.value, expect.any(Number), undefined);
-    expect(preview.value.slice(onCreate.mock.calls[0][2])).toMatch(/^\n\n## Agenda/);
+    expect(onCreate.mock.calls[0][2]).toBe(preview.value.length);
   });
 
   it('rejects invalid titles and displays host filesystem errors without closing', async () => {
@@ -65,7 +66,7 @@ describe('new note from template dialog', () => {
       />,
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Template' }), { target: { value: 'custom' } });
-    expect(screen.getByRole('textbox', { name: 'Markdown preview' })).toHaveValue('Untitled end');
+    expect(screen.getByRole('textbox', { name: 'Markdown preview' })).toHaveValue('{{title}}{{cursor}} end');
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note title' }), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -78,19 +79,24 @@ describe('new note from template dialog', () => {
         onCreate={onCreate}
         onClose={vi.fn()}
         templates={BUILT_IN_TEMPLATES}
-        now={new Date(2026, 9, 3)}
       />,
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Output format' }), { target: { value: 'html' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Daily plan' } });
     const preview = screen.getByRole('textbox', { name: 'HTML preview' }) as HTMLTextAreaElement;
-    expect(preview.value).toContain('<h1>Daily plan</h1>');
+    // Only {{notebook}} fills in at creation; the title marker stays for
+    // the reading view's fillable field.
+    expect(preview.value).toContain('<h1>{{title}}</h1>');
     expect(preview.value).toContain('data-a11y-task-complete="false"');
-    expect(preview.value).not.toContain('{{cursor}}');
+    expect(preview.value).toContain('{{cursor}}');
     fireEvent.click(screen.getByRole('button', { name: 'Create note' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
     expect(onCreate).toHaveBeenCalledWith('Notes/Daily plan.html', preview.value, expect.any(Number), undefined);
-    expect(preview.value.slice(onCreate.mock.calls[0][2])).toMatch(/<\/li>/);
+    // The editing cursor lands at the end of the converted template
+    // content: the marker sits in the last paragraph, so only its
+    // closing tag follows the cursor.
+    expect(preview.value.slice(0, onCreate.mock.calls[0][2])).toContain('Notes');
+    expect(preview.value.length - (onCreate.mock.calls[0][2] as number)).toBeLessThanOrEqual(5);
   });
 
   it('passes a user template library path so the new note can remember its source', async () => {
@@ -103,7 +109,6 @@ describe('new note from template dialog', () => {
         ]}
         onCreate={onCreate}
         onClose={vi.fn()}
-        now={new Date(2026, 9, 3)}
       />,
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Template' }), {
@@ -114,10 +119,11 @@ describe('new note from template dialog', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
     expect(onCreate).toHaveBeenCalledWith(
       'Notes/Intake one.md',
-      'Client: {{Client Name}}',
+      'Client: {{Client Name}}{{cursor}}',
       expect.any(Number),
       'Templates/Intake.md',
     );
+    expect(onCreate.mock.calls[0][2]).toBe('Client: {{Client Name}}{{cursor}}'.length);
   });
 
   it('sanitizes custom HTML templates and keeps the Markdown default', () => {
@@ -138,7 +144,10 @@ describe('new note from template dialog', () => {
     );
     fireEvent.change(screen.getByRole('combobox', { name: 'Template' }), { target: { value: 'custom-html' } });
     const preview = screen.getByRole('textbox', { name: 'Markdown preview' }) as HTMLTextAreaElement;
-    expect(preview.value).toContain('# Untitled');
+    // The title marker survives into the Markdown preview (braces
+    // escaped by the HTML-to-Markdown conversion, as literal braces are).
+    expect(preview.value).toContain('# \\{\\{title\\}\\}');
+    expect(preview.value).toContain('\\{\\{cursor\\}\\}');
     expect(preview.value).not.toContain('unsafe()');
     expect(screen.getByRole('combobox', { name: 'Output format' })).toHaveValue('markdown');
   });
