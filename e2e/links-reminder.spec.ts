@@ -65,22 +65,29 @@ test('the context menu on a link offers Create reminder with the link linked', a
     // Links are their own Link to kind, not lumped under File.
     await expect(dialog.getByLabel('Link to')).toHaveValue('link');
     await expect(dialog.getByLabel('Link', { exact: true })).toHaveValue('Archive/Example.url');
-    // The date field asks for MM/DD/YYYY.
+    // The date field asks for MM/DD/YYYY. Use TODAY's date, not
+    // tomorrow's: a tomorrow-dated reminder falls outside the grouped
+    // agenda on Sundays (the week ends Sunday, so Monday is beyond this
+    // week and only shows in the all-reminders table), and this test
+    // failed every Sunday for that reason. A today-dated reminder lands
+    // in Today (or Overdue, once the default time has passed) on any day.
     await expect(dialog.getByLabel('Date, MM/DD/YYYY')).toBeVisible();
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const today = new Date();
     const pad = (value: number) => String(value).padStart(2, '0');
-    const displayDate = `${pad(tomorrow.getMonth() + 1)}/${pad(tomorrow.getDate())}/${tomorrow.getFullYear()}`;
+    const displayDate = `${pad(today.getMonth() + 1)}/${pad(today.getDate())}/${today.getFullYear()}`;
     await dialog.getByLabel('Date, MM/DD/YYYY').fill(displayDate);
 
     await dialog.getByLabel('Reminder title').fill('Check example link');
     await dialog.getByRole('button', { name: 'Create reminder' }).click();
 
     // Creating the reminder lands on the Reminders view, where the new
-    // reminder lists under today's agenda.
+    // reminder lists under today's agenda. The view renders its empty
+    // state until getReminders() resolves and the created-reminder event
+    // arrives, so the button can take well over 5s to appear under load —
+    // the 5s timeout flaked repeatedly in CI (links-reminder:52).
     await expect(page.getByRole('heading', { name: 'Reminders' })).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('button', { name: 'Check example link', exact: true })).toBeVisible({
-      timeout: 5000,
+      timeout: 30000,
     });
   } finally {
     await closeApp(app, paths);
