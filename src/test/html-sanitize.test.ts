@@ -86,9 +86,94 @@ describe('main-process standalone HTML sanitization', () => {
     for (const checkbox of checkboxes) expect(checkbox).not.toContain('disabled');
     expect(checkboxes[0]).not.toContain('checked');
     expect(checkboxes[1]).toContain('checked');
-    expect(checkboxes[0]).toContain('aria-label="Checklist item"');
     expect(safe).toContain('Buy milk');
     expect(safe).toContain('Pay bill');
+  });
+
+  it('labels each exported checkbox with its task text and hides its bullet', () => {
+    // 1.9.28 retest item 13: a screen reader read every exported
+    // checkbox as "checklist item, not checked", because the checkbox
+    // carried a generic aria-label and its text sat outside any label.
+    const safe = sanitizeHtmlFragment(
+      '<ul><li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false">Another task1</li>' +
+        '<li data-a11y-task-id="task-5678efgh" data-a11y-task-complete="true">Another Task2</li></ul>',
+      { renderTaskControls: true },
+    );
+    expect(safe).toContain(
+      '<li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false" class="task-list-item">' +
+        '<label><input type="checkbox">Another task1</label></li>',
+    );
+    expect(safe).toContain(
+      '<li data-a11y-task-id="task-5678efgh" data-a11y-task-complete="true" class="task-list-item">' +
+        '<label><input type="checkbox" checked>Another Task2</label></li>',
+    );
+    // The wrapping label names the checkbox, so the generic name must
+    // be gone: nothing may still announce itself as "checklist item".
+    expect(safe).not.toContain('Checklist item');
+    expect(safe).not.toContain('aria-label');
+  });
+
+  it('keeps exported checkboxes unlabeled and bulleted without renderTaskControls', () => {
+    const safe = sanitizeHtmlFragment(
+      '<ul><li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false">Buy milk</li></ul>',
+    );
+    expect(safe).not.toContain('<label');
+    expect(safe).not.toContain('task-list-item');
+    expect(safe).not.toContain('<input');
+  });
+
+  it('labels a loose-list task inside its paragraph and leaves nested lists outside the label', () => {
+    const safe = sanitizeHtmlFragment(
+      '<ul><li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false"><p>Buy milk</p>' +
+        '<ul><li data-a11y-task-id="task-5678efgh" data-a11y-task-complete="false">Oat milk</li></ul></li></ul>',
+      { renderTaskControls: true },
+    );
+    expect(safe).toContain(
+      '<li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false" class="task-list-item">' +
+        '<p><label><input type="checkbox">Buy milk</label></p>',
+    );
+    expect(safe).toContain(
+      '<li data-a11y-task-id="task-5678efgh" data-a11y-task-complete="false" class="task-list-item">' +
+        '<label><input type="checkbox">Oat milk</label></li>',
+    );
+  });
+
+  it('keeps inline formatting inside the exported label and leaves plain items bulleted', () => {
+    const safe = sanitizeHtmlFragment(
+      '<ul><li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false">' +
+        'Read <strong>chapter 2</strong> and <a href="https://example.org/guide">the guide</a></li>' +
+        '<li>Plain item</li></ul>',
+      { renderTaskControls: true },
+    );
+    expect(safe).toContain(
+      '<label><input type="checkbox">Read <strong>chapter 2</strong> and ' +
+        '<a href="https://example.org/guide">the guide</a></label>',
+    );
+    expect(safe).toContain('<li>Plain item</li>');
+    expect(safe).not.toContain('<li class="task-list-item">Plain item</li>');
+  });
+
+  it('keeps the generic name for an empty exported task instead of wrapping an empty label', () => {
+    const safe = sanitizeHtmlFragment(
+      '<ul><li data-a11y-task-id="task-1234abcd" data-a11y-task-complete="false"></li></ul>',
+      { renderTaskControls: true },
+    );
+    expect(safe).toContain('aria-label="Checklist item"');
+    expect(safe).not.toContain('<label');
+    expect(safe).toContain('class="task-list-item"');
+  });
+
+  it('hides exported task bullets with a hashed style the policy admits', async () => {
+    const { createHash } = await import('node:crypto');
+    const output = standaloneHtml('Tasks', '<ul><li class="task-list-item">Done</li></ul>');
+    const style = /<style>([^<]*)<\/style>/.exec(output)?.[1] ?? '';
+    expect(style).toContain('li.task-list-item{list-style:none}');
+    const hash = /style-src 'sha256-([^']+)'/.exec(output)?.[1] ?? '';
+    // The policy admits exactly this style block: recompute its hash so
+    // a future edit to the rule cannot silently stop applying.
+    expect(hash).toBe(createHash('sha256').update(style, 'utf8').digest('base64'));
+    expect(output).toContain("default-src 'none'");
+    expect(output).not.toContain('<script');
   });
 
   it('keeps footnote markers, ids, and classes but drops other ids and classes', () => {
