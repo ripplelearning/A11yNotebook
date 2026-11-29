@@ -22,7 +22,20 @@ const CONTENT_SECURITY_POLICY = [
   // blob: URL, loaded in an iframe and fetched as section content. The
   // packaged file:// page blocks both without it, so ePub sections show
   // "No extractable text" and OCR results have nowhere to display.
-  "connect-src 'self' vault-file: ocr-data: blob:",
+  //
+  // https://huggingface.co and its CDNs are where the Whisper
+  // transcription model downloads from, once, the first time anything
+  // is transcribed: the small files (config, tokenizer) come from
+  // huggingface.co itself, and the model weights redirect to the
+  // Hugging Face CDN (*.hf.co, for example us.aws.cdn.hf.co). Without
+  // these hosts the packaged build refuses the download, so dictation
+  // never transcribed a word in the shipped build (1.9.28) while
+  // working in development, where this policy is not injected — the
+  // same shipped-build-only class as the 1.9.21 OCR case above. The
+  // wildcards cover the CDN's region hosts and the file-storage host;
+  // the Hub itself stays a named host, never a blanket https:
+  // allowance, and audio still never leaves the machine.
+  "connect-src 'self' vault-file: ocr-data: blob: https://huggingface.co https://*.huggingface.co https://*.hf.co",
   // blob: lets Tesseract.js create its worker: createWorker builds the
   // worker from a blob URL (importScripts of the ocr-data: worker
   // script) by default. 'self' alone blocks blob: workers on the

@@ -181,4 +181,29 @@ describe('AudioRecorder', () => {
     expect(failed).toHaveBeenCalledWith('Device lost');
     expect(tracks[0].stop).toHaveBeenCalled();
   });
+
+  it('reports a throwing recorder constructor instead of letting start() reject', async () => {
+    const failed = vi.fn();
+    const finished = vi.fn();
+    const tracks = [{ stop: vi.fn() }];
+    const recorder = new AudioRecorder(
+      {
+        getUserMedia: async () => ({ getTracks: () => tracks }),
+        createRecorder: () => {
+          throw new Error('Recorder could not be created.');
+        },
+        isTypeSupported: () => true,
+      },
+      finished,
+      failed,
+    );
+    // Before the guard, this await rejected: the caller awaited it
+    // with no catch, so the failure was an unhandled rejection with no
+    // announcement and the microphone stayed held.
+    await recorder.start();
+    expect(recorder.status).toBe('error');
+    expect(failed).toHaveBeenCalledWith('Recorder could not be created.', 'Error');
+    expect(finished).not.toHaveBeenCalled();
+    expect(tracks[0].stop).toHaveBeenCalled();
+  });
 });

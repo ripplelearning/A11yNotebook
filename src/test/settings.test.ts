@@ -193,6 +193,23 @@ describe('settings and shortcut validation', () => {
     });
     expect(validateSettings(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
   });
+  it('keeps the record of which transcription models have downloaded', () => {
+    // The choice and the download are different facts: a model is
+    // recorded here only after its files have actually loaded.
+    expect(
+      validateSettings({ ...DEFAULT_SETTINGS, transcriptionModelsDownloaded: ['smaller'] }),
+    ).toMatchObject({ transcriptionModelsDownloaded: ['smaller'] });
+    expect(
+      validateSettings({ ...DEFAULT_SETTINGS, transcriptionModelsDownloaded: ['smaller', 'larger'] }),
+    ).toMatchObject({ transcriptionModelsDownloaded: ['smaller', 'larger'] });
+    expect(validateSettings(DEFAULT_SETTINGS).transcriptionModelsDownloaded).toBeUndefined();
+    expect(() =>
+      validateSettings({ ...DEFAULT_SETTINGS, transcriptionModelsDownloaded: ['tiny'] }),
+    ).toThrow();
+    expect(() =>
+      validateSettings({ ...DEFAULT_SETTINGS, transcriptionModelsDownloaded: 'smaller' }),
+    ).toThrow();
+  });
   it('detects contextual New conflicts while preserving explicitly rebound New notebook', () => {
     expect(shortcutConflicts({ 'new-notebook': 'Ctrl+N' }).join()).toContain('New notebook');
     const shortcuts = { 'new-contextual': '', 'new-notebook': 'Ctrl+N' };

@@ -160,10 +160,15 @@ import { AudioRecorder, type FinishedRecording } from './features/audio/recorder
 import { LocalTranscriber } from './features/audio/transcription';
 import { TranscriptionModelDialog } from './features/audio/TranscriptionModelDialog';
 import { DictationMicBlockedDialog } from './features/audio/DictationMicBlockedDialog';
+import {
+  DictationTranscribeFailedDialog,
+  type DictationTranscribeFailureKind,
+} from './features/audio/DictationTranscribeFailedDialog';
 import { saveRecording } from './features/audio/save-recording';
 import {
   audioMimeType,
   isAudioPath,
+  TRANSCRIPTION_MODELS,
   transcriptNoteContent,
   transcriptPathForAudio,
   type TranscriptionModelOption,
@@ -834,6 +839,40 @@ export default function App() {
   const [dictationActive, setDictationActive] = useState(false);
   const [dictationMuted, setDictationMuted] = useState(false);
   const [transcriptionModelChoiceOpen, setTranscriptionModelChoiceOpen] = useState(false);
+  // Why the model chooser is asking again, when it is: a saved choice
+  // whose model never downloaded re-opens the chooser instead of
+  // dictating with a model that is not there.
+  const [transcriptionModelChoiceNotice, setTranscriptionModelChoiceNotice] = useState<string | null>(null);
+  // The transcription model the user has (re)confirmed in this session:
+  // picked in the model chooser, or changed to in Settings, since this
+  // library's settings loaded. A confirmed choice is trusted without
+  // asking again even though its files have not downloaded yet — the
+  // download happens at transcribe time, and a session that ends before
+  // any transcription (microphone denied, note closed) is not a reason
+  // to ask again. Without this, the blocked-microphone retry (choose a
+  // model, microphone denied, Cancel, Alt+Ctrl+D) would open the
+  // chooser instead of retrying the microphone, breaking the blocked
+  // dialog's "no model choice again" promise. A choice saved only in an
+  // earlier session stays unconfirmed, so the re-ask still fires for it.
+  const transcriptionModelConfirmedRef = useRef<TranscriptionModelOption['id'] | null>(null);
+  // A dictation recording whose transcription failed: kept, with the
+  // note it was dictated into, so Retry transcription can re-run it
+  // without speaking again.
+  const dictationFailedRecordingRef = useRef<{
+    recording: FinishedRecording;
+    modelId: TranscriptionModelOption['id'];
+    noteId: string | null;
+  } | null>(null);
+  const [dictationTranscribeFailed, setDictationTranscribeFailed] = useState<{
+    kind: DictationTranscribeFailureKind;
+    detail: string;
+  } | null>(null);
+  // The latest open notes, for insertion paths that run long after the
+  // render that started them: dictation transcription finishes minutes
+  // after recording started, so reading content from that render's
+  // closure would overwrite anything typed in the meantime.
+  const openNotesRef = useRef(openNotes);
+  openNotesRef.current = openNotes;
   // The model the blocked-microphone dialog retries with: the model was
   // already chosen (and saved in settings), so Retry never asks again.
   const [dictationMicBlockedModel, setDictationMicBlockedModel] = useState<
@@ -1744,6 +1783,9 @@ export default function App() {
           setSettings(value);
           setSettingsVaultPath(vault?.path);
           setSettingsLoadFailed(false);
+          // A new library (or a fresh launch) starts unconfirmed: only
+          // a choice made in this session counts against the re-ask.
+          transcriptionModelConfirmedRef.current = null;
         }
       })
       .catch((error) => {
@@ -7058,49 +7100,111 @@ export default function App() {
     setStatusMessage(`Footnote ${result.number} inserted.`);
   };
 
-  /** Insert text at the editor caret, with a space when it would otherwise run into the previous word. */
-  const insertTextAtCaret = (text: string) => {
-    const note = currentNote;
-    if (!note) return;
-    const textarea = editorRef.current;
-    const caret = textarea ? (textarea.selectionStart ?? note.content.length) : note.content.length;
-    const before = note.content.slice(0, caret);
-    const after = note.content.slice(caret);
+  /**
+   * Insert text into a note: at the editor caret when that note is the
+   * one being edited, else at the end of the note. The note is named
+   * by id, not taken from the render's current note: the transcription
+   * that calls this started from an older render, and the user may
+   * have moved to another note while the model was downloading, so
+   * the words go into the note they were dictated into, not the note
+   * that happens to be open now. Reads the latest content for the
+   * same reason: typing done while the model was downloading must not
+   * be overwritten by a stale snapshot. Returns false when the note
+   * is no longer open.
+   */
+  const insertTextAtCaret = (text: string, noteId: string): boolean => {
+    const latest = openNotesRef.current.find((item) => item.id === noteId);
+    if (!latest) return false;
+    const content = latest.content;
+    const editingThisNote = currentNoteIdRef.current === noteId;
+    const textarea = editingThisNote ? editorRef.current : null;
+    const caret = textarea ? (textarea.selectionStart ?? content.length) : content.length;
+    const before = content.slice(0, caret);
+    const after = content.slice(caret);
     const separator = before && !/\s$/.test(before) && text ? ' ' : '';
     const inserted = `${separator}${text}`;
     const end = caret + inserted.length;
-    noteCaretRef.current[note.id] = { start: end, end };
-    updateNoteContent(note.id, `${before}${inserted}${after}`, 'edit');
-    requestAnimationFrame(() => {
-      const editor = editorRef.current;
-      if (editor) {
-        editor.focus();
-        editor.setSelectionRange(end, end);
-      }
+    noteCaretRef.current[noteId] = { start: end, end };
+    updateNoteContent(noteId, `${before}${inserted}${after}`, 'edit');
+    if (editingThisNote) {
+      requestAnimationFrame(() => {
+        const editor = editorRef.current;
+        if (editor) {
+          editor.focus();
+          editor.setSelectionRange(end, end);
+        }
+      });
+    }
+    return true;
+  };
+
+  /** The chosen model has actually downloaded at least once. A saved choice alone proves nothing: the choice is stored when the user picks it, but the files download later, when transcription first runs. */
+  const hasDownloadedTranscriptionModel = (modelId: TranscriptionModelOption['id']): boolean =>
+    (settings.transcriptionModelsDownloaded ?? []).includes(modelId);
+
+  /** Record that a model's files have downloaded, so the next dictation trusts the choice instead of asking again. The save is best-effort: a failed save only means asking again next time. */
+  const markTranscriptionModelDownloaded = (modelId: TranscriptionModelOption['id']) => {
+    if (settingsLoadFailed) return;
+    void persistSettings((prev) => {
+      const downloaded = prev.transcriptionModelsDownloaded ?? [];
+      if (downloaded.includes(modelId)) return prev;
+      return { ...prev, transcriptionModelsDownloaded: [...downloaded, modelId] };
     });
   };
+
+  /** The underlying error message for a failure dialog, or '' when none was reported. */
+  const errorDetail = (error: unknown): string =>
+    error instanceof Error && error.message ? error.message : '';
 
   const transcribeRecording = async (
     recording: FinishedRecording,
     modelId: TranscriptionModelOption['id'],
+    noteId: string | null,
   ) => {
     const transcriber = dictationTranscriberRef.current ?? new LocalTranscriber();
     dictationTranscriberRef.current = transcriber;
-    if (transcriber.loadedModelId !== modelId) {
+    // loadedModelId is the Hugging Face model id ('onnx-community/
+    // whisper-base'), not the option id ('smaller'): comparing it to
+    // the option id could never match, so every transcription
+    // announced a download that was not happening.
+    const model = TRANSCRIPTION_MODELS.find((option) => option.id === modelId);
+    if (transcriber.loadedModelId !== model?.modelId) {
       setStatusMessage('Downloading the transcription model. This happens once.');
-    } else {
-      setStatusMessage('Transcribing your dictation. This runs on your machine.');
+      try {
+        await transcriber.ensureModel(modelId);
+      } catch (error) {
+        // The download failed, but the words are not lost: keep the
+        // recording, and the dialog offers Retry transcription, which
+        // re-runs the download without speaking again.
+        dictationFailedRecordingRef.current = { recording, modelId, noteId };
+        setDictationTranscribeFailed({ kind: 'download', detail: errorDetail(error) });
+        return;
+      }
+      markTranscriptionModelDownloaded(modelId);
     }
+    setStatusMessage('Transcribing your dictation. This runs on your machine.');
     try {
       const text = await transcriber.transcribe(recording.blob, modelId);
+      // The model ran, so its files are here — even when it heard
+      // nothing. This also covers a model loaded from the cache this
+      // session, where the explicit load above was skipped.
+      markTranscriptionModelDownloaded(modelId);
       if (!text) {
         setStatusMessage('Nothing was transcribed. Try speaking closer to the microphone.');
         return;
       }
-      insertTextAtCaret(text);
-      setStatusMessage('Dictation inserted.');
-    } catch {
-      setStatusMessage('Dictation could not be transcribed. Your recording was not saved.');
+      if (noteId && insertTextAtCaret(text, noteId)) {
+        setStatusMessage('Dictation inserted.');
+      } else {
+        setStatusMessage(
+          'Dictation was transcribed, but the note is no longer open, so it was not inserted.',
+        );
+      }
+    } catch (error) {
+      // The model loaded, but this recording could not be transcribed.
+      // Keep it: Retry transcription tries again without speaking again.
+      dictationFailedRecordingRef.current = { recording, modelId, noteId };
+      setDictationTranscribeFailed({ kind: 'transcribe', detail: errorDetail(error) });
     }
   };
 
@@ -7150,9 +7254,13 @@ export default function App() {
 
   const startDictation = async (modelId: TranscriptionModelOption['id']) => {
     dictationNoteIdRef.current = currentNote?.id ?? null;
+    // Captured, not read from the ref at stop time: a second session
+    // started before the first recording finishes would overwrite the
+    // ref, and the first words would land in the second note.
+    const noteId = dictationNoteIdRef.current;
     const recorder = createRealRecorder(
       (recording) => {
-        void transcribeRecording(recording, modelId);
+        void transcribeRecording(recording, modelId, noteId);
       },
       (message, errorName) => {
         setDictationActive(false);
@@ -7288,6 +7396,26 @@ export default function App() {
     }
     if (!settings.transcriptionModel) {
       dictationStartPendingRef.current = true;
+      setTranscriptionModelChoiceNotice(null);
+      setTranscriptionModelChoiceOpen(true);
+      return;
+    }
+    if (
+      !hasDownloadedTranscriptionModel(settings.transcriptionModel) &&
+      transcriptionModelConfirmedRef.current !== settings.transcriptionModel
+    ) {
+      // The choice was saved — on an earlier run, or in Settings —
+      // but its files never downloaded, so dictating now would record
+      // words nothing can transcribe. Ask again instead of trusting
+      // the choice: this is the first dictation that actually runs
+      // for a user whose earlier choice never produced a model. A
+      // choice (re)confirmed in this session is trusted instead: the
+      // blocked-microphone retry and a session ended by closing the
+      // note must not ask again.
+      dictationStartPendingRef.current = true;
+      setTranscriptionModelChoiceNotice(
+        'You chose a transcription model before, but it has not downloaded yet. Choose a model again.',
+      );
       setTranscriptionModelChoiceOpen(true);
       return;
     }
@@ -7296,8 +7424,13 @@ export default function App() {
 
   const chooseTranscriptionModel = async (optionId: TranscriptionModelOption['id']) => {
     setTranscriptionModelChoiceOpen(false);
+    setTranscriptionModelChoiceNotice(null);
     const saved = await persistSettings((prev) => ({ ...prev, transcriptionModel: optionId }));
     if (!saved) return;
+    // Confirmed in this session: later dictations trust the choice
+    // without asking again, even though its files have not downloaded
+    // yet (see transcriptionModelConfirmedRef).
+    transcriptionModelConfirmedRef.current = optionId;
     if (dictationStartPendingRef.current) {
       dictationStartPendingRef.current = false;
       if (currentNote && mode === 'edit') void startDictation(optionId);
@@ -7307,6 +7440,27 @@ export default function App() {
       transcribePendingRef.current = null;
       void transcribeAudio(pendingAudio);
     }
+  };
+
+  /**
+   * Retry transcribing the recording a failure dialog kept, without
+   * speaking again. The microphone is not touched: the words are
+   * already recorded, so this only re-runs the download and the
+   * transcription, into the note they were dictated into.
+   */
+  const retryDictationTranscription = () => {
+    const failed = dictationFailedRecordingRef.current;
+    dictationFailedRecordingRef.current = null;
+    setDictationTranscribeFailed(null);
+    if (!failed) return;
+    void transcribeRecording(failed.recording, failed.modelId, failed.noteId);
+  };
+
+  /** Drop a recording whose transcription failed and close its dialog. */
+  const discardDictationTranscription = () => {
+    dictationFailedRecordingRef.current = null;
+    setDictationTranscribeFailed(null);
+    setStatusMessage('Recording discarded.');
   };
 
   const saveAudioNote = async (recording: FinishedRecording, notebookPath: string) => {
@@ -7371,6 +7525,21 @@ export default function App() {
     const modelId = settings.transcriptionModel;
     if (!modelId) {
       transcribePendingRef.current = audioPath;
+      setTranscriptionModelChoiceNotice(null);
+      setTranscriptionModelChoiceOpen(true);
+      return;
+    }
+    if (
+      !hasDownloadedTranscriptionModel(modelId) &&
+      transcriptionModelConfirmedRef.current !== modelId
+    ) {
+      // Same saved-choice-without-a-model as dictation: ask again
+      // instead of transcribing with a model that is not there. A
+      // choice (re)confirmed in this session is trusted instead.
+      transcribePendingRef.current = audioPath;
+      setTranscriptionModelChoiceNotice(
+        'You chose a transcription model before, but it has not downloaded yet. Choose a model again.',
+      );
       setTranscriptionModelChoiceOpen(true);
       return;
     }
@@ -7382,6 +7551,18 @@ export default function App() {
       dictationTranscriberRef.current = transcriber;
       const bytes = new Uint8Array(data);
       const blob = new Blob([bytes.buffer], { type: audioMimeType(audioPath) || 'audio/webm' });
+      try {
+        await transcriber.ensureModel(modelId);
+      } catch {
+        // The audio file is still there, so the way back is simply to
+        // transcribe it again; name the download failure instead of
+        // the generic line.
+        setStatusMessage(
+          'The transcription model could not be downloaded. Check that this computer is online, then try transcribing again.',
+        );
+        return;
+      }
+      markTranscriptionModelDownloaded(modelId);
       const text = await transcriber.transcribe(blob, modelId);
       if (!text) {
         setStatusMessage('Nothing was transcribed from this audio file.');
@@ -9729,6 +9910,15 @@ export default function App() {
           onClose={closeDialog}
           onSave={async (value) => {
             if (await persistSettings((prev) => ({ ...prev, ...value }))) {
+              // A model changed in Settings is confirmed in this
+              // session too, so the next dictation trusts it without
+              // asking again (see transcriptionModelConfirmedRef).
+              if (
+                value.transcriptionModel !== undefined &&
+                value.transcriptionModel !== settings.transcriptionModel
+              ) {
+                transcriptionModelConfirmedRef.current = value.transcriptionModel;
+              }
               setStatusMessage('Settings saved.');
             }
           }}
@@ -10139,9 +10329,11 @@ export default function App() {
       ) : null}
       {transcriptionModelChoiceOpen ? (
         <TranscriptionModelDialog
+          notice={transcriptionModelChoiceNotice ?? undefined}
           onDownload={(optionId) => void chooseTranscriptionModel(optionId)}
           onCancel={() => {
             dictationStartPendingRef.current = false;
+            setTranscriptionModelChoiceNotice(null);
             setTranscriptionModelChoiceOpen(false);
           }}
         />
@@ -10157,6 +10349,14 @@ export default function App() {
             setDictationMicBlockedModel(null);
             setStatusMessage('Dictation is off. The microphone is blocked.');
           }}
+        />
+      ) : null}
+      {dictationTranscribeFailed ? (
+        <DictationTranscribeFailedDialog
+          kind={dictationTranscribeFailed.kind}
+          detail={dictationTranscribeFailed.detail}
+          onRetry={retryDictationTranscription}
+          onDiscard={discardDictationTranscription}
         />
       ) : null}
       {exportRequest ? (

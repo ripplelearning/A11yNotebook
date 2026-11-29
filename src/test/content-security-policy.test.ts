@@ -35,6 +35,37 @@ function directive(csp: string, name: string): string {
   return match?.[1] ?? '';
 }
 
+describe('packaged Content Security Policy lets dictation download its model', () => {
+  it('allows the Hugging Face Hub, where the Whisper model files come from', () => {
+    // transformers.js downloads the model from Hugging Face Hub by
+    // default (remoteHost https://huggingface.co/). In 1.9.28 the
+    // packaged build refused that download — the CSP is injected into
+    // production builds only, so dictation worked in development and
+    // never transcribed a word in the shipped build, while every dev
+    // test passed. The failure surfaced only as the generic
+    // "Dictation could not be transcribed" line.
+    const connectSrc = directive(productionCsp(), 'connect-src');
+    expect(connectSrc.split(' ')).toContain('https://huggingface.co');
+  });
+
+  it('allows the Hugging Face file and weight CDNs the download redirects to', () => {
+    // The small files resolve on the Hub itself, but the model weights
+    // redirect to the Hugging Face CDN (*.hf.co, for example
+    // us.aws.cdn.hf.co), and file storage can use cdn-lfs. A fetch
+    // checks every redirect hop against connect-src, so allowing only
+    // the Hub would still refuse the weights.
+    const connectSrc = directive(productionCsp(), 'connect-src').split(' ');
+    expect(connectSrc).toContain('https://*.huggingface.co');
+    expect(connectSrc).toContain('https://*.hf.co');
+  });
+
+  it('does not open connect-src to every HTTPS host', () => {
+    const connectSrc = directive(productionCsp(), 'connect-src').split(' ');
+    expect(connectSrc).not.toContain('https:');
+    expect(connectSrc).not.toContain('*');
+  });
+});
+
 describe('packaged Content Security Policy lets OCR run', () => {
   it('allows the Tesseract blob worker', () => {
     const workerSrc = directive(productionCsp(), 'worker-src');

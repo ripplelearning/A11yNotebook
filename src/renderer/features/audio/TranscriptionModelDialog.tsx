@@ -9,6 +9,12 @@ import {
 interface TranscriptionModelDialogProps {
   onDownload: (optionId: TranscriptionModelOption['id']) => void;
   onCancel: () => void;
+  /**
+   * Why the dialog is asking again: a saved choice that never
+   * finished downloading re-opens the chooser instead of dictating
+   * with a model that is not there.
+   */
+  notice?: string;
 }
 
 /**
@@ -18,7 +24,7 @@ interface TranscriptionModelDialogProps {
  * model's size and the key difference, so the choice is made on
  * facts, not on a model name alone. Download is first and default.
  */
-export function TranscriptionModelDialog({ onDownload, onCancel }: TranscriptionModelDialogProps) {
+export function TranscriptionModelDialog({ onDownload, onCancel, notice }: TranscriptionModelDialogProps) {
   const [selected, setSelected] = useState<TranscriptionModelOption['id']>(
     DEFAULT_TRANSCRIPTION_MODEL_ID,
   );
@@ -34,6 +40,7 @@ export function TranscriptionModelDialog({ onDownload, onCancel }: Transcription
           Transcription runs on your machine, so your audio never leaves it. The model downloads
           once and is kept for later transcriptions. You can change the model later in Settings.
         </p>
+        {notice ? <p>{notice}</p> : null}
         <fieldset>
           <legend>Transcription model</legend>
           {TRANSCRIPTION_MODELS.map((option) => (
