@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -113,5 +113,37 @@ describe('Markdown links', () => {
     await service.toggleBookmark('Renamed.md');
     await rm(path.join(temporaryDirectory, 'Renamed.md'));
     expect(await service.getBookmarks()).toEqual([]);
+  });
+
+  it('indexes readable notes when another note cannot be read (Area F, 1.9.28 retest)', async () => {
+    // The temp dir lives under the worktree, not os.tmpdir(): on this
+    // machine a mode-000 file under /tmp stays readable to root, while
+    // one under the worktree does not, so only the worktree placement
+    // makes the unreadable-note probe bite.
+    temporaryDirectory = await mkdtemp(path.join(process.cwd(), '.a11y-link-index-unreadable-'));
+    const service = createVaultService(temporaryDirectory);
+    await service.initialize();
+    await service.createNote('Start.md', '# Start\n\n[[Target]]');
+    await service.createNote('Target.md', '# Target\n');
+    await service.createNote('Broken.md', '# Broken\n\n[[Target]]');
+    // A cloud placeholder or corrupt file the app cannot read. Where
+    // the runner can still read it (root on tmpfs), the index simply
+    // includes both links; the readable note's link is listed either way.
+    await chmod(path.join(temporaryDirectory, 'Broken.md'), 0o000);
+    let unreadable = false;
+    try {
+      await readFile(path.join(temporaryDirectory, 'Broken.md'));
+    } catch {
+      unreadable = true;
+    }
+    try {
+      const index = await service.getLinkIndex();
+      expect(index.links.some((link) => link.sourcePath === 'Start.md' && link.targetPath === 'Target.md')).toBe(
+        true,
+      );
+      if (unreadable) expect(index.links.some((link) => link.sourcePath === 'Broken.md')).toBe(false);
+    } finally {
+      await chmod(path.join(temporaryDirectory, 'Broken.md'), 0o600);
+    }
   });
 });
