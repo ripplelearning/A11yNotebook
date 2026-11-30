@@ -57,14 +57,30 @@ describe('Tutorial dialog', () => {
     expect(document.title).toBe('Files | My Library | A11y Notebook');
   });
 
-  it('ends with a release-notes page for the current version', () => {
+  it('ends with a release-notes page for the current version only', () => {
     render(<TutorialDialog onClose={vi.fn()} />);
     for (let step = 0; step < 5; step += 1) {
       fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    expect(screen.getByText(/Insert link now works/)).toBeInTheDocument();
+    // Only the running version's entries: 1.9.30 re-ships 1.9.29's new
+    // features (Windows-only) plus its own Mac-build change.
+    expect(screen.getByText(/Spreadsheets now behave like a grid/)).toBeInTheDocument();
+    expect(screen.getByText(/Spreadsheet is now a choice when you create a new note/)).toBeInTheDocument();
+    expect(screen.getByText(/Cut, copy, and paste now work for notes, files, links/)).toBeInTheDocument();
+    expect(screen.getByText(/The Mac build ships again/)).toBeInTheDocument();
+    // Nothing from an older version leaks in.
+    expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Finish' })).toBeInTheDocument();
+  });
+
+  it("shows only the current version's entries in What's New mode", () => {
+    render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
+    expect(screen.getByText(/Spreadsheets now behave like a grid/)).toBeInTheDocument();
+    expect(screen.getByText(/The Mac build ships again/)).toBeInTheDocument();
+    expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dictation now transcribes in the installed app/)).not.toBeInTheDocument();
   });
 });

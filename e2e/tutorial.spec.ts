@@ -80,6 +80,15 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
+    // Only the running version's entries: 1.9.30 re-ships 1.9.29's new
+    // features (Windows-only) plus its own Mac-build change.
+    await expect(whatsNew.getByText(/Spreadsheets now behave like a grid/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet is now a choice when you create a new note/)).toBeVisible();
+    await expect(whatsNew.getByText(/Cut, copy, and paste now work for notes, files, links/)).toBeVisible();
+    await expect(whatsNew.getByText(/The Mac build ships again/)).toBeVisible();
+    // Nothing from an older version leaks in.
+    await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
+    await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);
     // Nothing from the earlier tour pages leaks in.
     await expect(whatsNew.getByRole('heading', { name: 'Welcome to A11y Notebook' })).toHaveCount(0);
     await expect(whatsNew.getByRole('button', { name: 'Next' })).toHaveCount(0);

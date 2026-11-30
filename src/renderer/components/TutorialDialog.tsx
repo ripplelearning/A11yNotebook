@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from './Modal';
-import { RELEASE_NOTES_SECTIONS } from '../../shared/release-notes';
+import { getReleaseNotesForVersion } from '../../shared/release-notes';
 
 const TUTORIAL_STORAGE_KEY = 'a11y-notebook.tutorial';
 
@@ -68,7 +68,9 @@ const PAGES: { heading: string; body: string[]; sections?: { heading: string; it
   {
     heading: `What's new in version ${__APP_VERSION__}`,
     body: ['These are the changes in this version.'],
-    sections: RELEASE_NOTES_SECTIONS,
+    // Only this version's entries: older versions' changes must not show
+    // here or in the What's New dialog (both render this last page).
+    sections: getReleaseNotesForVersion(__APP_VERSION__),
   },
 ];
 
