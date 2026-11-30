@@ -319,6 +319,36 @@ describe('blank spreadsheet note', () => {
     expect(screen.getByLabelText('Row 1, column A, Rent')).toHaveFocus();
   });
 
+  it('moves focus back to the active cell when the hidden tab is shown again', async () => {
+    // The attachment tab stays mounted while another tab is shown, so
+    // reopening a spreadsheet never remounts it: the view watches its
+    // own visibility and refocuses when it is shown again.
+    const captured: { callback: IntersectionObserverCallback | null } = { callback: null };
+    class MockIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback) {
+        captured.callback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal(
+      'IntersectionObserver',
+      MockIntersectionObserver as unknown as typeof IntersectionObserver,
+    );
+    renderBlank();
+    const a1 = await screen.findByLabelText('Row 1, column A, empty');
+    expect(a1).toHaveFocus();
+    // The tab is hidden while another tab is shown and focus leaves
+    // the grid; showing the tab again moves focus back to the cell.
+    a1.blur();
+    expect(a1).not.toHaveFocus();
+    const observer = null as unknown as IntersectionObserver;
+    captured.callback?.([{ isIntersecting: false } as IntersectionObserverEntry], observer);
+    captured.callback?.([{ isIntersecting: true } as IntersectionObserverEntry], observer);
+    expect(a1).toHaveFocus();
+  });
+
   it('opens a blank sheet as 50 rows by 50 columns with focus on the first cell', async () => {
     renderBlank();
     const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });

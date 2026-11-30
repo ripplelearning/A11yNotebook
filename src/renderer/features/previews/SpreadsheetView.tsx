@@ -85,6 +85,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const editorRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const wasVisibleRef = useRef(false);
   const gridHasFocusRef = useRef(false);
   const pendingFocusRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
@@ -145,6 +149,37 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     pendingFocusRef.current = true;
     first.focus();
   }, [workbook, path, minDisplay]);
+
+  // The attachment tab stays mounted while another tab is shown (its
+  // wrapper is hidden), so reopening a spreadsheet does not remount
+  // this view and the load-time focus above never re-runs: focus
+  // would stay in the Notes and Files grid. When the view becomes
+  // visible again, move focus to the active cell — the first cell on
+  // a fresh open, the cell she was on when returning mid-edit — unless
+  // focus is already inside the grid, so an edit in progress is never
+  // yanked. The load-time focus still covers the first open; this
+  // covers every return.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!workbook || !root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const visible = entry.isIntersecting;
+        const becameVisible = visible && !wasVisibleRef.current;
+        wasVisibleRef.current = visible;
+        if (!becameVisible || editingRef.current) continue;
+        if (root.contains(document.activeElement)) continue;
+        const active = selectionRef.current.active;
+        const cell = cellRefs.current.get(`${active.row}:${active.column}`);
+        if (!cell) continue;
+        gridHasFocusRef.current = true;
+        pendingFocusRef.current = true;
+        cell.focus();
+      }
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [workbook]);
 
   const save = useCallback(async () => {
     const current = workbookRef.current;
@@ -646,7 +681,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   if (!workbook || !sheet) return <p>Loading spreadsheet…</p>;
 
   return (
-    <div>
+    <div ref={rootRef}>
       <p>
         {workbook.sourceFormat === 'xls'
           ? 'This is an older .xls spreadsheet. Saving creates a new .xlsx file; the original is left unchanged.'
