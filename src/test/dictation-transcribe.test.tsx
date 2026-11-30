@@ -606,6 +606,57 @@ describe('dictation transcription', () => {
     expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
   });
 
+  it('does not count the system-default pseudo-device as a second microphone', async () => {
+    // Chromium lists the system default alongside each real
+    // microphone (deviceId "default"), so one real microphone looks
+    // like two entries. The picker must not ask a single-microphone
+    // user to choose — this is what broke the CI end-to-end tests,
+    // where the fake-device flags list "default" plus two fake inputs.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'default', kind: 'audioinput', label: 'Default' },
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(screen.queryByRole('dialog', { name: 'Choose a microphone' })).not.toBeInTheDocument();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+  });
+
+  it('lists only real microphones in the picker, not the system default', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'default', kind: 'audioinput', label: 'Fake Default Audio Input' },
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Fake Audio Input 1' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'Fake Audio Input 2' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a microphone' });
+    expect(within(picker).queryByText('Fake Default Audio Input')).not.toBeInTheDocument();
+    expect(within(picker).getByText('Fake Audio Input 1')).toBeInTheDocument();
+    expect(within(picker).getByText('Fake Audio Input 2')).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('radio', { name: 'Fake Audio Input 2' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Use this microphone' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-2' } } });
+  });
+
   it('uses the saved microphone without asking again', async () => {
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
     installBridge(

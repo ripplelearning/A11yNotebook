@@ -117,6 +117,20 @@ describe('audioInputDevices', () => {
     ]);
   });
 
+  it('ignores the system-default and communications pseudo-devices', () => {
+    // Chromium lists the system default (deviceId "default") and the
+    // communications default alongside each real microphone; they are
+    // not separate microphones, and counting them would ask a
+    // single-microphone user to choose.
+    expect(
+      audioInputDevices([
+        { deviceId: 'default', kind: 'audioinput', label: 'Default' },
+        { deviceId: 'communications', kind: 'audioinput', label: 'Communications' },
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+      ]),
+    ).toEqual([{ deviceId: 'mic-1', label: 'Built-in Microphone' }]);
+  });
+
   it('falls back to numbered names for microphones without labels', () => {
     expect(microphoneDisplayLabel({ deviceId: 'mic-1', label: '' }, 0)).toBe('Microphone 1');
     expect(microphoneDisplayLabel({ deviceId: 'mic-2', label: 'USB Headset' }, 1)).toBe(

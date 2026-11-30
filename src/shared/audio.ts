@@ -153,8 +153,18 @@ export interface MicrophoneConstraints {
 export function audioInputDevices(
   devices: readonly { deviceId: string; kind: string; label: string }[],
 ): MicrophoneDevice[] {
+  // Chromium lists the system default (deviceId "default") and the
+  // communications default (deviceId "communications") alongside each
+  // real microphone; they are not separate microphones, and counting
+  // them would ask even a single-microphone user to choose. Choosing
+  // nothing already records from the system default.
   return devices
-    .filter((device) => device.kind === 'audioinput')
+    .filter(
+      (device) =>
+        device.kind === 'audioinput' &&
+        device.deviceId !== 'default' &&
+        device.deviceId !== 'communications',
+    )
     .map((device) => ({ deviceId: device.deviceId, label: device.label }));
 }
 

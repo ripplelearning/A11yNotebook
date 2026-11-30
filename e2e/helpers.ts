@@ -161,6 +161,25 @@ export function statusLine(page: Page) {
 }
 
 /**
+ * Microphone picker (1.9.31): when more than one microphone is
+ * available, starting dictation asks which one to use. The
+ * fake-device flags list two fake inputs, so the picker appears in
+ * E2E — choose the first (preselected) microphone and continue. With
+ * a single microphone the picker never appears and this returns
+ * once the wait expires, so callers must not rely on it starting
+ * dictation by itself.
+ */
+export async function chooseMicrophoneIfAsked(page: Page): Promise<void> {
+  const picker = page.getByRole('dialog', { name: 'Choose a microphone' });
+  try {
+    await picker.waitFor({ state: 'visible', timeout: 5000 });
+  } catch {
+    return;
+  }
+  await picker.getByRole('button', { name: 'Use this microphone' }).click();
+}
+
+/**
  * The platform's Ctrl-equivalent modifier for app shortcuts: on macOS the
  * app listens for Command (Meta) where the shortcut string says Ctrl
  * (src/shared/command-registry.ts: on Mac the Ctrl slot is event.metaKey,

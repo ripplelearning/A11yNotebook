@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  chooseMicrophoneIfAsked,
   closeApp,
   dismissTutorial,
   launchApp,
@@ -83,6 +84,9 @@ test('a saved model choice that never downloaded asks again after a relaunch', a
     await expect(firstChoice).toBeVisible();
     await expect(firstChoice.getByText(/has not downloaded yet/)).toHaveCount(0);
     await chooseModel(page);
+    // The fake-device flags list two fake microphones, so the picker
+    // asks which one to use before dictation starts.
+    await chooseMicrophoneIfAsked(page);
     await expect(statusLine(page)).toContainText('Dictating.');
 
     // Closing the note ends the session and drops the recording, so no
