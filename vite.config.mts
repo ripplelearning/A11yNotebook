@@ -12,7 +12,21 @@ const CONTENT_SECURITY_POLICY = [
   // 'wasm-unsafe-eval' lets the Tesseract WebAssembly core compile: it
   // allows WebAssembly compilation only, not eval() of JavaScript.
   // Without it the packaged app reports "OCR could not run" (1.9.21).
-  "script-src 'self' ocr-data: 'wasm-unsafe-eval'",
+  //
+  // https://cdn.jsdelivr.net and blob: are what the ONNX runtime
+  // needs to load: @huggingface/transformers does not bundle
+  // onnxruntime-web, it fetches the WASM factory (.mjs) and binary
+  // (.wasm) from cdn.jsdelivr.net at pipeline time and imports the
+  // factory from a blob: URL (in Electron, which is not a Chrome
+  // extension, transformers takes the fetch-then-blob path; when the
+  // fetch fails it falls back to importing the jsDelivr URL
+  // directly). Without both hosts the packaged build fails with "no
+  // available backend found" and dictation never transcribes (1.9.30),
+  // while development works because this policy is not injected there.
+  // The jsDelivr allowance is a single named host, never a blanket
+  // https: allowance, and only the pinned onnxruntime-web version the
+  // transformers library itself imports is ever loaded from it.
+  "script-src 'self' ocr-data: 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:",
   "style-src 'self'",
   // blob: for the same epubjs reason: images inside a section resolve
   // to blob: URLs, so a packaged ePub would show no pictures without it.
@@ -35,7 +49,13 @@ const CONTENT_SECURITY_POLICY = [
   // wildcards cover the CDN's region hosts and the file-storage host;
   // the Hub itself stays a named host, never a blanket https:
   // allowance, and audio still never leaves the machine.
-  "connect-src 'self' vault-file: ocr-data: blob: https://huggingface.co https://*.huggingface.co https://*.hf.co",
+  //
+  // https://cdn.jsdelivr.net is where the ONNX runtime itself comes
+  // from at pipeline time: transformers fetches the onnxruntime-web
+  // WASM factory and binary from that host (see script-src above).
+  // Without it the packaged build cannot load the runtime at all and
+  // dictation fails with "no available backend found" (1.9.30).
+  "connect-src 'self' vault-file: ocr-data: blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net",
   // blob: lets Tesseract.js create its worker: createWorker builds the
   // worker from a blob URL (importScripts of the ocr-data: worker
   // script) by default. 'self' alone blocks blob: workers on the
