@@ -873,7 +873,7 @@ describe('contextual shell document workflows', () => {
     bridge.vault.readSpreadsheet.mockResolvedValue(structuredClone(workbook));
     await screen.findByRole('heading', { name: 'Study' });
     await openTreeLeaf(/Budget\.csv/);
-    expect(await screen.findByLabelText('Row 1, column A, Rent')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Rent, A1')).toBeInTheDocument();
     expect(document.title).not.toContain('Cognitive Tools');
   });
 

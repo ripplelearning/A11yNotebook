@@ -122,7 +122,7 @@ describe('spreadsheet and slide deck opening', () => {
   it('opens an imported .xlsx in the editable grid instead of the external app', async () => {
     const { bridge } = setup();
     await openTreeAttachment(/Sheets/, /Budget\.xlsx/);
-    expect(await screen.findByLabelText('Row 1, column A, Rent')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Rent, A1')).toBeInTheDocument();
     expect(screen.getByText('Budget — 2 rows')).toBeInTheDocument();
     expect(bridge.vault.openExternal).not.toHaveBeenCalled();
     expect(bridge.vault.readAttachment).toHaveBeenCalledWith('Sheets/Budget.xlsx');
