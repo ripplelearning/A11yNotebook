@@ -1,10 +1,12 @@
 /**
- * Regression coverage for the 1.9.28 retest item "Tasks critical bug":
- * creating a task must land the task note in the root Tasks notebook
- * and list it on the Tasks view, with no stray Tasks folder inside
- * another notebook — whatever the library already contains, whichever
- * entry point creates the task, and even when one note in the library
- * cannot be read (a cloud placeholder, a corrupt file).
+ * Regression coverage for the 1.9.30 retest item "Tasks folder": creating
+ * a task must never create a visible Tasks notebook. Dialog-created tasks
+ * live in hidden `.tasks/` storage and list on the Tasks view — whatever
+ * the library already contains, whichever entry point creates the task,
+ * and even when one note in the library cannot be read (a cloud
+ * placeholder, a corrupt file). A top-level Tasks notebook left by
+ * 1.9.30 migrates on open: its dialog-created task notes move into
+ * hidden storage and the folder is removed when nothing else is in it.
  */
 import { test, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -36,8 +38,17 @@ async function launchWithExistingTasks(): Promise<LaunchedApp> {
       files: [{ name: 'Guide.md', content: '# Guide\n\nArchive guide.\n' }],
     },
     {
+      // A 1.9.30 Tasks notebook: the task note carries the stable-id
+      // marker dialog-created tasks have, so opening the library
+      // migrates it into hidden storage.
       name: 'Tasks',
-      files: [{ name: 'Old task.md', content: '- [ ] Old task priority:normal\n' }],
+      files: [
+        {
+          name: 'Old task.md',
+          content:
+            '- [ ] Old task priority:normal <!-- a11y-task-id:01234567-89ab-cdef-0123-456789abcdef -->\n',
+        },
+      ],
     },
   ]);
   const { app, page } = await launchApp(paths.userDataDir);
@@ -48,7 +59,7 @@ async function launchWithExistingTasks(): Promise<LaunchedApp> {
   return { app, page, paths };
 }
 
-test('Scenario A: with a root Tasks notebook already present, a new task lands in Tasks and lists on the Tasks view', async () => {
+test('Scenario A: with a 1.9.30 Tasks notebook already present, opening migrates it and a new task lands in hidden storage', async () => {
   const { app, page, paths } = await launchWithExistingTasks();
   try {
     const cell = page.getByRole('gridcell', { name: 'Guide.md', exact: true });
@@ -66,24 +77,27 @@ test('Scenario A: with a root Tasks notebook already present, a new task lands i
     await expect(page.getByRole('checkbox', { name: 'Second task with Tasks present' })).toBeVisible({
       timeout: 10000,
     });
-    // The old task still lists too.
+    // The migrated old task still lists too.
     await expect(page.getByRole('checkbox', { name: 'Old task' })).toBeVisible({ timeout: 10000 });
-    // Disk layout: root Tasks holds both; no Tasks folder inside Archive.
-    expect(existsSync(path.join(paths.libraryDir, 'Tasks', 'Second task with Tasks present.md'))).toBe(true);
+    // Disk layout: hidden storage holds both task notes; the Tasks
+    // notebook is gone, and no Tasks folder sits inside Archive.
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Second task with Tasks present.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Old task.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Tasks'))).toBe(false);
     expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Tasks'))).toBe(false);
     console.log('ROOT:', readdirSync(paths.libraryDir));
     console.log('ARCHIVE:', readdirSync(path.join(paths.libraryDir, 'Archive')));
-    console.log('TASKS:', readdirSync(path.join(paths.libraryDir, 'Tasks')));
+    console.log('HIDDEN TASKS:', readdirSync(path.join(paths.libraryDir, '.tasks')));
   } finally {
     await closeApp(app, paths);
   }
 });
 
-test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in root Tasks and lists it', async () => {
+test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in hidden storage and lists it', async () => {
   const { app, page, paths } = await launchWithExistingTasks();
   try {
     await switchView(page, 'Control+4', async () => page.getByRole('heading', { name: 'Tasks' }).count());
-    // The Tasks view lists the pre-existing task.
+    // The Tasks view lists the migrated pre-existing task.
     await expect(page.getByRole('checkbox', { name: 'Old task' })).toBeVisible({ timeout: 10000 });
     await pressShortcut(page, 'Control+n');
     const dialog = page.getByRole('dialog', { name: 'New task' });
@@ -93,7 +107,8 @@ test('Scenario C: Ctrl+N on the Tasks view creates an unassociated task in root 
     await expect(page.getByRole('checkbox', { name: 'Task from the Tasks view' })).toBeVisible({
       timeout: 10000,
     });
-    expect(existsSync(path.join(paths.libraryDir, 'Tasks', 'Task from the Tasks view.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Task from the Tasks view.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Tasks'))).toBe(false);
     console.log('C ROOT:', readdirSync(paths.libraryDir));
   } finally {
     await closeApp(app, paths);
@@ -114,13 +129,17 @@ test('Scenario D: Quick Task with a notebook open writes into that notebook — 
     await dialog.getByRole('button', { name: 'OK' }).click();
     await switchView(page, 'Control+4', async () => page.getByRole('heading', { name: 'Tasks' }).count());
     await expect(page.getByRole('checkbox', { name: 'Quick task in Archive' })).toBeVisible({ timeout: 10000 });
+    // The user-chosen notebook still gets its own task note; the
+    // migrated 1.9.30 task lives in hidden storage.
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Quick task in Archive.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Old task.md'))).toBe(true);
     console.log('D ROOT:', readdirSync(paths.libraryDir));
     console.log('D ARCHIVE:', readdirSync(path.join(paths.libraryDir, 'Archive')));
     console.log(
-      'D TASKS:',
-      existsSync(path.join(paths.libraryDir, 'Tasks'))
-        ? readdirSync(path.join(paths.libraryDir, 'Tasks'))
-        : 'NO TASKS DIR',
+      'D HIDDEN TASKS:',
+      existsSync(path.join(paths.libraryDir, '.tasks'))
+        ? readdirSync(path.join(paths.libraryDir, '.tasks'))
+        : 'NO HIDDEN TASKS DIR',
     );
   } finally {
     await closeApp(app, paths);
@@ -163,14 +182,15 @@ test('Scenario E: one unreadable note in the library must not hide every task', 
     await expect(page.getByRole('checkbox', { name: 'Task beside an unreadable note' })).toBeVisible({
       timeout: 10000,
     });
-    expect(existsSync(path.join(paths.libraryDir, 'Tasks', 'Task beside an unreadable note.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Task beside an unreadable note.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Tasks'))).toBe(false);
   } finally {
     chmodSync(path.join(paths.libraryDir, 'Archive', 'Broken.md'), 0o600);
     await closeApp(app, paths);
   }
 });
 
-test('Scenario B: with a nested Archive/Tasks folder already present, a new task still lands in root Tasks', async () => {
+test('Scenario B: with a nested Archive/Tasks folder already present, a new task still lands in hidden storage', async () => {
   const paths = seedLibrary([
     {
       name: 'Archive',
@@ -201,7 +221,8 @@ test('Scenario B: with a nested Archive/Tasks folder already present, a new task
     await expect(page.getByRole('checkbox', { name: 'Task with nested Tasks folder' })).toBeVisible({
       timeout: 10000,
     });
-    expect(existsSync(path.join(paths.libraryDir, 'Tasks', 'Task with nested Tasks folder.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, '.tasks', 'Task with nested Tasks folder.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Tasks'))).toBe(false);
     expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Tasks', 'Task with nested Tasks folder.md'))).toBe(false);
     console.log('ROOT:', readdirSync(paths.libraryDir));
     console.log('ARCHIVE:', readdirSync(path.join(paths.libraryDir, 'Archive')));
