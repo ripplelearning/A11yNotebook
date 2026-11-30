@@ -411,7 +411,7 @@ describe('library entry clipboard', () => {
         {
           ...researchEntry(),
           children: [
-            ...researchEntry().children,
+            ...(researchEntry().children ?? []),
             {
               name: 'Archive copy',
               path: 'Research/Archive copy',

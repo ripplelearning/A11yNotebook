@@ -1788,6 +1788,154 @@ export function createVaultService(
     return getVault();
   }
 
+  /**
+   * Refuse a file whose bytes are a whole-library container: it decrypts
+   * only with its own library's key, so a verbatim copy into another
+   * library would be unreadable there. Per-note encrypted notes are
+   * fine to copy — their key comes from the note password, which travels
+   * with the user, not the library.
+   */
+  async function assertNotLibraryContainer(absolute: string, relative: string): Promise<void> {
+    const handle = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const header = Buffer.alloc(LIBRARY_CONTAINER_MAGIC.length);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
+      if (bytesRead === header.length && header.toString('ascii') === LIBRARY_CONTAINER_MAGIC)
+        throw new Error(
+          `“${relative}” is encrypted in its library and cannot be pasted into another library.`,
+        );
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /**
+   * Copy a tree out of another library's folder into this one. Unlike
+   * copyEntry, the source manifest entry is never carried over — it
+   * belongs to the source library's encryption key — and when this
+   * library is whole-library encrypted the bytes go through the
+   * creation path, which encrypts them under this library's key.
+   */
+  async function copyTreeFromLibrary(
+    sourceAbsolute: string,
+    destinationAbsolute: string,
+    sourceRel: string,
+    destinationRel: string,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    const stat = await lstat(sourceAbsolute);
+    if (stat.isSymbolicLink()) throw new Error('Symbolic links cannot be copied.');
+    if (stat.isDirectory()) {
+      await mkdir(destinationAbsolute);
+      for (const child of await readdir(sourceAbsolute, { withFileTypes: true })) {
+        if (child.name.startsWith('.')) continue;
+        await copyTreeFromLibrary(
+          path.join(sourceAbsolute, child.name),
+          path.join(destinationAbsolute, child.name),
+          `${sourceRel}/${child.name}`,
+          `${destinationRel}/${child.name}`,
+          assertCurrent,
+        );
+      }
+    } else if (stat.isFile()) {
+      if (libraryManifest) {
+        const bytes = await readFile(sourceAbsolute);
+        if (
+          bytes.length >= LIBRARY_CONTAINER_MAGIC.length &&
+          bytes.subarray(0, LIBRARY_CONTAINER_MAGIC.length).toString('ascii') === LIBRARY_CONTAINER_MAGIC
+        )
+          throw new Error(
+            `“${sourceRel}” is encrypted in its library and cannot be pasted into another library.`,
+          );
+        await createDocument(destinationRel, bytes, 'created', assertCurrent, undefined, { deferRefresh: true });
+      } else {
+        await assertNotLibraryContainer(sourceAbsolute, sourceRel);
+        await copyFile(sourceAbsolute, destinationAbsolute, constants.COPYFILE_EXCL);
+        // The app created the copy, whatever the source's origin was.
+        await provenance.record(destinationAbsolute, 'created', assertCurrent);
+      }
+    }
+  }
+
+  /**
+   * Paste a cut or copied item from another library into this one. A
+   * copy duplicates it; a cut moves it across library folders — copy,
+   * then delete from the source library — because a rename cannot cross
+   * devices, so a cut between libraries on different drives would fail
+   * with EXDEV. The source library's metadata for a cut item is
+   * dropped, so its bookmarks and links do not dangle after the files
+   * leave. Links inside the source library's notes that pointed at the
+   * moved item are not rewritten: like a delete, they read as broken
+   * there until the note is edited.
+   */
+  async function pasteEntryFromLibrary(
+    sourceLibraryPath: string,
+    sourceRelative: string,
+    destinationRelative: string,
+    mode: 'cut' | 'copy',
+    assertCurrent?: () => void,
+  ): Promise<VaultInfo> {
+    assertVisibleCreationPath(destinationRelative);
+    if (mode !== 'cut' && mode !== 'copy') throw new Error('Invalid paste request.');
+    if (
+      typeof sourceLibraryPath !== 'string' ||
+      !sourceLibraryPath ||
+      (!path.isAbsolute(sourceLibraryPath) && !path.win32.isAbsolute(sourceLibraryPath))
+    )
+      throw new Error('Invalid source library.');
+    const sourceRoot = await realpath(sourceLibraryPath).catch(() => {
+      throw new Error('The source library is no longer available.');
+    });
+    if (sourceRoot === root) throw new Error('Use the library paste for items in this library.');
+    try {
+      const marker = await lstat(path.join(sourceRoot, '.a11ynotebook'));
+      if (!marker.isDirectory()) throw new Error('The source library is no longer available.');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'The source library is no longer available.') throw error;
+      throw new Error('The source library is no longer available.');
+    }
+    const destination = await resolveEntry(destinationRelative, true);
+    const parent = await lstat(path.dirname(destination));
+    if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('The destination notebook must be a folder.');
+    try {
+      await lstat(destination);
+      throw new Error('An item with that name already exists.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    // No watcher: the source library is only read (and, for a cut,
+    // pruned), never watched for changes.
+    const sourceService = createVaultService(sourceLibraryPath);
+    try {
+      await sourceService.initialize();
+      let sourceAbsolute: string;
+      try {
+        sourceAbsolute = await sourceService.resolveEntry(sourceRelative);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+          throw new Error('The cut or copied item is no longer in the library.');
+        throw error;
+      }
+      if (mode === 'cut') await sourceService.assertNotProtected(sourceRelative);
+      try {
+        await copyTreeFromLibrary(sourceAbsolute, destination, sourceRelative, destinationRelative, assertCurrent);
+      } catch (error) {
+        await rm(destination, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
+      if (mode === 'cut') {
+        await rm(sourceAbsolute, { recursive: true, force: true });
+        await sourceService.removeMetadataForPath(sourceRelative);
+        await sourceService.refreshSearchIndex();
+        await sourceService.pruneProvenance();
+      }
+      await refreshSearchIndex();
+      return getVault();
+    } finally {
+      await sourceService.dispose();
+    }
+  }
+
   async function getItemStats(relativePath: string): Promise<ItemStats> {
     const absolute = await resolveEntry(relativePath);
     const stat = await lstat(absolute);
@@ -2252,6 +2400,91 @@ export function createVaultService(
       }
     }
     return notes;
+  }
+
+  /**
+   * Drop metadata entries for an item that left this library in a
+   * cross-library cut: bookmarks, reading positions, bibliography
+   * entries, task links, and calendar appointment links at or under
+   * the path. A metadata file that cannot be read — protected metadata
+   * this caller cannot open, or a malformed file — is left alone; its
+   * entries read as missing on next open instead of being wiped.
+   */
+  async function removeMetadataForPath(relative: string): Promise<void> {
+    const atOrUnder = (candidate: string) => candidate === relative || candidate.startsWith(`${relative}/`);
+    try {
+      const parsed: unknown = await readBookmarksRaw();
+      if (Array.isArray(parsed)) {
+        const kept = parsed.filter(
+          (item) =>
+            !(
+              typeof item === 'object' &&
+              item !== null &&
+              typeof (item as VaultBookmark).path === 'string' &&
+              atOrUnder((item as VaultBookmark).path)
+            ),
+        );
+        if (kept.length !== parsed.length) await writeBookmarksRaw(kept as VaultBookmark[]);
+      }
+    } catch {
+      // Leave protected or malformed bookmark metadata alone.
+    }
+    try {
+      const positions = await readReadingPositions();
+      const kept = positions.filter((position) => !atOrUnder(position.path));
+      if (kept.length !== positions.length) await writeReadingPositions(kept);
+    } catch {
+      // Leave protected or malformed reading-position metadata alone.
+    }
+    try {
+      const bibliography = await readBibliographyFile();
+      const kept: Record<string, BibliographyEntry[]> = {};
+      let changed = false;
+      for (const [notebookPath, entries] of Object.entries(bibliography)) {
+        if (atOrUnder(notebookPath)) {
+          changed = true;
+          continue;
+        }
+        kept[notebookPath] = entries;
+      }
+      if (changed) await writeBibliographyRaw(kept);
+    } catch {
+      // Leave protected or malformed bibliography metadata alone.
+    }
+    try {
+      const links = await readTaskLinksFile();
+      const kept = links.filter((link) => !atOrUnder(link.taskPath) && !atOrUnder(link.target));
+      if (kept.length !== links.length) {
+        const dismissed = await readDismissedTaskAutoLinksFile();
+        await writeTaskLinksRaw({ version: 1, links: cleanTaskLinks(kept), dismissedAutoLinks: dismissed });
+      }
+    } catch {
+      // Leave protected or malformed task-link metadata alone.
+    }
+    try {
+      const appointments = await readCalendarFile();
+      let changed = false;
+      const kept = appointments.map((appointment) => {
+        if (!appointment.link || !atOrUnder(appointment.link.path)) return appointment;
+        changed = true;
+        const rest: CalendarAppointment = { ...appointment };
+        delete rest.link;
+        return rest;
+      });
+      if (changed) await writeCalendarRaw({ version: 1, appointments: kept });
+    } catch {
+      // Leave protected or malformed calendar metadata alone.
+    }
+    if (libraryManifest) {
+      let changed = false;
+      for (const key of Object.keys(libraryManifest.files)) {
+        if (atOrUnder(key)) {
+          delete libraryManifest.files[key];
+          changed = true;
+        }
+      }
+      if (changed) libraryEncryption?.manifestChanged(libraryManifest);
+    }
   }
 
   async function getTasks() {
@@ -2794,6 +3027,8 @@ export function createVaultService(
     pruneProvenance: (assertCurrent?: () => void) => provenance.prune(assertCurrent),
     setProtection,
     copyEntry,
+    pasteEntryFromLibrary,
+    removeMetadataForPath,
     getItemStats,
     readItemBytes,
     assertNotProtected,

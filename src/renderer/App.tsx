@@ -120,6 +120,7 @@ import {
   nonCollidingCopyName,
   parentPath,
   remapPathAfterOps,
+  validateCrossLibraryPaste,
   validateLivePaste,
   type StagedOp,
 } from './features/vault/organize-library';
@@ -604,9 +605,16 @@ export default function App() {
    * grids, mirroring the Organize Library dialog's model: a cut entry is
    * moved when pasted, a copied entry is duplicated, and a copy stays on
    * the clipboard for repeated pastes. Unlike the dialog, the grids
-   * apply immediately — nothing here is staged.
+   * apply immediately — nothing here is staged. The clipboard also
+   * records the library the item was cut or copied from, so pasting
+   * after switching libraries can still find it: the source library's
+   * folder is where the files live, not the library now open.
    */
-  const [entryClipboard, setEntryClipboard] = useState<{ mode: 'cut' | 'copy'; path: string } | null>(null);
+  const [entryClipboard, setEntryClipboard] = useState<{
+    mode: 'cut' | 'copy';
+    path: string;
+    libraryPath: string;
+  } | null>(null);
   const entryClipboardRef = useRef(entryClipboard);
   entryClipboardRef.current = entryClipboard;
   const [deleteLibraryTarget, setDeleteLibraryTarget] = useState<{ name: string; path: string; permanent: boolean } | null>(null);
@@ -5678,26 +5686,32 @@ export default function App() {
    * The notebook a grid paste goes into, mirroring the Organize Library
    * dialog: a focused notebook is the destination, otherwise the
    * notebook the focused item sits in. With no focused item, the
-   * selected notebook counts, then the open Notes and Files notebook;
-   * the Notebooks view with nothing selected pastes to the Library root.
+   * notebook whose Notes and Files grid is showing counts first — the
+   * tree selection can name a different notebook (the item just cut or
+   * copied, a note opened from another notebook, a restored location),
+   * and pasting into the open notebook's grid must land in that
+   * notebook, not in the tree selection or at the Library root. Only
+   * in the Notebooks view, where no notebook is open, does the selected
+   * notebook count; with nothing selected there, the paste goes to the
+   * Library root.
    */
   const pasteTargetNotebook = (focusedPath?: string): string => {
     const focused = focusedPath ? findEntry(vault?.entries ?? [], focusedPath) : undefined;
     if (focused?.kind === 'notebook') return focused.path;
     if (focused) return parentPath(focused.path);
+    if (selectedTab === 'notes-files' || notesGridInNavPane) return selectedNotebookPath ?? '';
     const selected = findEntry(vault?.entries ?? [], treeSelection);
     if (selected?.kind === 'notebook') return selected.path;
-    if (selectedTab === 'notes-files') return selectedNotebookPath ?? '';
     return '';
   };
 
   const cutLibraryEntry = (entry: VaultEntry) => {
-    setEntryClipboard({ mode: 'cut', path: entry.path });
+    setEntryClipboard({ mode: 'cut', path: entry.path, libraryPath: vault?.path ?? '' });
     setStatusMessage(`Cut ${entry.name}. Paste into a notebook to move it.`);
   };
 
   const copyLibraryEntry = (entry: VaultEntry) => {
-    setEntryClipboard({ mode: 'copy', path: entry.path });
+    setEntryClipboard({ mode: 'copy', path: entry.path, libraryPath: vault?.path ?? '' });
     setStatusMessage(`Copied ${entry.name}. Paste into a notebook to duplicate it.`);
   };
 
@@ -5707,6 +5721,76 @@ export default function App() {
       /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
       '',
     );
+
+  /**
+   * Paste a cut or copied item from another library into the library now
+   * open. The clipboard outlives a library switch, so the item lives in
+   * the library it was cut or copied from: the transfer reads the files
+   * out of that library's folder and writes them here, moving them
+   * across library folders for a cut. The item is never looked up in
+   * the library now open, which is what used to reject every
+   * cross-library paste as "no longer in the library." Protection is
+   * enforced where the item lives, in the main process: cutting a
+   * protected item is refused until it is unprotected in its own
+   * library, since that library is not open here.
+   */
+  const runCrossLibraryPaste = async (sourcePath: string, destinationNotebook: string) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge || !vault) return;
+    const clipboard = entryClipboardRef.current;
+    if (!clipboard || clipboard.path !== sourcePath) {
+      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      return;
+    }
+    if (!bridge.pasteEntryFromLibrary) {
+      setStatusMessage('Pasting into another library is unavailable in this build.');
+      return;
+    }
+    const entries = vault.entries;
+    const check = validateCrossLibraryPaste(entries, destinationNotebook);
+    if (check.kind === 'error') {
+      setStatusMessage(check.message);
+      return;
+    }
+    const name =
+      clipboard.mode === 'cut'
+        ? baseName(sourcePath)
+        : nonCollidingCopyName(entries, destinationNotebook, baseName(sourcePath));
+    const destination = [destinationNotebook, name].filter(Boolean).join('/');
+    const destinationName = destinationNotebook ? baseName(destinationNotebook) : 'Library root';
+    // Focus the pasted row only when it lands in the notebook whose
+    // Notes and Files grid is open; otherwise the focus request would
+    // linger and yank focus on a later visit to that view.
+    const focusPasted = selectedTab === 'notes-files' && destinationNotebook === (selectedNotebookPath ?? '');
+    try {
+      const updated = await bridge.pasteEntryFromLibrary(
+        clipboard.libraryPath,
+        sourcePath,
+        destination,
+        clipboard.mode,
+      );
+      if (!updated) return;
+      setVault(updated);
+      setTreeSelection(destination);
+      if (focusPasted) setPendingGridFocusPath(destination);
+      if (clipboard.mode === 'cut') {
+        setEntryClipboard(null);
+        setStatusMessage(`Moved ${baseName(sourcePath)} into ${destinationName}.`);
+      } else {
+        setStatusMessage(`Copied ${baseName(sourcePath)} as ${name} into ${destinationName}.`);
+      }
+    } catch (failure) {
+      const message = cleanBridgeError(failure);
+      if (message === 'The cut or copied item is no longer in the library.') {
+        setEntryClipboard(null);
+        setStatusMessage(message);
+        return;
+      }
+      setStatusMessage(
+        message ? `Could not paste ${baseName(sourcePath)}. ${message}` : `Could not paste ${baseName(sourcePath)}.`,
+      );
+    }
+  };
 
   /**
    * Paste the entry clipboard into a notebook. A cut moves the item
@@ -5725,6 +5809,10 @@ export default function App() {
       return;
     }
     const entries = vault.entries;
+    if (clipboard.libraryPath && clipboard.libraryPath !== vault.path) {
+      await runCrossLibraryPaste(sourcePath, destinationNotebook);
+      return;
+    }
     const source = findEntry(entries, sourcePath);
     if (!source) {
       setEntryClipboard(null);

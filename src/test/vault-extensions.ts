@@ -14,6 +14,7 @@ export function vaultExtensions() {
     setProtection: vi.fn(),
     getItemStats: vi.fn(),
     copyEntry: vi.fn(),
+    pasteEntryFromLibrary: vi.fn(),
     emailItem: vi.fn(async () => undefined),
     search: vi.fn(async () => []),
     getTags: vi.fn(async () => []),
