@@ -148,6 +148,8 @@ copy, and paste work in these grids too, with Ctrl+X, Ctrl+C, and Ctrl+V
 or from the context menu: cutting and pasting moves an item into the
 notebook you paste into, with links fixed up as a move fixes them;
 copying and pasting duplicates it under a name that does not clash.
+Press Ctrl+Z in the grid to undo the last paste: a moved item goes
+back to where it came from, and a duplicated item is removed.
 Pasting on a notebook row puts the item inside that notebook; pasting
 anywhere else puts it in the notebook you are viewing, or in the Library
 root from the Notebooks view with nothing selected. A whole notebook can
@@ -1338,27 +1340,36 @@ its contents are still a standard spreadsheet file, and existing
 grid with row numbers and column letters. Arrow keys move the active
 cell; Home and End jump to the start and end of the row, Ctrl+Home and
 Ctrl+End jump to the first and last used cells, and PageUp and PageDown
-move by a screenful. Tab moves to the next cell and wraps to the next
-row; Shift+Tab goes back. Tab in the last column adds another column,
-and Enter in the last row adds another row, so the sheet grows as you
-use it (up to 10,000 rows, 256 columns, and 500,000 cells). Hold Shift with the arrow keys to select a
-range of cells — the app tells you the range and how big it is, for
-example "B2 to D4, 3 rows by 3 columns". When a workbook has more than
-one sheet, pick the sheet from the **Sheet** list, or press
-**Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets.
+move by a screenful. Hold Ctrl with an arrow key to jump across a
+block of filled cells to the start or end of the next or previous
+block — for example, from the first cell of a filled row, Ctrl+Right
+lands on the last filled cell of that row. Tab moves to the next cell
+and wraps to the next row; Shift+Tab goes back. Tab in the last column
+adds another column, and Enter in the last row adds another row, so
+the sheet grows as you use it (up to 10,000 rows, 256 columns, and
+500,000 cells). Hold Shift with the arrow keys to select a range of
+cells — the app tells you the range and how big it is, for example
+"B2 to D4, 3 rows by 3 columns". When a workbook has more than one
+sheet, pick the sheet from the **Sheet** list, or press
+**Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Each
+cell announces its value first and then its coordinate, for example
+"Rent, A1".
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
 typing — typing replaces the cell with what you type. Double-clicking a
 cell edits it too. **Enter** saves the new value and moves down,
 **Shift+Enter** saves and moves up, **Tab** saves and moves to the next
-cell, and **Escape** cancels and restores the old value. Numbers stay
-numbers, TRUE and FALSE stay true and false, and a date typed into a
-cell that already held a date stays a date. Cells that hold a formula
-show the formula's calculated value and are labelled as formulas;
-editing one replaces the formula with the value you type. Use **Add
-row** and **Add column** to grow the sheet at the end, and **Delete
-row** / **Delete column** to remove the row or column the active cell
-is in.
+cell, and **Escape** cancels and restores the old value. To undo a
+change you already saved in the cell, press **Ctrl+Z** while the grid
+has focus; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. Undo covers cell
+edits and adding or deleting rows and columns, one step at a time.
+Numbers stay numbers, TRUE and FALSE stay true and false, and a date
+typed into a cell that already held a date stays a date. Cells that
+hold a formula show the formula's calculated value and are labelled as
+formulas; editing one replaces the formula with the value you type.
+Use **Add row** and **Add column** to grow the sheet at the end, and
+**Delete row** / **Delete column** to remove the row or column the
+active cell is in.
 
 **Save a spreadsheet.** Press **Ctrl+S**, or the **Save spreadsheet**
 button, to save back into the same file, like a note. Old binary `.xls`
