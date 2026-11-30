@@ -72,6 +72,26 @@ describe('AudioRecorder', () => {
     expect(tracks[0].stop).toHaveBeenCalled();
   });
 
+  it('records from the chosen microphone when a device is set', async () => {
+    // The microphone dialog and Settings pass the chosen deviceId
+    // through as an exact constraint; the default microphone is used
+    // when none is set.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    const recorder = new AudioRecorder(
+      {
+        getUserMedia,
+        audioConstraint: { deviceId: { exact: 'mic-2' } },
+        createRecorder: () => new FakeRecorder('audio/webm'),
+        isTypeSupported: () => true,
+      },
+      vi.fn(),
+      vi.fn(),
+    );
+    await recorder.start();
+    expect(recorder.status).toBe('recording');
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-2' } } });
+  });
+
   it('ignores a second start while recording', async () => {
     const { recorder, getFake } = makeRecorder();
     await recorder.start();

@@ -126,6 +126,47 @@ export function transcriptNoteContent(audioFileName: string, transcript: string)
   return `# Transcript of ${audioFileName}\n\n[Audio: ${audioFileName}](./${audioFileName})\n\n${transcript}\n`;
 }
 
+/** A microphone the user can dictate from, as listed by enumerateDevices. */
+export interface MicrophoneDevice {
+  deviceId: string;
+  label: string;
+}
+
+/**
+ * The audio constraint passed to getUserMedia: the default microphone,
+ * or one chosen microphone by deviceId. The exact match fails closed
+ * when that microphone is unplugged, so callers must only pass a
+ * deviceId they have just seen in the device list.
+ */
+export type MicrophoneAudioConstraint = boolean | { deviceId: { exact: string } };
+
+/** getUserMedia constraints for recording. */
+export interface MicrophoneConstraints {
+  audio: MicrophoneAudioConstraint;
+}
+
+/**
+ * Audio-input devices from an enumerateDevices list, in device order.
+ * The list shape is structural (not MediaDeviceInfo) so tests can pass
+ * plain objects and the app can pass the real list.
+ */
+export function audioInputDevices(
+  devices: readonly { deviceId: string; kind: string; label: string }[],
+): MicrophoneDevice[] {
+  return devices
+    .filter((device) => device.kind === 'audioinput')
+    .map((device) => ({ deviceId: device.deviceId, label: device.label }));
+}
+
+/**
+ * Display name for a microphone in a picker: its label when the
+ * browser reports one (labels need microphone permission), otherwise
+ * a numbered fallback so an unlabelled list is still choosable.
+ */
+export function microphoneDisplayLabel(device: MicrophoneDevice, index: number): string {
+  return device.label ? device.label : `Microphone ${index + 1}`;
+}
+
 /**
  * Transcription model choice. The user picks one in an accessible
  * dialog the first time transcription is used; the choice is not

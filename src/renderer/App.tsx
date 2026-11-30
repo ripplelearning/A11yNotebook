@@ -159,6 +159,7 @@ import type { AttachmentPreview } from '../shared/attachments';
 import { AudioRecorder, type FinishedRecording } from './features/audio/recorder';
 import { LocalTranscriber, type ModelDownloadProgress } from './features/audio/transcription';
 import { TranscriptionModelDialog } from './features/audio/TranscriptionModelDialog';
+import { MicrophoneSourceDialog } from './features/audio/MicrophoneSourceDialog';
 import { DictationMicBlockedDialog } from './features/audio/DictationMicBlockedDialog';
 import {
   DictationTranscribeFailedDialog,
@@ -166,11 +167,13 @@ import {
 } from './features/audio/DictationTranscribeFailedDialog';
 import { saveRecording } from './features/audio/save-recording';
 import {
+  audioInputDevices,
   audioMimeType,
   isAudioPath,
   TRANSCRIPTION_MODELS,
   transcriptNoteContent,
   transcriptPathForAudio,
+  type MicrophoneDevice,
   type TranscriptionModelOption,
 } from '../shared/audio';
 import { isAllowedLinkUrl, parseLinkUrl } from '../shared/links';
@@ -844,16 +847,17 @@ export default function App() {
   // dictating with a model that is not there.
   const [transcriptionModelChoiceNotice, setTranscriptionModelChoiceNotice] = useState<string | null>(null);
   // The transcription model the user has (re)confirmed in this session:
-  // picked in the model chooser, or changed to in Settings, since this
-  // library's settings loaded. A confirmed choice is trusted without
-  // asking again even though its files have not downloaded yet — the
-  // download happens at transcribe time, and a session that ends before
-  // any transcription (microphone denied, note closed) is not a reason
-  // to ask again. Without this, the blocked-microphone retry (choose a
-  // model, microphone denied, Cancel, Alt+Ctrl+D) would open the
-  // chooser instead of retrying the microphone, breaking the blocked
-  // dialog's "no model choice again" promise. A choice saved only in an
-  // earlier session stays unconfirmed, so the re-ask still fires for it.
+  // picked in the model chooser since this library's settings loaded.
+  // A confirmed choice is trusted without asking again even though its
+  // files have not downloaded yet — the download happens at transcribe
+  // time, and a session that ends before any transcription (microphone
+  // denied, note closed) is not a reason to ask again. Without this,
+  // the blocked-microphone retry (choose a model, microphone denied,
+  // Cancel, Alt+Ctrl+D) would open the chooser instead of retrying the
+  // microphone, breaking the blocked dialog's "no model choice again"
+  // promise. A choice saved only in an earlier session stays
+  // unconfirmed, so the re-ask still fires for it; a model picked in
+  // Settings never confirms it, and a failed download clears it.
   const transcriptionModelConfirmedRef = useRef<TranscriptionModelOption['id'] | null>(null);
   // A dictation recording whose transcription failed: kept, with the
   // note it was dictated into, so Retry transcription can re-run it
@@ -878,6 +882,12 @@ export default function App() {
   const [dictationMicBlockedModel, setDictationMicBlockedModel] = useState<
     TranscriptionModelOption['id'] | null
   >(null);
+  // The microphone picker: open when dictation starts with more than
+  // one microphone available and none chosen yet. The model the picker
+  // is choosing a microphone for, so the pick can start that dictation.
+  const [microphoneChoiceOpen, setMicrophoneChoiceOpen] = useState(false);
+  const [microphoneChoiceDevices, setMicrophoneChoiceDevices] = useState<MicrophoneDevice[]>([]);
+  const dictationMicrophonePendingRef = useRef<TranscriptionModelOption['id'] | null>(null);
   const [audioNoteRecording, setAudioNoteRecording] = useState(false);
   const [transcribingAudio, setTranscribingAudio] = useState(false);
   const dictationRecorderRef = useRef<AudioRecorder | null>(null);
@@ -7237,10 +7247,12 @@ export default function App() {
   const createRealRecorder = (
     onFinished: (recording: FinishedRecording) => void,
     onError: (message: string, name?: string) => void,
+    deviceId?: string,
   ) =>
     new AudioRecorder(
       {
         getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
+        audioConstraint: deviceId ? { deviceId: { exact: deviceId } } : undefined,
         createRecorder: (stream, options) => {
           const mediaRecorder = new MediaRecorder(
             stream as MediaStream,
@@ -7277,7 +7289,71 @@ export default function App() {
       onError,
     );
 
-  const startDictation = async (modelId: TranscriptionModelOption['id']) => {
+  /**
+   * Resolve which microphone a dictation records from, then start it.
+   * Dictation used to record from the browser's default microphone
+   * with no way to pick another — Tristen's 1.9.30 hypothesis for
+   * words never appearing. A saved choice is used when that microphone
+   * is still present; with more than one microphone and no saved
+   * choice, the picker asks. With zero or one microphone there is
+   * nothing to choose, so the default is used with no dialog. Device
+   * labels need microphone permission, so when every label is empty
+   * a short probe grants it (the main process allows audio-only
+   * media) and the list is read again — otherwise the picker could
+   * only offer "Microphone 1" and "Microphone 2". A denied probe
+   * opens the same blocked-microphone dialog a denied recording does.
+   */
+  const chooseMicrophoneForDictation = async (modelId: TranscriptionModelOption['id']) => {
+    const mediaDevices = navigator.mediaDevices;
+    const enumerate = mediaDevices?.enumerateDevices?.bind(mediaDevices);
+    let devices: MicrophoneDevice[] = [];
+    if (enumerate) {
+      try {
+        devices = audioInputDevices(await enumerate());
+      } catch {
+        devices = [];
+      }
+    }
+    const savedId = settings.microphoneDeviceId;
+    if (savedId && (devices.length === 0 || devices.some((device) => device.deviceId === savedId))) {
+      void startDictation(modelId, savedId);
+      return;
+    }
+    if (devices.length > 1) {
+      if (devices.every((device) => !device.label) && mediaDevices && enumerate) {
+        try {
+          const probe = await mediaDevices.getUserMedia({ audio: true });
+          for (const track of probe.getTracks()) track.stop();
+          devices = audioInputDevices(await enumerate());
+        } catch (error) {
+          const name = typeof error === 'object' && error !== null
+            ? (error as { name?: unknown }).name
+            : undefined;
+          const message = error instanceof Error ? error.message : '';
+          if (name === 'NotAllowedError' || message === 'Permission denied') {
+            setDictationMicBlockedModel(modelId);
+          } else {
+            setStatusMessage(`Dictation stopped: ${message || 'Microphone is unavailable.'}`);
+          }
+          return;
+        }
+      }
+      // The list may have shrunk while the probe ran; only ask when
+      // there is still more than one microphone to choose from.
+      if (devices.length > 1) {
+        dictationMicrophonePendingRef.current = modelId;
+        setMicrophoneChoiceDevices(devices);
+        setMicrophoneChoiceOpen(true);
+        return;
+      }
+    }
+    void startDictation(modelId);
+  };
+
+  const startDictation = async (
+    modelId: TranscriptionModelOption['id'],
+    deviceId?: string,
+  ) => {
     dictationNoteIdRef.current = currentNote?.id ?? null;
     // Captured, not read from the ref at stop time: a second session
     // started before the first recording finishes would overwrite the
@@ -7300,6 +7376,7 @@ export default function App() {
         }
         setStatusMessage(`Dictation stopped: ${message}`);
       },
+      deviceId,
     );
     dictationRecorderRef.current = recorder;
     await recorder.start();
@@ -7444,7 +7521,7 @@ export default function App() {
       setTranscriptionModelChoiceOpen(true);
       return;
     }
-    void startDictation(settings.transcriptionModel);
+    void chooseMicrophoneForDictation(settings.transcriptionModel);
   };
 
   const chooseTranscriptionModel = async (optionId: TranscriptionModelOption['id']) => {
@@ -7458,7 +7535,7 @@ export default function App() {
     transcriptionModelConfirmedRef.current = optionId;
     if (dictationStartPendingRef.current) {
       dictationStartPendingRef.current = false;
-      if (currentNote && mode === 'edit') void startDictation(optionId);
+      if (currentNote && mode === 'edit') void chooseMicrophoneForDictation(optionId);
     }
     const pendingAudio = transcribePendingRef.current;
     if (pendingAudio) {
@@ -7525,6 +7602,10 @@ export default function App() {
         setAudioNoteRecording(false);
         setStatusMessage(`Recording stopped: ${message}`);
       },
+      // Audio notes use the microphone chosen for dictation, when
+      // one is chosen; no picker here, the choice is made in
+      // dictation or in Settings.
+      settings.microphoneDeviceId,
     );
     audioNoteRecorderRef.current = recorder;
     void recorder.start().then(() => {
@@ -10370,11 +10451,36 @@ export default function App() {
           onRetry={() => {
             const modelId = dictationMicBlockedModel;
             setDictationMicBlockedModel(null);
-            void startDictation(modelId);
+            void chooseMicrophoneForDictation(modelId);
           }}
           onCancel={() => {
             setDictationMicBlockedModel(null);
             setStatusMessage('Dictation is off. The microphone is blocked.');
+          }}
+        />
+      ) : null}
+      {microphoneChoiceOpen ? (
+        <MicrophoneSourceDialog
+          devices={microphoneChoiceDevices}
+          onChoose={(device) => {
+            const modelId = dictationMicrophonePendingRef.current;
+            dictationMicrophonePendingRef.current = null;
+            setMicrophoneChoiceOpen(false);
+            setMicrophoneChoiceDevices([]);
+            // Best-effort save: a failed save only means asking again
+            // next time; the microphone still works for this session.
+            void persistSettings((prev) => ({
+              ...prev,
+              microphoneDeviceId: device.deviceId,
+              microphoneDeviceLabel: device.label,
+            }));
+            if (modelId) void startDictation(modelId, device.deviceId);
+          }}
+          onCancel={() => {
+            dictationMicrophonePendingRef.current = null;
+            setMicrophoneChoiceOpen(false);
+            setMicrophoneChoiceDevices([]);
+            setStatusMessage('Dictation is off.');
           }}
         />
       ) : null}

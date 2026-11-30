@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  audioInputDevices,
   audioMimeType,
   audioStemForTranscript,
   isAudioPath,
   isTranscriptNote,
+  microphoneDisplayLabel,
   pickRecordingMimeType,
   recordingExtension,
   recordingFileName,
@@ -97,5 +99,28 @@ describe('transcriptNoteContent', () => {
     expect(content).toContain('# Transcript of Interview.webm');
     expect(content).toContain('[Audio: Interview.webm](./Interview.webm)');
     expect(content).toContain('Hello world.');
+  });
+});
+
+describe('audioInputDevices', () => {
+  it('keeps only audio inputs, in device order', () => {
+    expect(
+      audioInputDevices([
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+        { deviceId: 'cam-1', kind: 'videoinput', label: 'Camera' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+        { deviceId: 'out-1', kind: 'audiooutput', label: 'Speakers' },
+      ]),
+    ).toEqual([
+      { deviceId: 'mic-1', label: 'Built-in Microphone' },
+      { deviceId: 'mic-2', label: 'USB Headset' },
+    ]);
+  });
+
+  it('falls back to numbered names for microphones without labels', () => {
+    expect(microphoneDisplayLabel({ deviceId: 'mic-1', label: '' }, 0)).toBe('Microphone 1');
+    expect(microphoneDisplayLabel({ deviceId: 'mic-2', label: 'USB Headset' }, 1)).toBe(
+      'USB Headset',
+    );
   });
 });

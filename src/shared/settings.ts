@@ -64,6 +64,15 @@ export interface NotebookSettings {
    * this list. Not a user setting; recorded after a successful load.
    */
   transcriptionModelsDownloaded?: ('smaller' | 'larger')[];
+  /**
+   * Microphone chosen for dictation (the deviceId from
+   * enumerateDevices). Undefined until the user picks one in the
+   * microphone dialog or in Settings; dictation asks when more than
+   * one microphone is available and none is chosen yet.
+   */
+  microphoneDeviceId?: string;
+  /** Label of the chosen microphone, for display in Settings. */
+  microphoneDeviceLabel?: string;
   /** Last notebook open in this library, restored on reopen. Not a user setting; recorded as notebooks are selected. */
   lastNotebookPath?: string;
   /**
@@ -378,6 +387,10 @@ export function validateSettings(
     settings.transcriptionModelsDownloaded === undefined
       ? undefined
       : settings.transcriptionModelsDownloaded;
+  const microphoneDeviceId =
+    settings.microphoneDeviceId === undefined ? undefined : settings.microphoneDeviceId;
+  const microphoneDeviceLabel =
+    settings.microphoneDeviceLabel === undefined ? undefined : settings.microphoneDeviceLabel;
   const lastNotebookPath = settings.lastNotebookPath === undefined ? undefined : settings.lastNotebookPath;
   const templatesSeeded = settings.templatesSeeded === undefined ? undefined : settings.templatesSeeded;
   if (
@@ -429,6 +442,8 @@ export function validateSettings(
         transcriptionModelsDownloaded.some(
           (model) => model !== 'smaller' && model !== 'larger',
         ))) ||
+    (microphoneDeviceId !== undefined && typeof microphoneDeviceId !== 'string') ||
+    (microphoneDeviceLabel !== undefined && typeof microphoneDeviceLabel !== 'string') ||
     (lastNotebookPath !== undefined && typeof lastNotebookPath !== 'string') ||
     (templatesSeeded !== undefined && typeof templatesSeeded !== 'boolean') ||
     !settings.shortcuts ||
@@ -498,6 +513,8 @@ export function validateSettings(
     autoFocusGridsOnViewSwitch,
     transcriptionModel,
     transcriptionModelsDownloaded,
+    microphoneDeviceId,
+    microphoneDeviceLabel,
     lastNotebookPath,
     templatesSeeded,
   };

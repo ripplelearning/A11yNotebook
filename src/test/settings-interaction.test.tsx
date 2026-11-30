@@ -50,4 +50,47 @@ describe('Settings interaction options', () => {
       expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ transcriptionModel: 'larger' })),
     );
   });
+
+  it('lists microphones and saves the chosen one', async () => {
+    // The microphone setting is how a saved choice is changed after
+    // the first dictation picked one; video inputs are not listed.
+    const enumerateDevices = vi.fn(async () => [
+      { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+      { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+      { deviceId: 'cam-1', kind: 'videoinput', label: 'Camera' },
+    ]);
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { enumerateDevices },
+      configurable: true,
+    });
+    try {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      render(
+        <SettingsDialog
+          settings={DEFAULT_SETTINGS}
+          onSave={onSave}
+          onClose={vi.fn()}
+          onShortcutCaptureChange={vi.fn()}
+        />,
+      );
+      const select = screen.getByLabelText('Microphone') as HTMLSelectElement;
+      await waitFor(() => expect(select.options.length).toBe(3));
+      expect(select.options[1].text).toBe('Built-in Microphone');
+      expect(select.options[2].text).toBe('USB Headset');
+      fireEvent.change(select, { target: { value: 'mic-2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+      await waitFor(() =>
+        expect(onSave).toHaveBeenCalledWith(
+          expect.objectContaining({
+            microphoneDeviceId: 'mic-2',
+            microphoneDeviceLabel: 'USB Headset',
+          }),
+        ),
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'mediaDevices', descriptor);
+      else delete (navigator as unknown as Record<string, unknown>).mediaDevices;
+    }
+  });
 });
