@@ -163,11 +163,12 @@ describe('bookmark jump from the side pane', () => {
     await waitFor(() =>
       expect(statusBar()).toHaveTextContent('Jumped to Setup.'),
     );
-    // Focus AND selection land on the bookmarked line itself — not on
-    // the section heading before it, as the jump used to do. A jump
-    // that lands on the heading the reader is already under reads as
-    // doing nothing at all.
-    expect(document.activeElement).toBe(screen.getByText('Details here.'));
+    // Focus lands on the bookmarked line's containing heading — the
+    // reading-mode target that never engages forms mode — while the
+    // selection lands on the bookmarked line itself, not on the section
+    // heading before it, as the jump used to do. A jump whose selection
+    // is the heading text reads as doing nothing at all.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Setup' }));
     expect(window.getSelection()?.toString()).toBe('Details here.');
     // The selection is a text-node range, as Find selects a match.
     expect(window.getSelection()?.anchorNode?.nodeType).toBe(Node.TEXT_NODE);
@@ -675,11 +676,13 @@ describe('bookmark jump from the side pane', () => {
     expect(document.activeElement).toBe(setupHeading);
     expect(window.getSelection()?.toString()).toBe('Setup');
     // Still on Setup: the next bookmark is the position bookmark in its
-    // section, and it lands on its bookmarked line — not on the section
-    // heading again, as the jump used to do.
+    // section, and it moves the selection to its bookmarked line — not
+    // the section heading again, as the jump used to do. Focus stays on
+    // the line's containing heading, the reading-mode target that never
+    // engages forms mode; the selection is what moves to the line.
     fireEvent.keyDown(document.body, { key: 'j', ctrlKey: true, altKey: true });
     await waitFor(() => expect(statusBar()).toHaveTextContent('Jumped to The details.'));
-    expect(document.activeElement).toBe(screen.getByText('Details here.'));
+    expect(document.activeElement).toBe(setupHeading);
     expect(window.getSelection()?.toString()).toBe('Details here.');
     // Past the last bookmark: J wraps to the first.
     fireEvent.keyDown(document.body, { key: 'j', ctrlKey: true, altKey: true });
@@ -797,10 +800,11 @@ describe('bookmark jump from the side pane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Later details (position)' }));
     await waitFor(() => expect(statusBar()).toHaveTextContent('Jumped to Later.'));
     // The first-words query matches both lines: the occurrence among
-    // them is what picks the second, not the first.
+    // them is what picks the second, not the first. Focus is on the
+    // second line's containing heading; the selection is on the line.
     const paragraphs = screen.getAllByText('Details here.');
     expect(paragraphs).toHaveLength(2);
-    expect(document.activeElement).toBe(paragraphs[1]);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Later' }));
     expect(window.getSelection()?.toString()).toBe('Details here.');
     expect(paragraphs[1]?.contains(window.getSelection()?.anchorNode ?? null)).toBe(true);
   });
