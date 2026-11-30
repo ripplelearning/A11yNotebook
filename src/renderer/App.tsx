@@ -4788,16 +4788,29 @@ export default function App() {
 
   // Land a bookmark on the exact line it points at in the reading view,
   // the Find way: select the line's first words as a text-node range at
-  // the occurrence the source offset identifies, then focus the line's
-  // element and re-select (focus can drop the selection, as Find's
-  // repeat path re-selects after moving focus). The line's own element
-  // takes focus — a screen reader's virtual cursor follows the
-  // selection, not the focus alone. Returns the focused element, or
-  // null when the line cannot be located: the caller falls back to the
-  // containing heading. A position bookmark used to land on its
-  // containing heading instead, because the heading landing ran first
-  // and always succeeded — the jump announced the bookmark's name but
-  // moved focus to the heading before the bookmarked spot.
+  // the occurrence the source offset identifies, then focus and
+  // re-select (focus can drop the selection, as Find's repeat path
+  // re-selects after moving focus). A screen reader's virtual cursor
+  // follows the selection, not the focus alone — and the selection is
+  // re-placed after focus lands, so it is the most recent move — but
+  // the focus itself must stay in the document for the cursor to
+  // follow it at all.
+  //
+  // The focus goes to the line's containing heading, not to the line's
+  // own element. Focusing the line's element put JAWS into forms mode
+  // in reading mode, where there is nothing to edit: a <p> or <li>
+  // with a tabindex is a focusable text container, and a focusable
+  // list item is read as a listbox (a task line's <li> even contains
+  // the task checkbox). The heading is the reading-mode-appropriate
+  // focus target — the same one resume and heading jumps already use,
+  // and the one that never engages forms mode. Only a line with no
+  // heading before it (before the first heading) falls back to its own
+  // element: there is no heading to take focus. Returns the focused
+  // element, or null when the line cannot be located: the caller falls
+  // back to the containing heading. A position bookmark used to land on
+  // its containing heading instead, because the heading landing ran
+  // first and always succeeded — the jump announced the bookmark's name
+  // but moved focus to the heading before the bookmarked spot.
   const focusBookmarkLine = (content: string, isHtml: boolean, anchor: BookmarkAnchor): HTMLElement | null => {
     const container = annotationTools.documentRef.current;
     if (!container) return null;
@@ -4809,22 +4822,32 @@ export default function App() {
     const selection = window.getSelection();
     const element = selection?.anchorNode?.parentElement ?? null;
     if (!element || !container.contains(element)) return null;
-    if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
-    element.focus();
-    // Focusing can drop the selection: re-select the line, as Find does
-    // after moving focus to a match.
-    if (!selectRenderedLineAt(container, line.text, line.occurrences)) return null;
+    // The line stays in view: focus moves to the heading without
+    // scrolling, so the line is scrolled into view first.
     try {
       element.scrollIntoView({ block: 'center' });
     } catch {
       // Scrolling is best-effort; the focus landing is what matters.
     }
+    // The containing heading takes focus — the reading-mode target
+    // that never engages forms mode — unless the line is the heading
+    // itself or there is no heading before it, in which case the
+    // line's own element does.
+    const heading = headingAtElement(container, element);
+    const target = heading && heading !== element ? heading : element;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+    // Focusing can drop the selection: re-select the line, as Find does
+    // after moving focus to a match. The re-selection is the most
+    // recent move, so the virtual cursor rests on the bookmarked line
+    // while DOM focus rests on its heading.
+    if (!selectRenderedLineAt(container, line.text, line.occurrences)) return null;
     const reselected = window.getSelection();
-    return document.activeElement === element &&
+    return document.activeElement === target &&
       !!reselected?.anchorNode &&
       reselected.anchorNode.nodeType === Node.TEXT_NODE &&
       container.contains(reselected.anchorNode)
-      ? element
+      ? target
       : null;
   };
 

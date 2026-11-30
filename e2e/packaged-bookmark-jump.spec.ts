@@ -117,9 +117,9 @@ test('packaged build: her exact scenario lands on the exact line', async () => {
     });
     await expect
       .poll(() => readingJumpState(), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landedA = await readingJumpState();
-    expect(landedA.text).toContain(THIRD_LINE);
+    expect(landedA.anchorText).toContain(THIRD_LINE);
     expect(landedA.anchorText.indexOf('and a third line')).toBeLessThanOrEqual(landedA.anchorOffset);
     await expect(statusLine(page)).toContainText('Jumped to My usage spot.', { timeout: 30000 });
     // Variant B: move to another section, then jump back.
@@ -130,9 +130,9 @@ test('packaged build: her exact scenario lands on the exact line', async () => {
     });
     await expect
       .poll(() => readingJumpState(), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landedB = await readingJumpState();
-    expect(landedB.text).toContain(THIRD_LINE);
+    expect(landedB.anchorText).toContain(THIRD_LINE);
     expect(landedB.anchorText.indexOf('and a third line')).toBeLessThanOrEqual(landedB.anchorOffset);
     await expect(statusLine(page)).toContainText('Jumped to My usage spot.', { timeout: 30000 });
   } finally {
@@ -224,9 +224,9 @@ test('packaged build: a second bookmark from the same caret stores the exact lin
     await pressShortcut(page, 'Control+Alt+J');
     await expect
       .poll(() => readingJumpState(), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landed = await readingJumpState();
-    expect(landed.text).toContain(THIRD_LINE);
+    expect(landed.anchorText).toContain(THIRD_LINE);
     await expect(statusLine(page)).toContainText('Jumped to First spot.', { timeout: 30000 });
   } finally {
     await closeApp(app, paths);

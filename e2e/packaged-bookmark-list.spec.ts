@@ -163,8 +163,8 @@ test('packaged build: list activation lands on the heading and position bookmark
     await expect
       .poll(() => readingJumpState(), { timeout: 10000 })
       .toEqual({
-        tag: 'P',
-        text: 'Reference details here. Look things up here.',
+        tag: 'H2',
+        text: 'Reference',
         selection: 'Reference details here.',
       });
     await expect(statusLine(page)).toContainText('Jumped to Reference.', { timeout: 30000 });
@@ -172,8 +172,8 @@ test('packaged build: list activation lands on the heading and position bookmark
     const start = Date.now();
     while (Date.now() - start < 3000) {
       expect(await readingJumpState()).toEqual({
-        tag: 'P',
-        text: 'Reference details here. Look things up here.',
+        tag: 'H2',
+        text: 'Reference',
         selection: 'Reference details here.',
       });
       await page.waitForTimeout(250);

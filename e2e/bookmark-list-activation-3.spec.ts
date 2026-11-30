@@ -359,8 +359,8 @@ test('chaining a second list activation straight after the first lands', async (
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
       .toEqual({
-        tag: 'P',
-        text: 'Reference details here. Look things up here.',
+        tag: 'H2',
+        text: 'Reference',
         selection: 'Reference details here.',
       });
     await expect(statusLine(page)).toContainText('Jumped to Reference.', { timeout: 30000 });
