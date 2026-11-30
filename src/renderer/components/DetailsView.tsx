@@ -346,7 +346,7 @@ export default function DetailsView<T extends DetailsViewItem>({
   return (
     <div
       ref={grid}
-      className="details-view"
+      className={columns.length > 2 ? 'details-view details-view--three-columns' : 'details-view'}
       role="grid"
       aria-label={label}
       aria-rowcount={sortedItems.length + 1}

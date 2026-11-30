@@ -478,6 +478,11 @@ describe('accessible details view', () => {
     ];
     renderDetails({ items: datedItems, columns: ['name', 'kind', 'created'] });
     const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    // Three columns need a three-track row template: with the default
+    // two-track template the Date Created cell wraps onto a second
+    // line, doubling every row's height and shifting rows under the
+    // pointer (which misdirected double-clicks in the silo E2E test).
+    expect(grid).toHaveClass('details-view--three-columns');
     expect(within(grid).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       'Name',
       'Type',

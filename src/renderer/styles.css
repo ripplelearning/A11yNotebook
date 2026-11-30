@@ -341,6 +341,14 @@ a:focus-visible,
   gap: 0.75rem;
 }
 
+/* A three-column grid (the Notes and Files grid with Date Created)
+ * needs a third track: without it the extra cell auto-places onto a
+ * second line, doubling every row's height and shifting row positions
+ * under the pointer. */
+.details-view--three-columns [role='row'] {
+  grid-template-columns: minmax(12rem, 2fr) minmax(8rem, 1fr) minmax(7rem, auto);
+}
+
 .details-view [role='columnheader'] {
   border-bottom: 1px solid rgba(148, 163, 184, 0.45);
   font-weight: 600;
