@@ -6031,8 +6031,9 @@ export default function App() {
         ),
       );
       setStatusMessage(`Undid the paste: removed the copy of ${record.name}.`);
-    } catch {
-      setStatusMessage('Could not undo the paste.');
+    } catch (failure) {
+      const message = cleanBridgeError(failure);
+      setStatusMessage(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
     }
   };
   undoLastEntryPasteRef.current = undoLastEntryPaste;

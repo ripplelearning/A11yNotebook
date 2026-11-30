@@ -105,11 +105,11 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
     // A blank sheet already has 50 rows and 50 columns, so the first
     // cell takes the edit directly: click it, press F2, fill the
     // editor, and Tab to commit.
-    const cell = page.getByRole('gridcell', { name: 'Row 1, column A, empty', exact: true });
+    const cell = page.getByRole('gridcell', { name: 'empty, A1', exact: true });
     await expect(cell).toBeVisible({ timeout: 30000 });
     await cell.click();
     await page.keyboard.press('F2');
-    const editor = page.getByRole('textbox', { name: 'Row 1, column A, empty' });
+    const editor = page.getByRole('textbox', { name: 'empty, A1' });
     await expect(editor).toBeVisible();
     await editor.fill('42');
     await page.keyboard.press('Tab');
@@ -136,7 +136,7 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
     await expect(mainGrid).toBeVisible({ timeout: 30000 });
     await openGridEntry(page, 'Budget.a11ysheet');
     await expect(
-      page.getByRole('gridcell', { name: 'Row 1, column A, 42', exact: true }),
+      page.getByRole('gridcell', { name: '42, A1', exact: true }),
     ).toBeVisible({ timeout: 30000 });
     expect(pageErrors).toEqual([]);
   } finally {

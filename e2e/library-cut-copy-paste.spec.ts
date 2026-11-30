@@ -173,3 +173,55 @@ test('pasting with an empty clipboard says nothing to paste', async () => {
     await closeApp(app, paths);
   }
 });
+
+test('Ctrl+Z after a cut paste moves the note back', async () => {
+  const { app, page, paths } = await launchClipboardApp();
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+X');
+    await expect(statusLine(page)).toContainText('Cut Idea.md. Paste into a notebook to move it.');
+
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Archive' }).count());
+    await openNotebook(page, 'Archive');
+    await focusCell(page, 'Archived.md');
+    await pressShortcut(page, 'Control+V');
+    await expect(statusLine(page)).toContainText('Moved Idea.md into Archive.');
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea.md'))).toBe(true);
+
+    // Focus is on the pasted row in the grid: Ctrl+Z reverses the move.
+    await pressShortcut(page, 'Control+Z');
+    await expect(statusLine(page)).toContainText('Moved Idea.md back to Research.');
+    expect(existsSync(path.join(paths.libraryDir, 'Research', 'Idea.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea.md'))).toBe(false);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+Z after a copy paste removes the duplicate', async () => {
+  const { app, page, paths } = await launchClipboardApp();
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+C');
+    await expect(statusLine(page)).toContainText('Copied Idea.md. Paste into a notebook to duplicate it.');
+
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Archive' }).count());
+    await openNotebook(page, 'Archive');
+    await focusCell(page, 'Archived.md');
+    await pressShortcut(page, 'Control+V');
+    await expect(statusLine(page)).toContainText('Copied Idea.md as Idea copy.md into Archive.');
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea copy.md'))).toBe(true);
+
+    // Focus is on the pasted row in the grid: Ctrl+Z removes the duplicate.
+    await pressShortcut(page, 'Control+Z');
+    await expect(statusLine(page)).toContainText('Undid the paste: removed the copy of Idea.md.');
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea copy.md'))).toBe(false);
+    expect(existsSync(path.join(paths.libraryDir, 'Research', 'Idea.md'))).toBe(true);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
