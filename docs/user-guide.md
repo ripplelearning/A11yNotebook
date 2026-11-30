@@ -135,8 +135,10 @@ notebook's Notes and Files view shows its own notes and files plus the
 notebooks inside it; a sub-notebook's notes only show when you open that
 sub-notebook, so a note never shows under two notebooks at once. The
 Type column shows the file's real type — PDF, ePub, Word document, Excel
-spreadsheet, CSV, PowerPoint presentation — instead of the generic
-"Attachment". Documents from outside the app, or of unknown origin, use
+spreadsheet, Spreadsheet, CSV, PowerPoint presentation — instead of the generic
+"Attachment". A Date Created column sits to the right of Type and shows
+each item's creation date as MM/DD/YYYY; activate its header to sort by
+it, like Name or Type. Documents from outside the app, or of unknown origin, use
 Open With rather than being quietly treated as app-made notes. F2 opens
 a rename dialog. Delete asks before moving an item to the Recycle Bin;
 Shift+Delete deletes permanently. Deleting a note or notebook that holds
@@ -1319,23 +1321,27 @@ existing transcript note instead of making a second one.
 
 ### Spreadsheets and slide decks
 
-Spreadsheets (`.xlsx`, `.ods`, `.csv`, up to 40 MB) can be imported like
+Spreadsheets (`.a11ysheet`, `.xlsx`, `.ods`, `.csv`, up to 40 MB) can be imported like
 any attachment and open in an editable grid. Slide decks (`.pptx`,
 `.odp`, up to 40 MB) open as read-only text: a list of slides with
 titles, body text, and speaker notes.
 
-**Create a spreadsheet.** In the **New note** dialog, pick **Spreadsheet (.xlsx)**,
+**Create a spreadsheet.** In the **New note** dialog, pick **Spreadsheet (.a11ysheet)**,
 name it, and confirm: the app makes a blank spreadsheet with one empty
 sheet in the notebook you have selected and opens it in the spreadsheet
-view. Add rows and columns, type values, and save with **Ctrl+S** like any
-other spreadsheet.
+view. A new spreadsheet starts as 50 rows by 50 columns. Add rows and columns, type values, and save with **Ctrl+S** like any
+other spreadsheet. A new spreadsheet is saved as a `.a11ysheet` file;
+its contents are still a standard spreadsheet file, and existing
+`.xlsx` files keep opening as Excel spreadsheets.
 
 **Move around a spreadsheet.** Open the file to see its sheets as a
 grid with row numbers and column letters. Arrow keys move the active
 cell; Home and End jump to the start and end of the row, Ctrl+Home and
 Ctrl+End jump to the first and last used cells, and PageUp and PageDown
 move by a screenful. Tab moves to the next cell and wraps to the next
-row; Shift+Tab goes back. Hold Shift with the arrow keys to select a
+row; Shift+Tab goes back. Tab in the last column adds another column,
+and Enter in the last row adds another row, so the sheet grows as you
+use it (up to 10,000 rows, 256 columns, and 500,000 cells). Hold Shift with the arrow keys to select a
 range of cells — the app tells you the range and how big it is, for
 example "B2 to D4, 3 rows by 3 columns". When a workbook has more than
 one sheet, pick the sheet from the **Sheet** list, or press
