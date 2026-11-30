@@ -13,7 +13,6 @@ import {
   runPaletteCommand,
   seedLibrary,
   statusLine,
-  switchView,
   waitForApp,
 } from './helpers';
 
@@ -60,9 +59,14 @@ test('a spreadsheet created from the dialog opens blank and shows Type Spreadshe
 
     // Back to the Notes and Files grid: the new file lists as Type
     // "Spreadsheet" next to its name, with a Date Created column after
-    // it showing today's date.
-    await switchView(page, 'Control+3', async () => page.getByRole('gridcell', { name: 'Budget.a11ysheet' }).count());
-    const row = page.getByRole('row', { name: /Budget\.a11ysheet/ });
+    // it showing today's date. The switch must actually reach the
+    // main tab: the navigation pane already lists the row while the
+    // spreadsheet tab is showing, so a row-count check would return
+    // at once without switching.
+    await pressShortcut(page, 'Control+3');
+    const mainGrid = page.getByRole('tabpanel').getByRole('grid', { name: 'Notes and files' });
+    await expect(mainGrid).toBeVisible({ timeout: 30000 });
+    const row = page.getByRole('tabpanel').getByRole('row', { name: /Budget\.a11ysheet/ });
     await expect(row).toBeVisible({ timeout: 30000 });
     await expect(row.getByRole('gridcell').nth(1)).toHaveText('Spreadsheet');
     const today = new Date();
@@ -125,7 +129,11 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
     page.on('pageerror', (error) => pageErrors.push(String(error)));
     await waitForApp(page);
     await dismissTutorial(page);
-    await switchView(page, 'Control+3', async () => page.getByRole('gridcell', { name: 'Budget.a11ysheet' }).count());
+    // The relaunch may or may not restore the attachment tab, so
+    // switch explicitly and wait for the main grid before reopening.
+    await pressShortcut(page, 'Control+3');
+    const mainGrid = page.getByRole('tabpanel').getByRole('grid', { name: 'Notes and files' });
+    await expect(mainGrid).toBeVisible({ timeout: 30000 });
     await openGridEntry(page, 'Budget.a11ysheet');
     await expect(
       page.getByRole('gridcell', { name: 'Row 1, column A, 42', exact: true }),
@@ -153,9 +161,14 @@ test('opening a spreadsheet with Enter moves focus to the first cell', async () 
     await createSpreadsheet(page, 'Budget');
 
     // Back in the grid, Enter on the spreadsheet row opens it — and
-    // focus lands on the first cell, not back in the grid.
-    await switchView(page, 'Control+3', async () => page.getByRole('gridcell', { name: 'Budget.a11ysheet' }).count());
-    const cell = page.getByRole('gridcell', { name: 'Budget.a11ysheet', exact: true });
+    // focus lands on the first cell, not back in the grid. The switch
+    // must actually reach the main tab: the navigation pane already
+    // lists the row while the spreadsheet tab is showing, so a
+    // row-count check would return at once without switching.
+    await pressShortcut(page, 'Control+3');
+    const mainGrid = page.getByRole('tabpanel').getByRole('grid', { name: 'Notes and files' });
+    await expect(mainGrid).toBeVisible({ timeout: 30000 });
+    const cell = page.getByRole('tabpanel').getByRole('gridcell', { name: 'Budget.a11ysheet', exact: true });
     await expect(cell).toBeVisible({ timeout: 30000 });
     await cell.click();
     await page.keyboard.press('Enter');
