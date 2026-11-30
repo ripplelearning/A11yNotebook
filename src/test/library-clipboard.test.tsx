@@ -89,6 +89,70 @@ function openNotebook(name: string) {
   expect(screen.getByText(`Items in ${name}`)).toBeInTheDocument();
 }
 
+function secondLibrary(): VaultInfo {
+  return {
+    name: 'Second',
+    path: 'D:/Second',
+    entries: [
+      {
+        name: 'Target',
+        path: 'Target',
+        kind: 'notebook',
+        children: [{ name: 'Kept.md', path: 'Target/Kept.md', kind: 'note', provenance: 'created' }],
+      },
+    ],
+  };
+}
+
+/** A second library on a different drive, for cross-library paste tests. */
+function renderTwoLibraries() {
+  const vault = libraryVault();
+  const other = secondLibrary();
+  let menuListener: ((command: string) => void) | undefined;
+  const bridge = {
+    updater: {
+      check: vi.fn(async () => undefined),
+      download: vi.fn(async () => undefined),
+      installNow: vi.fn(async () => undefined),
+      onStatus: vi.fn(() => () => undefined),
+    },
+    vault: {
+      ...vaultExtensions(),
+      get: vi.fn(async () => vault),
+      open: vi.fn(async () => other),
+      pasteEntryFromLibrary: vi.fn(),
+      getSecurityStatus: vi.fn(async () => ({ enabled: false, locked: false, recoveryAvailable: false })),
+      getTasks: vi.fn(async () => []),
+      getLinkIndex: vi.fn(async () => ({ links: [] })),
+      getBookmarks: vi.fn(async () => []),
+      isNoteEncrypted: vi.fn(async () => false),
+      readNote: vi.fn(async () => '# Idea'),
+      readAttachment: vi.fn(async () => ({ path: 'Research/Report.txt', text: 'Report', kind: 'text' })),
+      rename: vi.fn(),
+      delete: vi.fn(),
+      onSecurityLocked: vi.fn(() => () => undefined),
+      unlockVault: vi.fn(async () => vault),
+    },
+    onMenuCommand: (callback: (command: string) => void) => {
+      menuListener = callback;
+      return () => {
+        menuListener = undefined;
+      };
+    },
+  } as unknown as NotebookBridge;
+  window.a11yNotebook = bridge;
+  window.localStorage.setItem('a11y-notebook.tutorial', JSON.stringify({ suppressed: true, lastVersionSeen: '' }));
+  render(<App />);
+  return { vault, other, bridge, menu: (command: string) => act(() => menuListener?.(command)) };
+}
+
+function pasteEntryFromLibraryMock(bridge: NotebookBridge) {
+  return vi.mocked(
+    (bridge.vault as unknown as { pasteEntryFromLibrary: (...args: unknown[]) => Promise<VaultInfo> })
+      .pasteEntryFromLibrary,
+  );
+}
+
 function focusCell(name: string) {
   const cell = screen.getByRole('gridcell', { name });
   cell.focus();
@@ -329,6 +393,143 @@ describe('library entry clipboard', () => {
     expect(within(reopened).getByRole('menuitem', { name: 'Paste' })).toHaveAttribute('aria-disabled', 'false');
     fireEvent.click(within(reopened).getByRole('menuitem', { name: 'Paste' }));
     expect(await screen.findAllByText(/Already in Research\./)).not.toHaveLength(0);
+    expect(bridge.vault.move).not.toHaveBeenCalled();
+  });
+
+  it('pasting a copied notebook from the open notebook grid while a note is open lands in that notebook', async () => {
+    // 1.9.30 retest (b): copying a notebook and pasting into another
+    // notebook's Notes and Files grid pasted into the Notebooks view
+    // instead. With a note open, the grid lives in the navigation pane
+    // and the open notebook is neither the tree selection nor the
+    // selected tab, so the old target resolution fell through to the
+    // Library root.
+    const { vault, bridge } = renderLibrary();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    const copiedVault: VaultInfo = {
+      ...vault,
+      entries: [
+        {
+          ...researchEntry(),
+          children: [
+            ...researchEntry().children,
+            {
+              name: 'Archive copy',
+              path: 'Research/Archive copy',
+              kind: 'notebook',
+              children: [
+                { name: 'Archived.md', path: 'Research/Archive copy/Archived.md', kind: 'note', provenance: 'created' },
+              ],
+            },
+          ],
+        },
+        archiveEntry(),
+        { name: 'Root.md', path: 'Root.md', kind: 'note', provenance: 'created' },
+      ],
+    };
+    vi.mocked(bridge.vault.copyEntry!).mockResolvedValue(copiedVault);
+
+    navigate('2');
+    pressGridKey(focusCell('Archive'), 'c');
+    expect(await screen.findAllByText(/Copied Archive\. Paste into a notebook to duplicate it\./)).not.toHaveLength(
+      0,
+    );
+    openNotebook('Research');
+    fireEvent.keyDown(focusCell('Idea.md'), { key: 'Enter' });
+    await screen.findByRole('tab', { name: /Idea/ });
+    // Paste with no row focused: the grid header names no item.
+    fireEvent.keyDown(screen.getByRole('grid', { name: 'Notes and files' }), { key: 'v', ctrlKey: true });
+    await waitFor(() =>
+      expect(bridge.vault.copyEntry).toHaveBeenCalledWith('Archive', 'Research/Archive copy'),
+    );
+    expect(await screen.findAllByText(/Copied Archive as Archive copy into Research\./)).not.toHaveLength(0);
+  });
+
+  it('copies a note into another library on a different drive instead of rejecting the paste', async () => {
+    // 1.9.30 retest (a): copying a note and pasting it into a folder in
+    // another library failed — the clipboard was validated against the
+    // library now open, which does not contain the copied item.
+    const { other, bridge, menu } = renderTwoLibraries();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    const pastedVault: VaultInfo = {
+      ...other,
+      entries: [
+        {
+          name: 'Target',
+          path: 'Target',
+          kind: 'notebook',
+          children: [
+            { name: 'Kept.md', path: 'Target/Kept.md', kind: 'note', provenance: 'created' },
+            { name: 'Idea copy.md', path: 'Target/Idea copy.md', kind: 'note', provenance: 'created' },
+          ],
+        },
+      ],
+    };
+    pasteEntryFromLibraryMock(bridge).mockResolvedValue(pastedVault);
+
+    openNotebook('Research');
+    pressGridKey(focusCell('Idea.md'), 'c');
+    expect(await screen.findAllByText(/Copied Idea\.md\. Paste into a notebook to duplicate it\./)).not.toHaveLength(
+      0,
+    );
+    menu('open-vault');
+    await screen.findByRole('heading', { name: 'Second', level: 2 });
+    openNotebook('Target');
+    pressGridKey(focusCell('Kept.md'), 'v');
+    await waitFor(() =>
+      expect(pasteEntryFromLibraryMock(bridge)).toHaveBeenCalledWith(
+        'C:/Study',
+        'Research/Idea.md',
+        'Target/Idea copy.md',
+        'copy',
+      ),
+    );
+    expect(await screen.findAllByText(/Copied Idea\.md as Idea copy\.md into Target\./)).not.toHaveLength(0);
+    expect(bridge.vault.copyEntry).not.toHaveBeenCalled();
+  });
+
+  it('cuts a notebook and pastes it into another library, moving it across libraries', async () => {
+    // 1.9.30 retest (c): cutting a notebook and pasting into a different
+    // library failed with "The cut or copied item is no longer in the
+    // library."
+    const { other, bridge, menu } = renderTwoLibraries();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    const pastedVault: VaultInfo = {
+      ...other,
+      entries: [
+        {
+          name: 'Target',
+          path: 'Target',
+          kind: 'notebook',
+          children: [
+            { name: 'Kept.md', path: 'Target/Kept.md', kind: 'note', provenance: 'created' },
+            {
+              name: 'Archive',
+              path: 'Target/Archive',
+              kind: 'notebook',
+              children: [{ name: 'Archived.md', path: 'Target/Archive/Archived.md', kind: 'note', provenance: 'created' }],
+            },
+          ],
+        },
+      ],
+    };
+    pasteEntryFromLibraryMock(bridge).mockResolvedValue(pastedVault);
+
+    navigate('2');
+    pressGridKey(focusCell('Archive'), 'x');
+    expect(await screen.findAllByText(/Cut Archive\. Paste into a notebook to move it\./)).not.toHaveLength(0);
+    menu('open-vault');
+    await screen.findByRole('heading', { name: 'Second', level: 2 });
+    openNotebook('Target');
+    pressGridKey(focusCell('Kept.md'), 'v');
+    await waitFor(() =>
+      expect(pasteEntryFromLibraryMock(bridge)).toHaveBeenCalledWith(
+        'C:/Study',
+        'Archive',
+        'Target/Archive',
+        'cut',
+      ),
+    );
+    expect(await screen.findAllByText(/Moved Archive into Target\./)).not.toHaveLength(0);
     expect(bridge.vault.move).not.toHaveBeenCalled();
   });
 });
