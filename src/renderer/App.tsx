@@ -5940,7 +5940,7 @@ export default function App() {
         setVault(updated);
         setTreeSelection(destination);
         if (focusPasted) setPendingGridFocusPath(destination);
-        lastEntryPasteRef.current = { mode: 'copy', sourcePath, destinationPath: destination, name };
+        lastEntryPasteRef.current = { mode: 'copy', sourcePath, destinationPath: destination, name: source.name };
         setStatusMessage(`Copied ${source.name} as ${name} into ${destinationName}.`);
       }
     } catch (failure) {
