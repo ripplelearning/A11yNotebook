@@ -79,7 +79,7 @@ export default function ItemDialog({ request, notebooks, onSubmit, onClose }: Pr
               <option value="markdown">Markdown (.md)</option>
               <option value="html">HTML (.html)</option>
               <option value="txt">Plain text (.txt)</option>
-              <option value="spreadsheet">Spreadsheet (.xlsx)</option>
+              <option value="spreadsheet">Spreadsheet (.a11ysheet)</option>
             </select>
           </label>
         ) : null}

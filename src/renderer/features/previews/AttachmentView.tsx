@@ -52,7 +52,7 @@ export default function AttachmentView({
   const [description, setDescription] = useState(alt);
   const image = /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(preview.path);
   const audio = isAudioPath(preview.path);
-  const spreadsheet = /\.(?:xlsx|ods|csv|xls)$/i.test(preview.path);
+  const spreadsheet = /\.(?:xlsx|ods|csv|xls|a11ysheet)$/i.test(preview.path);
   const slides = /\.(?:pptx|odp)$/i.test(preview.path);
   const html =
     /\.html?$/i.test(preview.path) || preview.kind === '.html'

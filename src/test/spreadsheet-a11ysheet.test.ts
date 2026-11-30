@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readImportSource } from '../../electron/vault/import';
+import { convertImportedBytes, readImportSource } from '../../electron/vault/import';
 import { createVaultService } from '../../electron/vault/service';
 import { parseXlsxWorkbook } from '../../electron/vault/xlsx-parser';
 import { writeXlsxWorkbookFresh } from '../../electron/vault/xlsx-writer';
@@ -84,8 +84,8 @@ describe('spreadsheet notes use the generic .a11ysheet extension', () => {
   it('imports a .a11ysheet file as xlsx bytes', async () => {
     const source = path.join(root, 'Budget.a11ysheet');
     await writeFile(source, writeXlsxWorkbookFresh(blankSpreadsheetWorkbook()));
-    const imported = await readImportSource(source);
-    expect(imported.extension).toBe('.a11ysheet');
-    expect(parseXlsxWorkbook(imported.bytes).sheets[0].name).toBe('Sheet1');
+    const bytes = await readImportSource(source);
+    expect(parseXlsxWorkbook(bytes).sheets[0].name).toBe('Sheet1');
+    expect(convertImportedBytes(source, bytes).extension).toBe('.a11ysheet');
   });
 });
