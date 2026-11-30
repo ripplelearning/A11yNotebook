@@ -1194,6 +1194,9 @@ function makeReminders(nextService: VaultService, vault: VaultInfo) {
         }
       }
       await collect((await nextService.getVault()).entries);
+      // Dialog-created tasks live in hidden storage, outside the vault
+      // entries: without these, their reminders would never fire.
+      notes.push(...(await nextService.getTaskStorageNotes()));
       return notes;
     },
     getAppointments: () => nextService.getCalendar(),

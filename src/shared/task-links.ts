@@ -1,6 +1,21 @@
 export type TaskLinkKind = 'note' | 'file' | 'notebook';
 
 /**
+ * Dialog-created tasks live here, not in a visible notebook: the vault
+ * scan and the search index both skip dot-prefixed entries, so no Tasks
+ * notebook ever appears in the Notebooks view, Notes and Files, or
+ * search results. The files are still ordinary library files, so
+ * backups copy them. Tasks the user types into a Markdown note stay in
+ * that note; only dialog-created tasks use this storage.
+ */
+export const TASK_STORAGE_DIR = '.tasks';
+
+/** True for a path inside hidden task storage (the folder itself or a task note in it). */
+export function isTaskStoragePath(path: string): boolean {
+  return path === TASK_STORAGE_DIR || path.startsWith(`${TASK_STORAGE_DIR}/`);
+}
+
+/**
  * A link from one task to a note, file, or notebook. taskId is the
  * VaultTask id (note path plus a stable marker, or note path plus line
  * number), so links survive task text edits; taskPath is kept alongside
@@ -86,7 +101,13 @@ export function reconcileTaskAutoLinks(
   const present = new Set(tasks.map((task) => task.id));
   const keptDismissed = dismissed.filter((id) => present.has(id));
   const dismissedSet = new Set(keptDismissed);
-  const kept = links.filter((link) => !link.auto || present.has(link.taskId));
+  // An auto-link to a hidden-storage note is dropped, not kept: the note
+  // is not a library entry, so the link could never be opened and the
+  // next link refresh would drop it anyway. This also cleans up the
+  // auto-links of tasks migrated out of the old Tasks notebook.
+  const kept = links.filter(
+    (link) => (!link.auto || present.has(link.taskId)) && !(link.auto && isTaskStoragePath(link.target)),
+  );
   const linkedToOwnNote = new Set(
     kept
       .filter((link) => link.kind === 'note' && link.target === link.taskPath)
@@ -94,6 +115,10 @@ export function reconcileTaskAutoLinks(
   );
   const added: TaskLink[] = [];
   for (const task of tasks) {
+    // A task in hidden storage has no note the user can open: its note
+    // is not a library entry, so an auto-link to it would render as a
+    // dead "Open note" button and be dropped again on the next refresh.
+    if (isTaskStoragePath(task.path)) continue;
     if (linkedToOwnNote.has(task.id) || dismissedSet.has(task.id)) continue;
     added.push({
       id: `auto-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
