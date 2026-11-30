@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import {
+  getReleaseNotesForVersion,
+  RELEASE_NOTES_BY_VERSION,
+  RELEASE_NOTES_SECTIONS,
+} from '../shared/release-notes';
+
+// Tristen's 1.9.30 retest verdict: the What's New dialog (Help menu and
+// tutorial last page) showed changes from previous versions. It must show
+// only the running version's entries. 1.9.30 re-ships 1.9.29, which was
+// Windows-only, so its entries are 1.9.29's three "What's new" items plus
+// 1.9.30's own change.
+const SPREADSHEET_GRID =
+  'Spreadsheets now behave like a grid: arrow keys move cell to cell, Home and End jump across a row, Page Up and Page Down move by screen, F2 edits, typing starts editing, Enter commits and moves down, Escape cancels, and Shift+arrows selects a range. Ctrl+Page Up and Ctrl+Page Down switch sheets, and the grid announces each cell’s row and column.';
+const SPREADSHEET_NOTE_TYPE =
+  'Spreadsheet is now a choice when you create a new note: a blank spreadsheet with one empty sheet, in the notebook you have selected, opening straight into the spreadsheet view.';
+const CUT_COPY_PASTE =
+  'Cut, copy, and paste now work for notes, files, links, and whole notebooks in the Notes and Files and Notebooks views — from the context menu or with Ctrl+X, Ctrl+C, and Ctrl+V. Cutting moves, copying duplicates under a new name, and protected items block a move.';
+const MAC_BUILD_AGAIN =
+  'The Mac build ships again: 1.9.29 was Windows-only because its Mac release build failed on an end-to-end test that pressed the Quick Task shortcut, which has no Mac binding by design — the test now opens Quick Task from the command palette.';
+
+function allItems(sections: { heading: string; items: string[] }[]): string[] {
+  return sections.flatMap((section) => section.items);
+}
+
+describe('release notes by version', () => {
+  it("returns only 1.9.30's entries for 1.9.30: the 1.9.29 new features plus the Mac fix", () => {
+    const sections = getReleaseNotesForVersion('1.9.30');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toEqual([
+      SPREADSHEET_GRID,
+      SPREADSHEET_NOTE_TYPE,
+      CUT_COPY_PASTE,
+      MAC_BUILD_AGAIN,
+    ]);
+  });
+
+  it('does not leak older versions into 1.9.30', () => {
+    const items = allItems(getReleaseNotesForVersion('1.9.30'));
+    // 1.9.18 item.
+    expect(items.join('\n')).not.toContain('Insert link now works');
+    // 1.9.29 "What changed" items stay under 1.9.29.
+    expect(items.join('\n')).not.toContain('The Tasks view lists tasks again');
+    expect(items.join('\n')).not.toContain('Dictation now transcribes in the installed app');
+    expect(items.join('\n')).not.toContain('Only {{notebook}} fills itself in now');
+  });
+
+  it('keeps 1.9.29’s full entry as history', () => {
+    const items = allItems(getReleaseNotesForVersion('1.9.29'));
+    expect(items).toHaveLength(12);
+    expect(items).toContain(SPREADSHEET_GRID);
+    expect(items).toContain(CUT_COPY_PASTE);
+    expect(items).toContain('The Tasks view lists tasks again: one unreadable note in the library no longer blanks the whole task list, and the same fix covers the link index.');
+    expect(items.join('\n')).not.toContain('The Mac build ships again');
+  });
+
+  it('keeps the earliest entries as history', () => {
+    const items = allItems(getReleaseNotesForVersion('1.9.18'));
+    expect(items).toHaveLength(7);
+    expect(items).toContain(
+      'Insert link now works in the rich-text editor: an accessible dialog asks for the address and the link text, instead of a prompt that silently did nothing.',
+    );
+  });
+
+  it('returns no sections for a version with no entry, instead of another version’s notes', () => {
+    expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.31')).toEqual([]);
+  });
+
+  it('lists one entry per version, in ascending semver order', () => {
+    const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
+    expect(new Set(versions).size).toBe(versions.length);
+    for (const version of versions) {
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    }
+    const compareVersions = (a: string, b: string): number => {
+      const partsA = a.split('.').map(Number);
+      const partsB = b.split('.').map(Number);
+      for (let index = 0; index < 3; index += 1) {
+        if (partsA[index] !== partsB[index]) return partsA[index] - partsB[index];
+      }
+      return 0;
+    };
+    expect([...versions].sort(compareVersions)).toEqual(versions);
+  });
+
+  it('keeps every historical item in the aggregate, each exactly once', () => {
+    const items = allItems(RELEASE_NOTES_SECTIONS);
+    expect(items).toHaveLength(76);
+    expect(new Set(items).size).toBe(items.length);
+    expect(items[0]).toContain('Insert link now works');
+    expect(items[items.length - 1]).toBe(MAC_BUILD_AGAIN);
+    for (const entry of RELEASE_NOTES_BY_VERSION) {
+      for (const item of allItems(entry.sections)) {
+        expect(items).toContain(item);
+      }
+    }
+  });
+
+  it('has no empty items and no banned "vault" wording', () => {
+    for (const entry of RELEASE_NOTES_BY_VERSION) {
+      for (const section of entry.sections) {
+        expect(["What's new", 'What changed']).toContain(section.heading);
+        for (const item of section.items) {
+          expect(item.trim()).not.toBe('');
+          expect(item.toLowerCase()).not.toContain('vault');
+        }
+      }
+    }
+  });
+});

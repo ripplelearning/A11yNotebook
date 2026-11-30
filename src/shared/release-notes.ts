@@ -1,93 +1,314 @@
 /**
- * Notes for the tutorial's final page. Update with every release,
- * alongside docs/releases/vX.md, so the tutorial always describes the
- * version the user just opened.
+ * What's New notes, split by release version.
+ *
+ * The What's New dialog (Help menu) and the startup tutorial's last page
+ * render ONLY the running version's entry, through
+ * getReleaseNotesForVersion(__APP_VERSION__). Older entries are history:
+ * they stay in this file so the full record is kept in one place, but the
+ * dialog never shows them.
+ *
+ * Convention for each release — add ONE new entry at the end of
+ * RELEASE_NOTES_BY_VERSION, with the new version number and ONLY that
+ * release's items, alongside docs/releases/vX.md (the release workflow
+ * publishes that file as the GitHub release body). Never add items to an
+ * older entry, move an item between entries, or edit an older entry's
+ * wording to describe a newer change: an entry must keep describing
+ * exactly what its version shipped. A reworded item stays with the version
+ * that introduced the feature (for example the PDF-bookmarks item below,
+ * reworded in 1.9.22, stays in 1.9.21).
+ *
+ * One exception: a release that re-ships a previous release which never
+ * reached one platform repeats that release's "What's new" items in its
+ * own entry, because it is the first release to deliver those new features
+ * to those users. 1.9.29 shipped Windows-only, so the 1.9.30 entry repeats
+ * 1.9.29's three "What's new" items alongside 1.9.30's own change. The
+ * 1.9.29 "What changed" fixes stay under 1.9.29 only. (The full history
+ * aggregate below de-duplicates repeated items.)
+ *
+ * If a release ships with no user-visible changes, add an entry with empty
+ * sections rather than reusing an older version's entry: the dialog then
+ * correctly shows nothing new instead of showing another version's changes.
  */
-export const RELEASE_NOTES_SECTIONS: { heading: string; items: string[] }[] = [
+export type ReleaseNotesSection = { heading: string; items: string[] };
+
+export type ReleaseNotesEntry = { version: string; sections: ReleaseNotesSection[] };
+
+export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
   {
-    heading: "What's new",
-    items: [
-      'Insert link now works in the rich-text editor: an accessible dialog asks for the address and the link text, instead of a prompt that silently did nothing.',
-      'Pictures can now be pasted or inserted into Markdown notes, keeping their description; the Insert image toolbar works there too.',
-      'Nothing opens automatically after an import or a paste any more — pasted folders join Libraries without switching to them, and imported or pasted notes wait until you open them.',
-      'Help now has Tutorial and What’s New entries, and the startup tutorial’s checkbox reads “Show the tutorial after each update”.',
-      'A new “OCR this file” button recognizes text on-device only, for open ePubs and PDFs, and only for pages or sections with no extractable text.',
-      'Pressing F1 now opens the full, searchable User Guide in the app, with an interactive table of contents and a Keyboard shortcuts section that is always current.',
-      'Deleting a recurring appointment now offers “Delete this appointment only” alongside “Delete the whole series”. Deleting one occurrence removes it in the app only — it stays on Google, Outlook, or Apple calendars.',
-      'The context menu on a link now offers “Create reminder”, opening the new reminder dialog with that link already linked to the reminder.',
-      'PDFs can now be bookmarked at the page and the spot on it, under the same Bookmarks heading as notes, and a PDF view choice switches between Paginated view and Continuous view.',
-      'Save any open note as a template with Ctrl+Shift+S: a dialog asks for the template name, prefilled with the note’s title, and whether to copy the note into the Templates folder or create the template and discard the original. If a template with that name already exists, it asks whether to replace it.',
-      'Every library now has a Templates folder holding all templates, including the five built-in templates — Daily, Meeting, Project, Reading, Lecture — copied in as editable notes. Existing libraries get them the first time they are opened after this update, and a deleted built-in stays deleted.',
-      'Templates can have fillable textboxes: write {{Name}} in a template and it renders as a textbox with that name as its accessible name, filled in from read-only mode. Saving bakes the values into the note text, and the filled note keeps a link to its template with a button for a fresh fillable copy.',
-      'Ctrl+N in Tasks, the New task button, the command palette, and Create Task in the Notes and Files grid all open the same New Task dialog now. The “Associate with” box lists notes, files, links, and notebooks — never templates.',
-      'PDFs now open in Continuous view by default; pick Paginated view instead and that choice is remembered for the next PDF.',
-      'Activating a PDF annotation now moves your focus to the exact spot in the PDF where the annotation was inserted, and selects the annotated text. The annotations list sits under an “Annotations” heading.',
-      'Search is now a button that opens an accessible search dialog, with autocomplete suggestions, optional filters, and results. Escape closes it, and activating a result moves focus to the result’s location.',
-      'Capture a webpage as a Markdown Note, an HTML Note, or a Webpage File: the dialog offers all three formats, and a Webpage File shows Type "Webpage" in the grid and always opens read-only.',
-      'Dictation is here: press Alt+Ctrl+D to start dictating into a note. If the microphone is blocked, an announced dialog explains how to allow it and offers Retry. While dictating, F9 mutes and unmutes the microphone; F8 now toggles the right pane.',
-      'The reading view of a template now shows its built-in fields filled in as a preview: the template’s own title, its notebook, and today’s date, time, and weekday.',
-      'Spreadsheets now behave like a grid: arrow keys move cell to cell, Home and End jump across a row, Page Up and Page Down move by screen, F2 edits, typing starts editing, Enter commits and moves down, Escape cancels, and Shift+arrows selects a range. Ctrl+Page Up and Ctrl+Page Down switch sheets, and the grid announces each cell’s row and column.',
-      'Spreadsheet is now a choice when you create a new note: a blank spreadsheet with one empty sheet, in the notebook you have selected, opening straight into the spreadsheet view.',
-      'Cut, copy, and paste now work for notes, files, links, and whole notebooks in the Notes and Files and Notebooks views — from the context menu or with Ctrl+X, Ctrl+C, and Ctrl+V. Cutting moves, copying duplicates under a new name, and protected items block a move.',
+    version: '1.9.18',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Insert link now works in the rich-text editor: an accessible dialog asks for the address and the link text, instead of a prompt that silently did nothing.',
+          'Pictures can now be pasted or inserted into Markdown notes, keeping their description; the Insert image toolbar works there too.',
+          'Nothing opens automatically after an import or a paste any more — pasted folders join Libraries without switching to them, and imported or pasted notes wait until you open them.',
+          'Help now has Tutorial and What’s New entries, and the startup tutorial’s checkbox reads “Show the tutorial after each update”.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Alius Word documents open in the app again; downloading a filled PDF no longer fails on rich-text fields; ePub books open again; bookmark jumps work in Markdown notes.',
+          'The “Install on Exit” update option is removed: it silently did nothing, so the downloaded state now offers Restart and install or Close.',
+          'The paste dialog starts on the New note versus File attachment choice, and pasted pictures keep their alt text and captions.',
+        ],
+      },
     ],
   },
   {
-    heading: 'What changed',
-    items: [
-      'Alius Word documents open in the app again; downloading a filled PDF no longer fails on rich-text fields; ePub books open again; bookmark jumps work in Markdown notes.',
-      'The “Install on Exit” update option is removed: it silently did nothing, so the downloaded state now offers Restart and install or Close.',
-      'The paste dialog starts on the New note versus File attachment choice, and pasted pictures keep their alt text and captions.',
-      'Moving to the next section of an ePub book no longer shows the new chapter under the old section heading: stale reader reports about the section being left are now ignored.',
-      'Protected PDFs can now be imported as read-only managed documents, and pasting a picture into an open HTML note now inserts it inline with its description.',
-      'Pasted or captured items no longer open on their own, and pasting works from the navigation-pane grid too.',
-      'Saving a note by hand no longer triggers a spurious “Note changed on disk” message from the pending autosave.',
-      'ePub sections now show their real chapter titles instead of a long code, and a book opens on its first section with text instead of its cover.',
-      'The title bar now names the open notebook in Notes and Files, Tasks, Cognitive Tools, Calendar, and Reminders views.',
-      'Shift+F10 and the Applications key now open the same context menu in the Notes and Files grid, and “Saved PDF notes…” is a semantic heading with Note buttons in the PDF text that jump to each note.',
-      'Search results now show reminder times in local time, and bookmark jumps move focus to the bookmarked location in Markdown notes.',
-      'Ctrl+Alt+B sets a position bookmark, Ctrl+Alt+H sets a heading bookmark, and Ctrl+Alt+J jumps to the next bookmark, wrapping to the first — in notes and in PDFs.',
-      'OCR now runs in the installed app: the packaged security policy used to block the text-recognition worker, the WebAssembly it needs, and ePub pages, so OCR answered “OCR could not run” and ePub sections reported no text. The OCR dialog is also announced properly when it opens, with focus moving into it.',
-      'Bookmark jumps in Markdown notes now land on the exact bookmarked line, and the Bookmarks list stays scoped to the open file even after switching to another view while the file is still open in a tab.',
-      'The PDF view control is now a radio group — Paginated view or Continuous view, exactly one checked — and the Previous and Next Page buttons only appear in Paginated view.',
-      'Activating any command from the command palette now dismisses the palette and moves focus into whatever the command opened; Escape fully dismisses it.',
-      'A note created from a template still opens in editing mode; switch to reading mode to fill it.',
-      'Filling in a template itself never changes the template: saving offers a filled copy instead, and asks for the format, location, and name.',
-      'Duplicate field names in a template stay independent and get numbered accessible names, like "Client Name 1" and "Client Name 2".',
-      'A manual save can no longer be silently dropped while a disk check is running.',
-      'The User Guide is rewritten in plain, friendly language for the average user, and restructured: first an Introduction to A11y Notebook, its features, capabilities, and common uses; then the user interface and how to navigate it using a keyboard; then the accessibility features and accessibility settings and how to access them. The Keyboard Shortcuts section no longer shows a visible HTML comment.',
-      'All date fields now use MM/DD/YYYY: the Due Date and Reminder Date fields in the New Task dialog and the Date field in the Create Reminder dialog, including their labels and error messages. The User Guide Tasks section no longer gives dates as YYYY-MM-DD.',
-      'The Link to box in the Create Reminder dialog now offers a Link option.',
-      'In an ePub, activating a Jump to annotation button now moves your focus to the spot in the book where the annotation was inserted.',
-      'When a file or note is open, the title bar now reads "[FileName] | [NotebookName] | [LibraryName] | A11y Notebook".',
-      'In Continuous view, navigating by heading with a screen reader now moves through each heading and page of the PDF.',
-      'Jumping to a bookmark in a Markdown note now moves programmatic focus and the virtual cursor to the exact bookmarked location, in reading mode and in editing mode — not to the heading before it — whether you jump with Ctrl+Alt+J or activate the bookmark from the Bookmarks list. Ctrl+Alt+J jumps to the next bookmark; it no longer sets one.',
-      'From the Notes and Files grid, the context menu on a selected note, link, or file now offers Create Task, opening the New Task dialog with the selected item linked to the task.',
-      'Pressing Escape in search now clears the search text and removes the search results from the display.',
-      'The User Guide’s first three sections are now Introduction, then UI + keyboard navigation, then accessibility features and settings — and the UI section lists the view shortcuts Ctrl+4, Ctrl+5, Ctrl+7, and Ctrl+0.',
-      'The Bookmarks list keeps its list semantics with the bullet markers hidden, so activating a bookmark from the list lands on the bookmark.',
-      'Typing a date filter as MM/DD/YYYY no longer makes search fail with no results.',
-      'In Continuous view, the page heading now follows the landed page after an annotation or bookmark jump.',
-      'With two dialogs open at once, only the top dialog holds focus now, and closing it returns focus correctly.',
-      'The New Note From Template dialog now starts with focus in the Template picker, and the New Task dialog starts with focus in the "Associate with" box.',
-      'A task associated with a note, file, or link now lives in Tasks and only links to the item — associating never changes the item. Existing checkbox tasks keep working.',
-      'Activating a bookmark from the Bookmarks list now moves focus to the bookmark’s exact spot in the note.',
-      'Task lines in a note exported to HTML are now real, enabled checkboxes you can check and uncheck in the browser.',
-      'Capturing a webpage as an HTML Note or a Webpage File no longer drops the article text on pages with heavy scripts.',
-      'Emailing a note now opens an editable draft in your mail app instead of a read-only message.',
-      'A template stays in the "new note from template" picker even after its file was replaced by a cloud sync.',
-      'Choosing a transcription model can no longer be silently undone by a settings save racing it.',
-      'Copying the built-in templates into a library’s Templates folder now retries a few times when a copy fails, one template at a time, so a slow start no longer leaves the folder empty — and a copying failure no longer leaves a stale error in the status line.',
-      'Reopening a note and immediately activating a bookmark from the Bookmarks list now lands on the bookmark: the saved reading position no longer restores while the bookmark button has focus and steals it away, so the activation fires as expected.',
-      'The reading position now follows where you actually read: moving focus or the selection records the heading you are on, and jumping to a bookmark records its heading — so closing and reopening a note lands on the new position instead of an old one.',
-      'Activating a bookmark from the Bookmarks list now consistently moves focus to the bookmarked spot.',
-      'The built-in templates now seed into a new library’s Templates folder: a library with no settings of its own no longer inherits another library’s “already seeded” flag.',
-      'Only {{notebook}} fills itself in now: {{title}}, {{date}}, {{time}}, {{weekday}}, {{cursor}}, and every other field are fillable textboxes with accessible names, and a note created from a template opens with the cursor at the end.',
-      'Captured webpages now keep their headings as real headings in Markdown notes, ask whether to download images (Yes saves them to a Web Assets folder in the notebook; No describes each image as [Image: alt text or file name] and downloads nothing), and no longer create a Capture folder.',
-      'Dictation now transcribes in the installed app: the packaged security policy no longer blocks the transcription model download, a saved model choice that never downloaded re-opens the model chooser, and a failed transcription keeps the recording and offers Retry transcription or Discard recording.',
-      'The Tasks view lists tasks again: one unreadable note in the library no longer blanks the whole task list, and the same fix covers the link index.',
-      'The app’s own saves no longer raise a spurious “Note changed on disk” message while you are editing; task schedule and priority changes now wait while a note has unsaved edits.',
-      'Exported task checkboxes are now labeled with their item text and shown without bullets.',
-      'The Mac build ships again: 1.9.29 was Windows-only because its Mac release build failed on an end-to-end test that pressed the Quick Task shortcut, which has no Mac binding by design — the test now opens Quick Task from the command palette.',
+    version: '1.9.19',
+    sections: [
+      {
+        heading: 'What changed',
+        items: [
+          'Moving to the next section of an ePub book no longer shows the new chapter under the old section heading: stale reader reports about the section being left are now ignored.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.20',
+    sections: [
+      {
+        heading: 'What changed',
+        items: [
+          'Protected PDFs can now be imported as read-only managed documents, and pasting a picture into an open HTML note now inserts it inline with its description.',
+          'Pasted or captured items no longer open on their own, and pasting works from the navigation-pane grid too.',
+          'Saving a note by hand no longer triggers a spurious “Note changed on disk” message from the pending autosave.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.21',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'A new “OCR this file” button recognizes text on-device only, for open ePubs and PDFs, and only for pages or sections with no extractable text.',
+          'PDFs can now be bookmarked at the page and the spot on it, under the same Bookmarks heading as notes, and a PDF view choice switches between Paginated view and Continuous view.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'ePub sections now show their real chapter titles instead of a long code, and a book opens on its first section with text instead of its cover.',
+          'The title bar now names the open notebook in Notes and Files, Tasks, Cognitive Tools, Calendar, and Reminders views.',
+          'Shift+F10 and the Applications key now open the same context menu in the Notes and Files grid, and “Saved PDF notes…” is a semantic heading with Note buttons in the PDF text that jump to each note.',
+          'Search results now show reminder times in local time, and bookmark jumps move focus to the bookmarked location in Markdown notes.',
+          'Ctrl+Alt+B sets a position bookmark, Ctrl+Alt+H sets a heading bookmark, and Ctrl+Alt+J jumps to the next bookmark, wrapping to the first — in notes and in PDFs.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.22',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Pressing F1 now opens the full, searchable User Guide in the app, with an interactive table of contents and a Keyboard shortcuts section that is always current.',
+          'Deleting a recurring appointment now offers “Delete this appointment only” alongside “Delete the whole series”. Deleting one occurrence removes it in the app only — it stays on Google, Outlook, or Apple calendars.',
+          'The context menu on a link now offers “Create reminder”, opening the new reminder dialog with that link already linked to the reminder.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'OCR now runs in the installed app: the packaged security policy used to block the text-recognition worker, the WebAssembly it needs, and ePub pages, so OCR answered “OCR could not run” and ePub sections reported no text. The OCR dialog is also announced properly when it opens, with focus moving into it.',
+          'Bookmark jumps in Markdown notes now land on the exact bookmarked line, and the Bookmarks list stays scoped to the open file even after switching to another view while the file is still open in a tab.',
+          'The PDF view control is now a radio group — Paginated view or Continuous view, exactly one checked — and the Previous and Next Page buttons only appear in Paginated view.',
+          'Activating any command from the command palette now dismisses the palette and moves focus into whatever the command opened; Escape fully dismisses it.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.23',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Save any open note as a template with Ctrl+Shift+S: a dialog asks for the template name, prefilled with the note’s title, and whether to copy the note into the Templates folder or create the template and discard the original. If a template with that name already exists, it asks whether to replace it.',
+          'Every library now has a Templates folder holding all templates, including the five built-in templates — Daily, Meeting, Project, Reading, Lecture — copied in as editable notes. Existing libraries get them the first time they are opened after this update, and a deleted built-in stays deleted.',
+          'Templates can have fillable textboxes: write {{Name}} in a template and it renders as a textbox with that name as its accessible name, filled in from read-only mode. Saving bakes the values into the note text, and the filled note keeps a link to its template with a button for a fresh fillable copy.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'A note created from a template still opens in editing mode; switch to reading mode to fill it.',
+          'Filling in a template itself never changes the template: saving offers a filled copy instead, and asks for the format, location, and name.',
+          'Duplicate field names in a template stay independent and get numbered accessible names, like "Client Name 1" and "Client Name 2".',
+          'A manual save can no longer be silently dropped while a disk check is running.',
+          'The User Guide is rewritten in plain, friendly language for the average user, and restructured: first an Introduction to A11y Notebook, its features, capabilities, and common uses; then the user interface and how to navigate it using a keyboard; then the accessibility features and accessibility settings and how to access them. The Keyboard Shortcuts section no longer shows a visible HTML comment.',
+          'All date fields now use MM/DD/YYYY: the Due Date and Reminder Date fields in the New Task dialog and the Date field in the Create Reminder dialog, including their labels and error messages. The User Guide Tasks section no longer gives dates as YYYY-MM-DD.',
+          'The Link to box in the Create Reminder dialog now offers a Link option.',
+          'In an ePub, activating a Jump to annotation button now moves your focus to the spot in the book where the annotation was inserted.',
+          'When a file or note is open, the title bar now reads "[FileName] | [NotebookName] | [LibraryName] | A11y Notebook".',
+          'In Continuous view, navigating by heading with a screen reader now moves through each heading and page of the PDF.',
+          'Jumping to a bookmark in a Markdown note now moves programmatic focus and the virtual cursor to the exact bookmarked location, in reading mode and in editing mode — not to the heading before it — whether you jump with Ctrl+Alt+J or activate the bookmark from the Bookmarks list. Ctrl+Alt+J jumps to the next bookmark; it no longer sets one.',
+          'From the Notes and Files grid, the context menu on a selected note, link, or file now offers Create Task, opening the New Task dialog with the selected item linked to the task.',
+          'Pressing Escape in search now clears the search text and removes the search results from the display.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.24',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Ctrl+N in Tasks, the New task button, the command palette, and Create Task in the Notes and Files grid all open the same New Task dialog now. The “Associate with” box lists notes, files, links, and notebooks — never templates.',
+          'PDFs now open in Continuous view by default; pick Paginated view instead and that choice is remembered for the next PDF.',
+          'Activating a PDF annotation now moves your focus to the exact spot in the PDF where the annotation was inserted, and selects the annotated text. The annotations list sits under an “Annotations” heading.',
+          'Search is now a button that opens an accessible search dialog, with autocomplete suggestions, optional filters, and results. Escape closes it, and activating a result moves focus to the result’s location.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'The User Guide’s first three sections are now Introduction, then UI + keyboard navigation, then accessibility features and settings — and the UI section lists the view shortcuts Ctrl+4, Ctrl+5, Ctrl+7, and Ctrl+0.',
+          'The Bookmarks list keeps its list semantics with the bullet markers hidden, so activating a bookmark from the list lands on the bookmark.',
+          'Typing a date filter as MM/DD/YYYY no longer makes search fail with no results.',
+          'In Continuous view, the page heading now follows the landed page after an annotation or bookmark jump.',
+          'With two dialogs open at once, only the top dialog holds focus now, and closing it returns focus correctly.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.26',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Capture a webpage as a Markdown Note, an HTML Note, or a Webpage File: the dialog offers all three formats, and a Webpage File shows Type "Webpage" in the grid and always opens read-only.',
+          'Dictation is here: press Alt+Ctrl+D to start dictating into a note. If the microphone is blocked, an announced dialog explains how to allow it and offers Retry. While dictating, F9 mutes and unmutes the microphone; F8 now toggles the right pane.',
+          'The reading view of a template now shows its built-in fields filled in as a preview: the template’s own title, its notebook, and today’s date, time, and weekday.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'The New Note From Template dialog now starts with focus in the Template picker, and the New Task dialog starts with focus in the "Associate with" box.',
+          'A task associated with a note, file, or link now lives in Tasks and only links to the item — associating never changes the item. Existing checkbox tasks keep working.',
+          'Activating a bookmark from the Bookmarks list now moves focus to the bookmark’s exact spot in the note.',
+          'Task lines in a note exported to HTML are now real, enabled checkboxes you can check and uncheck in the browser.',
+          'Capturing a webpage as an HTML Note or a Webpage File no longer drops the article text on pages with heavy scripts.',
+          'Emailing a note now opens an editable draft in your mail app instead of a read-only message.',
+          'A template stays in the "new note from template" picker even after its file was replaced by a cloud sync.',
+          'Choosing a transcription model can no longer be silently undone by a settings save racing it.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.27',
+    sections: [
+      {
+        heading: 'What changed',
+        items: [
+          'Copying the built-in templates into a library’s Templates folder now retries a few times when a copy fails, one template at a time, so a slow start no longer leaves the folder empty — and a copying failure no longer leaves a stale error in the status line.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.28',
+    sections: [
+      {
+        heading: 'What changed',
+        items: [
+          'Reopening a note and immediately activating a bookmark from the Bookmarks list now lands on the bookmark: the saved reading position no longer restores while the bookmark button has focus and steals it away, so the activation fires as expected.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.29',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Spreadsheets now behave like a grid: arrow keys move cell to cell, Home and End jump across a row, Page Up and Page Down move by screen, F2 edits, typing starts editing, Enter commits and moves down, Escape cancels, and Shift+arrows selects a range. Ctrl+Page Up and Ctrl+Page Down switch sheets, and the grid announces each cell’s row and column.',
+          'Spreadsheet is now a choice when you create a new note: a blank spreadsheet with one empty sheet, in the notebook you have selected, opening straight into the spreadsheet view.',
+          'Cut, copy, and paste now work for notes, files, links, and whole notebooks in the Notes and Files and Notebooks views — from the context menu or with Ctrl+X, Ctrl+C, and Ctrl+V. Cutting moves, copying duplicates under a new name, and protected items block a move.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'The reading position now follows where you actually read: moving focus or the selection records the heading you are on, and jumping to a bookmark records its heading — so closing and reopening a note lands on the new position instead of an old one.',
+          'Activating a bookmark from the Bookmarks list now consistently moves focus to the bookmarked spot.',
+          'The built-in templates now seed into a new library’s Templates folder: a library with no settings of its own no longer inherits another library’s “already seeded” flag.',
+          'Only {{notebook}} fills itself in now: {{title}}, {{date}}, {{time}}, {{weekday}}, {{cursor}}, and every other field are fillable textboxes with accessible names, and a note created from a template opens with the cursor at the end.',
+          'Captured webpages now keep their headings as real headings in Markdown notes, ask whether to download images (Yes saves them to a Web Assets folder in the notebook; No describes each image as [Image: alt text or file name] and downloads nothing), and no longer create a Capture folder.',
+          'Dictation now transcribes in the installed app: the packaged security policy no longer blocks the transcription model download, a saved model choice that never downloaded re-opens the model chooser, and a failed transcription keeps the recording and offers Retry transcription or Discard recording.',
+          'The Tasks view lists tasks again: one unreadable note in the library no longer blanks the whole task list, and the same fix covers the link index.',
+          'The app’s own saves no longer raise a spurious “Note changed on disk” message while you are editing; task schedule and priority changes now wait while a note has unsaved edits.',
+          'Exported task checkboxes are now labeled with their item text and shown without bullets.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.9.30',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          // Repeated from 1.9.29: that release shipped Windows-only, so
+          // 1.9.30 is the first release to deliver these new features to
+          // Mac users. See the convention note at the top of this file.
+          'Spreadsheets now behave like a grid: arrow keys move cell to cell, Home and End jump across a row, Page Up and Page Down move by screen, F2 edits, typing starts editing, Enter commits and moves down, Escape cancels, and Shift+arrows selects a range. Ctrl+Page Up and Ctrl+Page Down switch sheets, and the grid announces each cell’s row and column.',
+          'Spreadsheet is now a choice when you create a new note: a blank spreadsheet with one empty sheet, in the notebook you have selected, opening straight into the spreadsheet view.',
+          'Cut, copy, and paste now work for notes, files, links, and whole notebooks in the Notes and Files and Notebooks views — from the context menu or with Ctrl+X, Ctrl+C, and Ctrl+V. Cutting moves, copying duplicates under a new name, and protected items block a move.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'The Mac build ships again: 1.9.29 was Windows-only because its Mac release build failed on an end-to-end test that pressed the Quick Task shortcut, which has no Mac binding by design — the test now opens Quick Task from the command palette.',
+        ],
+      },
     ],
   },
 ];
+
+/**
+ * The sections for one released version, in file order. Returns an empty
+ * list when the version has no entry, so the dialog shows no stale notes
+ * instead of another version's changes.
+ */
+export function getReleaseNotesForVersion(version: string): ReleaseNotesSection[] {
+  return RELEASE_NOTES_BY_VERSION.find((entry) => entry.version === version)?.sections ?? [];
+}
+
+/**
+ * Every entry across all versions, merged by heading in version order.
+ * An item repeated in a later entry (see the re-ship convention above) is
+ * kept only at its first appearance, so the history holds each change once.
+ * Kept for history and for any consumer that needs the full record; the
+ * What's New dialog and the tutorial must use getReleaseNotesForVersion
+ * instead, so they never show older versions' changes.
+ */
+export const RELEASE_NOTES_SECTIONS: ReleaseNotesSection[] = (() => {
+  const merged = new Map<string, string[]>();
+  const seen = new Set<string>();
+  for (const entry of RELEASE_NOTES_BY_VERSION) {
+    for (const section of entry.sections) {
+      const items = merged.get(section.heading) ?? [];
+      for (const item of section.items) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          items.push(item);
+        }
+      }
+      merged.set(section.heading, items);
+    }
+  }
+  return [...merged.entries()].map(([heading, items]) => ({ heading, items }));
+})();
