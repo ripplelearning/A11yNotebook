@@ -6,6 +6,7 @@ import {
   describeSelection,
   isCellInSelection,
   moveActive,
+  moveBlock,
   movePage,
   moveToEdge,
   normalizeSelection,
@@ -104,22 +105,56 @@ describe('selection shape', () => {
   });
 });
 
-describe('accessible names', () => {
-  it('names a plain cell, an empty cell, and a formula cell like the old inputs did', () => {
-    expect(describeCell(0, 0, { text: 'Rent' }, EMPTY_MERGED)).toBe('Row 1, column A, Rent');
-    expect(describeCell(1, 1, { text: '' }, EMPTY_MERGED)).toBe('Row 2, column B, empty');
-    expect(describeCell(2, 1, { text: '1500', formula: 'SUM(B1:B2)' }, EMPTY_MERGED)).toBe(
-      'Row 3, column B, formula, 1500',
-    );
+describe('block jumps', () => {
+  // Row 1: A, B, C filled. Row 2: B, C filled. Row 3: empty. Row 4: A filled. Row 5: empty.
+  const filled = new Set(['0:0', '0:1', '0:2', '1:1', '1:2', '3:0']);
+  const isNonEmpty = (row: number, column: number) => filled.has(`${row}:${column}`);
+
+  it('lands on the end of the current block when the neighbour is filled', () => {
+    expect(moveBlock(selection(0, 0), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 2));
+    expect(moveBlock(selection(1, 1), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(1, 2));
+    expect(moveBlock(selection(0, 2), 'left', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 0));
   });
 
-  it('says how far a merged cell spans', () => {
+  it('lands on the start of the next block past a gap, or the edge when there is none', () => {
+    expect(moveBlock(selection(0, 0), 'down', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(3, 0));
+    expect(moveBlock(selection(0, 2), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 3));
+    expect(moveBlock(selection(3, 0), 'down', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(4, 0));
+    expect(moveBlock(selection(4, 3), 'up', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 3));
+  });
+
+  it('lands on the first filled cell from an empty cell', () => {
+    expect(moveBlock(selection(1, 0), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(1, 1));
+    expect(moveBlock(selection(0, 3), 'left', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 2));
+  });
+
+  it('stays put at the edge and keeps the anchor when extending', () => {
+    expect(moveBlock(selection(0, 3), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, false)).toEqual(selection(0, 3));
+    expect(moveBlock(selection(0, 0), 'right', BOUNDS, EMPTY_MERGED, isNonEmpty, true)).toEqual({
+      anchor: { row: 0, column: 0 },
+      active: { row: 0, column: 2 },
+    });
+  });
+
+  it('steps past a merged anchor instead of landing on a covered cell', () => {
+    const map = buildMergedCellMap(['A1:B1']);
+    const mergedFilled = (row: number, column: number) => row === 0 && (column === 0 || column === 2);
+    expect(moveBlock(selection(0, 0), 'right', BOUNDS, map, mergedFilled, false)).toEqual(selection(0, 2));
+  });
+});
+
+describe('accessible names', () => {
+  it('names a plain cell, an empty cell, and a formula cell value first, then the coordinate', () => {
+    expect(describeCell(0, 0, { text: 'Rent' }, EMPTY_MERGED)).toBe('Rent, A1');
+    expect(describeCell(1, 1, { text: '' }, EMPTY_MERGED)).toBe('empty, B2');
+    expect(describeCell(2, 1, { text: '1500', formula: 'SUM(B1:B2)' }, EMPTY_MERGED)).toBe('1500, B3, formula');
+  });
+
+  it('says how far a merged cell spans, after the coordinate', () => {
     const map = buildMergedCellMap(['A1:B2', 'D1:E1', 'A4:A5']);
-    expect(describeCell(0, 0, { text: 'Title' }, map)).toBe(
-      'Row 1, column A, merged across 2 columns and 2 rows, Title',
-    );
-    expect(describeCell(0, 3, { text: 'Head' }, map)).toBe('Row 1, column D, merged across 2 columns, Head');
-    expect(describeCell(3, 0, { text: 'Notes' }, map)).toBe('Row 4, column A, merged across 2 rows, Notes');
+    expect(describeCell(0, 0, { text: 'Title' }, map)).toBe('Title, A1, merged across 2 columns and 2 rows');
+    expect(describeCell(0, 3, { text: 'Head' }, map)).toBe('Head, D1, merged across 2 columns');
+    expect(describeCell(3, 0, { text: 'Notes' }, map)).toBe('Notes, A4, merged across 2 rows');
   });
 
   it('describes a single cell and a range in plain language', () => {
