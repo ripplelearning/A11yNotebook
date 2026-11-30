@@ -217,7 +217,7 @@ import {
 import TaskPriorityDialog from './features/reminders/TaskPriorityDialog';
 import TaskLinkDialog from './features/reminders/TaskLinkDialog';
 import type { TaskLink, TaskLinkKind } from '../shared/task-links';
-import { dropLinksToMissingTargets, reconcileTaskAutoLinks } from '../shared/task-links';
+import { dropLinksToMissingTargets, isTaskStoragePath, reconcileTaskAutoLinks } from '../shared/task-links';
 import PasteLibraryDialog, { type PasteLibraryChoice } from './features/vault/PasteLibraryDialog';
 import ImportAliusDialog, { type ImportDialogChoice } from './features/vault/ImportAliusDialog';
 import PasteOrphanDialog, { type PasteOrphanResult } from './features/vault/PasteOrphanDialog';
@@ -306,6 +306,9 @@ function isManagedEntry(entry: VaultEntry): boolean {
 }
 
 function notebookForTask(task: VaultTask) {
+  // A task in hidden storage has no notebook folder; the Tasks view
+  // still names the collection it lives in.
+  if (isTaskStoragePath(task.path)) return 'Tasks';
   return task.path.split('/').slice(0, -1).join('/') || 'Root';
 }
 
@@ -2987,13 +2990,14 @@ export default function App() {
   };
 
   /**
-   * Create a task from the unified New Task dialog. The task always
-   * lives in the Tasks notebook, as its own note, and only links to the
-   * item it was associated with — the associated note, file, or link is
-   * never opened for writing, so its content cannot change. A task with
-   * no association just lives in Tasks. Tasks already stored as
-   * checkbox lines in other notes keep working untouched: they are
-   * still parsed from those notes and shown in the Tasks view.
+   * Create a task from the unified New Task dialog. The task lives only
+   * in the Tasks view, as its own note in hidden task storage, and only
+   * links to the item it was associated with — the associated note, file,
+   * or link is never opened for writing, so its content cannot change.
+   * A task with no association just lives in Tasks. No Tasks notebook is
+   * created: tasks must not appear as a folder anywhere. Tasks already
+   * stored as checkbox lines in other notes keep working untouched: they
+   * are still parsed from those notes and shown in the Tasks view.
    */
   const createTask = async (
     text: string,
@@ -3016,13 +3020,7 @@ export default function App() {
     try {
       if (!bridge.createTask) throw new Error('Task creation is unavailable.');
       const beforeIds = new Set(tasks.map((task) => task.id));
-      if (!notebooks.includes('Tasks')) {
-        const updated = await bridge.createNotebook('Tasks');
-        if (!isCurrent()) return;
-        setVault(updated);
-      }
       const created = await bridge.createTask({
-        notebookPath: 'Tasks',
         text,
         due,
         reminder: reminder ? reminder.replace('T', ' ') : '',
@@ -3030,20 +3028,20 @@ export default function App() {
       });
       if (!isCurrent()) return;
       // Exactly one task note is created by the call above, so the new
-      // task is the one under Tasks/ whose id was not there before. No
-      // text match: the parser strips date-like markers from the text.
-      const fresh = created.find((task) => !beforeIds.has(task.id) && task.path.startsWith('Tasks/'));
+      // task is the one whose id was not there before. No text match:
+      // the parser strips date-like markers from the text.
+      const fresh = created.find((task) => !beforeIds.has(task.id));
       if (link && fresh) {
         try {
           await saveTaskLink(fresh, link.kind, link.target);
-          setStatusMessage(`Task created in Tasks and linked to ${link.target}.`);
+          setStatusMessage(`Task created and linked to ${link.target}.`);
         } catch {
           // The task itself is saved; only its link failed, so the
           // list still refreshes and the link can be added by hand.
-          setStatusMessage(`Task created in Tasks. The link to ${link.target} could not be saved.`);
+          setStatusMessage(`Task created. The link to ${link.target} could not be saved.`);
         }
       } else {
-        setStatusMessage('Task created in Tasks.');
+        setStatusMessage('Task created.');
       }
       setTasks(created);
       // The new notebook and task note are on disk; a refresh that

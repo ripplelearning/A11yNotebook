@@ -56,11 +56,11 @@ describe('unified new task dialog', () => {
     expect(options.map((option) => option.textContent)).toEqual(['No association', 'Research/Plan.md']);
   });
 
-  it('says tasks live in the Tasks notebook and never change the associated item', async () => {
+  it('says tasks live in the Tasks view and never change the associated item', async () => {
     const { dialog } = renderDialog();
     expect(
       within(dialog).getByText(
-        'Tasks live in the Tasks notebook and link to the item you associate them with. The associated note, file, or link is never changed.',
+        'Tasks live in the Tasks view and link to the item you associate them with. The associated note, file, or link is never changed.',
       ),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/saved as checkboxes/)).not.toBeInTheDocument();
@@ -77,7 +77,7 @@ describe('unified new task dialog', () => {
       target: 'Research/Plan.md',
     });
     expect(
-      within(dialog).getByText('Task will be saved in the Tasks notebook and linked to Research/Plan.md.'),
+      within(dialog).getByText('Task will be saved in Tasks and linked to Research/Plan.md.'),
     ).toBeInTheDocument();
   });
 
@@ -93,7 +93,7 @@ describe('unified new task dialog', () => {
       target: 'Research/Report.csv',
     });
     expect(
-      within(dialog).getByText('Task will be saved in the Tasks notebook and linked to Research/Report.csv.'),
+      within(dialog).getByText('Task will be saved in Tasks and linked to Research/Report.csv.'),
     ).toBeInTheDocument();
   });
 
@@ -120,7 +120,7 @@ describe('unified new task dialog', () => {
 
   it('creates a task with no association when none is chosen', async () => {
     const { onCreate, dialog } = renderDialog();
-    expect(within(dialog).getByText('Task will be saved in the Tasks notebook with no link.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Task will be saved in Tasks with no link.')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Task description'), { target: { value: 'Just this' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
     expect(onCreate).toHaveBeenCalledWith('Just this', '', 'medium', '', undefined);

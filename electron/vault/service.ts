@@ -9,7 +9,7 @@ import {
   CITATION_SOURCE_TYPES,
   type BibliographyEntry,
 } from '../../src/shared/citations';
-import { cleanTaskLinks, dropMissingStableTaskLinks, migrateTaskLinks, cleanDismissedTaskAutoLinks, type TaskLink } from '../../src/shared/task-links';
+import { cleanTaskLinks, dropMissingStableTaskLinks, migrateTaskLinks, cleanDismissedTaskAutoLinks, TASK_STORAGE_DIR, type TaskLink } from '../../src/shared/task-links';
 import {
   cleanSyncState,
   pruneTombstones,
@@ -240,6 +240,76 @@ export function createVaultService(
     return result;
   }
 
+  /**
+   * A dialog-created task note, as createTask writes it: one checkbox
+   * line carrying a stable id, nothing else. Only that shape migrates;
+   * anything the user wrote into the old Tasks notebook stays put.
+   */
+  function isDialogTaskNote(content: string): boolean {
+    const lines = content.split(/\r?\n/);
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    return (
+      lines.length === 1 &&
+      /^[-*+]\s+\[[ xX]\]\s+\S.*<!--\s*a11y-task-id:[\w-]{8,80}\s*-->$/.test(lines[0])
+    );
+  }
+
+  /**
+   * One-time move of the 1.9.30 Tasks notebook into hidden task
+   * storage. Runs on every library open but only moves files once:
+   * each dialog-created task note is renamed into `.tasks/` (its
+   * bookmarks, reading positions, calendar links, and task links follow
+   * through migrateMoveMetadata), and the Tasks folder is removed when
+   * nothing remains in it. A file that cannot be read or moved stays
+   * where it is — still listed by getTasks — and the open never fails
+   * because of this migration.
+   */
+  async function migrateTasksNotebook(): Promise<void> {
+    let children;
+    try {
+      children = await readdir(await resolveEntry('Tasks'), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    let moved = false;
+    for (const child of children) {
+      if (!child.isFile() || !isNotePath(child.name)) continue;
+      const source = `Tasks/${child.name}`;
+      let content: string;
+      try {
+        content = await readNote(source);
+      } catch {
+        continue;
+      }
+      if (!isDialogTaskNote(content)) continue;
+      let destination = `${TASK_STORAGE_DIR}/${child.name}`;
+      try {
+        await lstat(await resolveEntry(destination, true));
+        destination = `${TASK_STORAGE_DIR}/${child.name.replace(/(\.[^.]+)$/, `-${randomUUID()}$1`)}`;
+        await lstat(await resolveEntry(destination, true));
+        continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') continue;
+      }
+      try {
+        await mkdir(await resolveEntry(TASK_STORAGE_DIR, true), { recursive: true });
+        await rename(await resolveEntry(source), await resolveEntry(destination, true));
+        await migrateMoveMetadata(source, destination);
+        moved = true;
+      } catch {
+        continue;
+      }
+    }
+    if (moved) await refreshSearchIndex().catch(() => undefined);
+    try {
+      const remaining = await readdir(await resolveEntry('Tasks'), { withFileTypes: true });
+      if (remaining.length === 0) await rm(await resolveEntry('Tasks'), { recursive: true, force: true });
+    } catch {
+      // The folder stays when it still holds something, or when its
+      // removal fails: it is harmless and getTasks still lists its tasks.
+    }
+  }
+
   function initialize(): Promise<VaultInfo> {
     if (disposed) return Promise.reject(new Error('This library is closed.'));
     if (initialization) return initialization;
@@ -258,6 +328,7 @@ export function createVaultService(
       });
       await searchIndex.initialize();
       if (onChanged) await startWatcher(onChanged);
+      await migrateTasksNotebook().catch(() => undefined);
       return getVault();
     })().catch(async (error: unknown) => {
       await watcher?.dispose();
@@ -946,7 +1017,7 @@ export function createVaultService(
     origin: Provenance,
     assertCurrent: (() => void) | undefined,
     onCommitted: DocumentCommitted | undefined,
-    options: { deferRefresh: true },
+    options: { deferRefresh: true; hidden?: boolean },
   ): Promise<void>;
   function createDocument(
     relativePath: string,
@@ -954,7 +1025,7 @@ export function createVaultService(
     origin: Provenance,
     assertCurrent?: () => void,
     onCommitted?: DocumentCommitted,
-    options?: { deferRefresh?: false },
+    options?: { deferRefresh?: false; hidden?: boolean },
   ): Promise<VaultInfo>;
   async function createDocument(
     relativePath: string,
@@ -962,10 +1033,13 @@ export function createVaultService(
     origin: Provenance,
     assertCurrent?: () => void,
     onCommitted?: DocumentCommitted,
-    options?: { deferRefresh?: boolean },
+    options?: { deferRefresh?: boolean; hidden?: boolean },
   ): Promise<VaultInfo | void> {
     assertCurrent?.();
-    assertVisibleCreationPath(relativePath);
+    // Hidden storage is the one internal exception to the visible-names
+    // rule: dialog-created task notes live under `.tasks/`, which the
+    // vault scan and search index skip by design.
+    if (!options?.hidden) assertVisibleCreationPath(relativePath);
     const target = await resolveEntry(relativePath, true);
     let pendingManifestEntry: LibraryManifestFile | null = null;
     if (libraryManifest && Buffer.isBuffer(content)) {
@@ -1074,11 +1148,12 @@ export function createVaultService(
     origin: Provenance = 'created',
     assertCurrent?: () => void,
     onCommitted?: (absolute: string, identity: { dev: number | bigint; ino: number | bigint }) => void,
+    options?: { hidden?: boolean },
   ): Promise<VaultInfo> {
     return serializeNoteWrite(async () => {
       assertCurrent?.();
       if (content !== undefined && typeof content !== 'string') throw new Error('Note content must be text.');
-      assertVisibleCreationPath(relativePath);
+      if (!options?.hidden) assertVisibleCreationPath(relativePath);
       const target = await resolveEntry(relativePath, true);
       if (!isNotePath(target)) throw new Error('Notes must use the .md, .html, .htm, or .txt extension.');
       await mkdir(path.dirname(target), { recursive: true });
@@ -1089,7 +1164,7 @@ export function createVaultService(
           : path.extname(target).toLowerCase() === '.txt'
             ? `${path.basename(target, path.extname(target))}\n\n`
             : `# ${path.basename(target, '.md')}\n\n`);
-      return createDocument(relativePath, initialContent, origin, assertCurrent, onCommitted);
+      return createDocument(relativePath, initialContent, origin, assertCurrent, onCommitted, options);
     });
   }
 
@@ -1147,20 +1222,27 @@ export function createVaultService(
     )
       throw new Error('Enter a single-line task of 1 to 1000 characters.');
     assertCurrent();
-    const notebook = notebookPath ? await resolveEntry(notebookPath) : root;
+    // No notebook means hidden task storage, not the library root and
+    // not a visible Tasks notebook: a dialog-created task lives only in
+    // the Tasks view (plus, when the user types one, in their own note).
+    // An explicit notebook — the Quick Task dialog's user-chosen
+    // destination — still gets its own task note, as before.
+    const hidden = !notebookPath;
+    const notebook = hidden ? root : await resolveEntry(notebookPath);
     if (!(await lstat(notebook)).isDirectory()) throw new Error('Choose a notebook folder.');
     // One stable id for the new task, so its links survive later edits
     // to the task note — the same marker dialog-created tasks carry.
     const stableId = randomUUID();
     const content = `- [ ] ${text.trim()}${due ? ` due:${due}` : ''} priority:${priority}${reminder ? ` remind:${reminder}` : ''} <!-- a11y-task-id:${stableId} -->\n`;
-    const baseName = taskNoteBaseName(text.trim()) || `Tasks-${randomUUID()}`;
-    let relative = path.posix.join(notebookPath, `${baseName}.md`);
+    const baseName = taskNoteBaseName(text.trim()) || `Task-${randomUUID()}`;
+    const directory = hidden ? TASK_STORAGE_DIR : notebookPath;
+    let relative = path.posix.join(directory, `${baseName}.md`);
     try {
-      await createNote(relative, content, 'task', assertCurrent);
+      await createNote(relative, content, 'task', assertCurrent, undefined, hidden ? { hidden: true } : undefined);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      relative = path.posix.join(notebookPath, `${baseName}-${randomUUID()}.md`);
-      await createNote(relative, content, 'task', assertCurrent);
+      relative = path.posix.join(directory, `${baseName}-${randomUUID()}.md`);
+      await createNote(relative, content, 'task', assertCurrent, undefined, hidden ? { hidden: true } : undefined);
     }
     assertCurrent();
     const tasks = await getTasks();
@@ -2142,6 +2224,36 @@ export function createVaultService(
     }
   }
 
+  /** Relative paths of the notes in hidden task storage, or [] when there is no storage yet. */
+  async function listTaskStorageNotes(): Promise<string[]> {
+    let children;
+    try {
+      children = await readdir(await resolveEntry(TASK_STORAGE_DIR, true), { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return children
+      .filter((child) => child.isFile() && isNotePath(child.name))
+      .map((child) => `${TASK_STORAGE_DIR}/${child.name}`);
+  }
+
+  /**
+   * Hidden task notes with their contents, for the reminder service:
+   * its note collection walks the vault entries, so without this the
+   * reminders of dialog-created tasks would never fire.
+   */
+  async function getTaskStorageNotes(): Promise<Array<{ path: string; content: string }>> {
+    const notes: Array<{ path: string; content: string }> = [];
+    for (const notePath of await listTaskStorageNotes()) {
+      try {
+        notes.push({ path: notePath, content: await readNote(notePath) });
+      } catch {
+        // One unreadable note must not break reminder collection.
+      }
+    }
+    return notes;
+  }
+
   async function getTasks() {
     const notes: string[] = [];
     const collect = (entries: VaultEntry[]) =>
@@ -2150,6 +2262,9 @@ export function createVaultService(
         if (entry.children) collect(entry.children);
       });
     collect((await getVault()).entries);
+    // Hidden task storage is outside the vault entries: its notes are
+    // listed here so the Tasks view still shows them.
+    notes.push(...(await listTaskStorageNotes()));
     const taskGroups = await Promise.all(
       notes.map(async (notePath) => {
         // One unreadable note (a cloud placeholder, a corrupt file)
@@ -2687,6 +2802,7 @@ export function createVaultService(
     moveEntry,
     migrateMoveMetadata,
     getTasks,
+    getTaskStorageNotes,
     toggleTask,
     setHtmlTaskDueDate,
     setHtmlTaskSchedule,

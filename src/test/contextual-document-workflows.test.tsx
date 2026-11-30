@@ -416,7 +416,7 @@ describe('contextual shell document workflows', () => {
     await waitFor(() => expect(bridge.vault.createNote).toHaveBeenCalledWith('Research/Next.md'));
   });
 
-  it('creates the task in the Tasks notebook and links it to the associated note', async () => {
+  it('creates the task in Tasks and links it to the associated note', async () => {
     const { bridge } = setup();
     await screen.findByRole('heading', { name: 'Study' });
     const saveTaskLinks = wireTaskMocks(bridge);
@@ -429,11 +429,10 @@ describe('contextual shell document workflows', () => {
     fireEvent.change(within(dialog).getByLabelText('Due date, MM/DD/YYYY'), { target: { value: '11/01/2026' } });
     fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: 'high' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
-    // The task is a new note in the Tasks notebook, never a line written
-    // into the associated note — so the note's content is untouched.
+    // The task is a new note in hidden task storage, never a line
+    // written into the associated note — so the note's content is untouched.
     await waitFor(() =>
       expect(bridge.vault.createTask).toHaveBeenCalledWith({
-        notebookPath: 'Tasks',
         text: 'Prepare <review>',
         due: '2026-11-01',
         reminder: '',
@@ -445,7 +444,7 @@ describe('contextual shell document workflows', () => {
         expect.objectContaining({
           kind: 'note',
           target: 'Research/Plan.md',
-          taskPath: 'Tasks/Prepare <review>.md',
+          taskPath: '.tasks/Prepare <review>.md',
         }),
       ]),
     );
@@ -538,7 +537,7 @@ describe('contextual shell document workflows', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(bridge.vault.saveNote).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Status bar')).toHaveTextContent(
-      'Task created in Tasks and linked to Research/Plan.md.',
+      'Task created and linked to Research/Plan.md.',
     );
   });
 
@@ -1064,7 +1063,6 @@ describe('contextual shell document workflows', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
     await waitFor(() =>
       expect(bridge.vault.createTask).toHaveBeenCalledWith({
-        notebookPath: 'Tasks',
         text: 'Review the plan',
         due: '',
         reminder: '',
@@ -1103,18 +1101,18 @@ describe('contextual shell document workflows', () => {
     fireEvent.contextMenu(screen.getByRole('gridcell', { name: 'Report.pdf' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Create task' }));
     const dialog = await screen.findByRole('dialog', { name: 'New task' });
-    // The task lives in the Tasks notebook; the file becomes its link.
+    // The task lives in Tasks; the file becomes its link.
     await waitFor(() =>
       expect(within(dialog).getByLabelText('Associate with')).toHaveValue('Research/Report.pdf'),
     );
     expect(
-      within(dialog).getByText('Task will be saved in the Tasks notebook and linked to Research/Report.pdf.'),
+      within(dialog).getByText('Task will be saved in Tasks and linked to Research/Report.pdf.'),
     ).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Task description'), { target: { value: 'Check the report' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
     await waitFor(() =>
       expect(saveTaskLinks).toHaveBeenCalledWith([
-        expect.objectContaining({ kind: 'file', target: 'Research/Report.pdf', taskPath: 'Tasks/Check the report.md' }),
+        expect.objectContaining({ kind: 'file', target: 'Research/Report.pdf', taskPath: '.tasks/Check the report.md' }),
       ]),
     );
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument());
@@ -1151,7 +1149,7 @@ describe('contextual shell document workflows', () => {
       expect(within(dialog).getByLabelText('Associate with')).toHaveValue('Research/Example.url'),
     );
     expect(
-      within(dialog).getByText('Task will be saved in the Tasks notebook and linked to Research/Example.url.'),
+      within(dialog).getByText('Task will be saved in Tasks and linked to Research/Example.url.'),
     ).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Task description'), { target: { value: 'Visit the example' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
@@ -1160,7 +1158,7 @@ describe('contextual shell document workflows', () => {
         expect.objectContaining({
           kind: 'file',
           target: 'Research/Example.url',
-          taskPath: 'Tasks/Visit the example.md',
+          taskPath: '.tasks/Visit the example.md',
         }),
       ]),
     );
@@ -1181,7 +1179,7 @@ describe('contextual shell document workflows', () => {
  */
 function wireTaskMocks(bridge: ReturnType<typeof setup>['bridge']) {
   const mocks = bridge.vault as unknown as Record<string, ReturnType<typeof vi.fn>>;
-  // Created task notes live under the Tasks notebook, one note per task,
+  // Created task notes live in hidden task storage, one note per task,
   // with a stable id — the same shape the service creates on disk.
   const created: VaultTask[] = [];
   mocks.createTask = vi.fn(
@@ -1193,9 +1191,9 @@ function wireTaskMocks(bridge: ReturnType<typeof setup>['bridge']) {
       priority?: string;
     }): Promise<VaultTask[]> => {
       const task: VaultTask = {
-        id: `Tasks/${input.text}.md#test-task-id`,
+        id: `.tasks/${input.text}.md#test-task-id`,
         taskId: 'test-task-id',
-        path: `Tasks/${input.text}.md`,
+        path: `.tasks/${input.text}.md`,
         line: 1,
         text: input.text,
         complete: false,

@@ -19,8 +19,9 @@ import {
  * grid, with a note, link, or file selected, the context menu had no
  * Create Task option at all — the new-task command was general-only.
  * The menu item now opens the New task dialog with the selected item
- * linked to the task: the task lives in the Tasks notebook and only
- * links to the selected item, which is never changed.
+ * linked to the task: the task lives in Tasks — hidden storage,
+ * never a notebook — and only links to the selected item, which is
+ * never changed.
  *
  * A `.url` file on disk is picked up by the library scan as a link entry
  * (kind 'link'), and a `.csv` as an attachment, so seeding them is
@@ -130,8 +131,8 @@ test('creating a task associated with a note never changes the note: the task li
     // The associated note is never written to: its bytes are identical
     // before and after the task was created.
     expect(readFileSync(notePath)).toEqual(before);
-    // The task itself lives in the Tasks notebook, as its own note.
-    const taskNote = path.join(paths.libraryDir, 'Tasks', 'Review the guide without touching it.md');
+    // The task itself lives in hidden task storage, as its own note.
+    const taskNote = path.join(paths.libraryDir, '.tasks', 'Review the guide without touching it.md');
     expect(readFileSync(taskNote, 'utf8')).toContain('- [ ] Review the guide without touching it');
     // The Tasks view shows the task with a link to the associated note,
     // and activating that link opens the note.
@@ -148,10 +149,10 @@ test('the context menu on a file offers Create task and links the created task t
   const { app, page, paths } = await launchGridApp();
   try {
     const dialog = await openCreateTask(page, 'Report.csv');
-    // The task lives in the Tasks notebook; the file becomes its link.
+    // The task lives in Tasks; the file becomes its link.
     await expect(dialog.getByLabel('Associate with')).toHaveValue('Archive/Report.csv', { timeout: 10000 });
     await expect(
-      dialog.getByText('Task will be saved in the Tasks notebook and linked to Archive/Report.csv.'),
+      dialog.getByText('Task will be saved in Tasks and linked to Archive/Report.csv.'),
     ).toBeVisible({ timeout: 10000 });
     await dialog.getByLabel('Task description').fill('Check the report');
     await dialog.getByRole('button', { name: 'Create task' }).click();
@@ -171,7 +172,7 @@ test('the context menu on a link offers Create task and links the created task t
     const dialog = await openCreateTask(page, 'Example.url');
     await expect(dialog.getByLabel('Associate with')).toHaveValue('Archive/Example.url', { timeout: 10000 });
     await expect(
-      dialog.getByText('Task will be saved in the Tasks notebook and linked to Archive/Example.url.'),
+      dialog.getByText('Task will be saved in Tasks and linked to Archive/Example.url.'),
     ).toBeVisible({ timeout: 10000 });
     await dialog.getByLabel('Task description').fill('Visit the example');
     await dialog.getByRole('button', { name: 'Create task' }).click();
@@ -222,7 +223,7 @@ test('choosing a file in the Associate with dropdown links the task to it', asyn
     await expect(dialog.getByLabel('Associate with')).toHaveValue('Archive/Guide.md', { timeout: 10000 });
     await dialog.getByLabel('Associate with').selectOption('Archive/Report.csv');
     await expect(
-      dialog.getByText('Task will be saved in the Tasks notebook and linked to Archive/Report.csv.'),
+      dialog.getByText('Task will be saved in Tasks and linked to Archive/Report.csv.'),
     ).toBeVisible({ timeout: 5000 });
     await dialog.getByLabel('Task description').fill('Check the report from the dropdown');
     await dialog.getByRole('button', { name: 'Create task' }).click();
@@ -245,7 +246,7 @@ test('choosing a notebook in the Associate with dropdown links the task to it', 
     await expect(dialog.getByLabel('Associate with')).toHaveValue('Archive/Guide.md', { timeout: 10000 });
     await dialog.getByLabel('Associate with').selectOption('Archive');
     await expect(
-      dialog.getByText('Task will be saved in the Tasks notebook and linked to Archive.'),
+      dialog.getByText('Task will be saved in Tasks and linked to Archive.'),
     ).toBeVisible({ timeout: 5000 });
     await dialog.getByLabel('Task description').fill('Review the whole notebook');
     await dialog.getByRole('button', { name: 'Create task' }).click();
