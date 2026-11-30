@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
-import type { SpreadsheetWorkbook } from '../shared/spreadsheet';
+import { blankSpreadsheetWorkbook, type SpreadsheetWorkbook } from '../shared/spreadsheet';
 
 const workbook: SpreadsheetWorkbook = {
   sourceFormat: 'xlsx',
@@ -263,5 +263,116 @@ describe('spreadsheet sheet API with one sheet', () => {
     await screen.findByLabelText('Row 1, column A, x');
     expect(sheetRef.current?.nextSheet()).toBe(true);
     expect(announce).toHaveBeenCalledWith('This workbook has only one sheet.');
+  });
+});
+
+describe('blank spreadsheet note', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderBlank(path = 'Sheets/Blank.a11ysheet') {
+    vi.stubGlobal('a11yNotebook', {
+      vault: {
+        readSpreadsheet: vi.fn(async () => blankSpreadsheetWorkbook()),
+        saveSpreadsheet: vi.fn(async () => undefined),
+        saveSpreadsheetAsXlsx: vi.fn(async () => 'Blank.xlsx'),
+      },
+    });
+    const announce = vi.fn();
+    render(
+      <AttachmentView
+        preview={{ path, kind: '.a11ysheet', text: '' }}
+        alt=""
+        onSaveAlt={vi.fn()}
+        onExternal={vi.fn()}
+        announce={announce}
+        onSpreadsheetFileCreated={vi.fn()}
+      />,
+    );
+    return { announce };
+  }
+
+  it('routes a .a11ysheet preview to the spreadsheet view', async () => {
+    vi.stubGlobal('a11yNotebook', {
+      vault: {
+        readSpreadsheet: vi.fn(async () => structuredClone(workbook)),
+        saveSpreadsheet: vi.fn(async () => undefined),
+        saveSpreadsheetAsXlsx: vi.fn(async () => 'Budget.xlsx'),
+      },
+    });
+    render(
+      <AttachmentView
+        preview={{ path: 'Sheets/Budget.a11ysheet', kind: '.a11ysheet', text: '' }}
+        alt=""
+        onSaveAlt={vi.fn()}
+        onExternal={vi.fn()}
+        announce={vi.fn()}
+        onSpreadsheetFileCreated={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole('grid', { name: 'Budget — 3 rows' })).toBeInTheDocument();
+  });
+
+  it('moves focus to the first cell when a spreadsheet opens', async () => {
+    stubVault();
+    renderSheet();
+    await screen.findByRole('grid', { name: 'Budget — 3 rows' });
+    expect(screen.getByLabelText('Row 1, column A, Rent')).toHaveFocus();
+  });
+
+  it('opens a blank sheet as 50 rows by 50 columns with focus on the first cell', async () => {
+    renderBlank();
+    const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });
+    expect(within(grid).getByRole('columnheader', { name: 'AX' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Row 50, column AX, empty')).toBeInTheDocument();
+    expect(screen.getByLabelText('Row 1, column A, empty')).toHaveFocus();
+  });
+
+  it('Tab in the last column adds a column and moves into it', async () => {
+    renderBlank();
+    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 50, column AY, empty');
+    expect(screen.getByRole('columnheader', { name: 'AY' })).toBeInTheDocument();
+  });
+
+  it('Enter in the last row adds a row and moves down into it', async () => {
+    renderBlank();
+    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Enter' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 51, column AX, empty');
+    expect(await screen.findByRole('grid', { name: 'Sheet1 — 51 rows' })).toBeInTheDocument();
+  });
+
+  it('Tab and Enter grow the sheet from the cell editor too', async () => {
+    renderBlank();
+    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    last.focus();
+    fireEvent.keyDown(last, { key: 'F2' });
+    const editor = screen.getByRole('textbox', { name: 'Row 50, column AX, empty' });
+    fireEvent.change(editor, { target: { value: '99' } });
+    fireEvent.keyDown(editor, { key: 'Tab' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 50, column AY, empty');
+    expect(screen.getByLabelText('Row 50, column AX, 99')).toBeInTheDocument();
+
+    const newLast = screen.getByLabelText('Row 50, column AY, empty');
+    newLast.focus();
+    fireEvent.keyDown(newLast, { key: 'F2' });
+    const secondEditor = screen.getByRole('textbox', { name: 'Row 50, column AY, empty' });
+    fireEvent.change(secondEditor, { target: { value: '7' } });
+    fireEvent.keyDown(secondEditor, { key: 'Enter' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 51, column AY, empty');
+    expect(screen.getByLabelText('Row 50, column AY, 7')).toBeInTheDocument();
+  });
+
+  it('End reaches the last displayed column while Ctrl+End reaches the last used cell', async () => {
+    renderBlank();
+    const a1 = await screen.findByLabelText('Row 1, column A, empty');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'End' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 1, column AX, empty');
+    fireEvent.keyDown(activeCell(), { key: 'End', ctrlKey: true });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Row 1, column A, empty');
   });
 });

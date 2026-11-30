@@ -437,8 +437,7 @@ describe('accessible details view', () => {
     expect(within(grid).queryByRole('gridcell', { name: 'Web page' })).not.toBeInTheDocument();
   });
 
-  it('sorts by Type with the same header interaction as sorting by Name', () => {
-    const typedItems: VaultEntry[] = [
+  it('sorts by Type with the same header interaction as sorting by Name', () => {    const typedItems: VaultEntry[] = [
       { name: 'Zed.md', path: 'Research/Zed.md', kind: 'note' },
       { name: 'Page.webpage.html', path: 'Research/Page.webpage.html', kind: 'webpage' },
       { name: 'Data.csv', path: 'Research/Data.csv', kind: 'attachment' },
@@ -467,6 +466,71 @@ describe('accessible details view', () => {
     fireEvent.keyDown(typeColumn, { key: 'Enter' });
     expect(within(grid).getByRole('columnheader', { name: 'Type' })).toHaveAttribute('aria-sort', 'ascending');
     expect(rowNames()).toEqual(['Data.csv', 'Zed.md', 'Page.webpage.html']);
+  });
+
+  it('shows a Date Created column to the right of Type with MM/DD/YYYY dates and sorts by it', () => {
+    // Noon UTC, so the local date is the same day in every timezone the
+    // app runs in.
+    const datedItems: VaultEntry[] = [
+      { name: 'Newer.md', path: 'Research/Newer.md', kind: 'note', createdMs: Date.UTC(2026, 10, 30, 12, 0, 0) },
+      { name: 'Older.md', path: 'Research/Older.md', kind: 'note', createdMs: Date.UTC(2026, 10, 28, 12, 0, 0) },
+      { name: 'Unknown.md', path: 'Research/Unknown.md', kind: 'note' },
+    ];
+    renderDetails({ items: datedItems, columns: ['name', 'kind', 'created'] });
+    const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    expect(within(grid).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Name',
+      'Type',
+      'Date Created',
+    ]);
+    expect(within(grid).getByRole('gridcell', { name: '11/30/2026' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: '11/28/2026' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: 'Unknown' })).toBeInTheDocument();
+    const rowNames = () =>
+      within(grid)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('gridcell')[0].textContent);
+    // Default sort is by Name.
+    expect(rowNames()).toEqual(['Newer.md', 'Older.md', 'Unknown.md']);
+    const createdHeader = within(grid).getByRole('button', { name: 'Date Created' });
+    createdHeader.focus();
+    fireEvent.click(createdHeader);
+    expect(within(grid).getByRole('columnheader', { name: 'Date Created' })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    expect(rowNames()).toEqual(['Older.md', 'Newer.md', 'Unknown.md']);
+    fireEvent.click(createdHeader);
+    expect(within(grid).getByRole('columnheader', { name: 'Date Created' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    expect(rowNames()).toEqual(['Unknown.md', 'Newer.md', 'Older.md']);
+  });
+
+  it('shows the Date Created column in the Notes and Files grid', () => {
+    const entries: VaultEntry[] = [
+      {
+        name: 'Research',
+        path: 'Research',
+        kind: 'notebook',
+        children: [{ name: 'Idea.md', path: 'Research/Idea.md', kind: 'note', createdMs: Date.UTC(2026, 10, 30, 12, 0, 0) }],
+      },
+    ];
+    render(
+      <NotesFilesScreen
+        entries={entries}
+        hasLibrary
+        notebookPath="Research"
+        selectedPath={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+    const grid = screen.getByRole('grid', { name: 'Notes and files' });
+    expect(within(grid).getByRole('columnheader', { name: 'Date Created' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: '11/30/2026' })).toBeInTheDocument();
   });
 
   it('shows nothing in notes and files until a notebook is selected (notebook silo)', () => {

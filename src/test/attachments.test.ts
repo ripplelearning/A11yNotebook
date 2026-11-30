@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { protocolPath } from '../../electron/vault/attachments';
-import { imageUrl, parseCsv } from '../shared/attachments';
+import { attachmentTypeLabel, imageUrl, parseCsv } from '../shared/attachments';
 
 describe('attachment boundary and CSV', () => {
+  it('labels a native spreadsheet note as Spreadsheet and a real Excel file as Excel spreadsheet', () => {
+    expect(attachmentTypeLabel('Research/Budget.a11ysheet')).toBe('Spreadsheet');
+    expect(attachmentTypeLabel('Research/Budget.xlsx')).toBe('Excel spreadsheet');
+    expect(attachmentTypeLabel('Research/Data.ods')).toBe('Spreadsheet');
+  });
   it('round trips encoded filenames', () => {
     expect(protocolPath(imageUrl('Photos/Photo #1.png'))).toBe('Photos/Photo #1.png');
   });
