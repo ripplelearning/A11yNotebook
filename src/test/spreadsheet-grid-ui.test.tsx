@@ -330,7 +330,7 @@ describe('blank spreadsheet note', () => {
   it('Tab in the last column adds a column and moves into it', async () => {
     renderBlank();
     const last = await screen.findByLabelText('Row 50, column AX, empty');
-    last.focus();
+    fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Tab' });
     expect(activeCell()).toHaveAttribute('aria-label', 'Row 50, column AY, empty');
     expect(screen.getByRole('columnheader', { name: 'AY' })).toBeInTheDocument();
@@ -339,7 +339,7 @@ describe('blank spreadsheet note', () => {
   it('Enter in the last row adds a row and moves down into it', async () => {
     renderBlank();
     const last = await screen.findByLabelText('Row 50, column AX, empty');
-    last.focus();
+    fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Enter' });
     expect(activeCell()).toHaveAttribute('aria-label', 'Row 51, column AX, empty');
     expect(await screen.findByRole('grid', { name: 'Sheet1 — 51 rows' })).toBeInTheDocument();
@@ -348,7 +348,7 @@ describe('blank spreadsheet note', () => {
   it('Tab and Enter grow the sheet from the cell editor too', async () => {
     renderBlank();
     const last = await screen.findByLabelText('Row 50, column AX, empty');
-    last.focus();
+    fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Row 50, column AX, empty' });
     fireEvent.change(editor, { target: { value: '99' } });
@@ -357,7 +357,7 @@ describe('blank spreadsheet note', () => {
     expect(screen.getByLabelText('Row 50, column AX, 99')).toBeInTheDocument();
 
     const newLast = screen.getByLabelText('Row 50, column AY, empty');
-    newLast.focus();
+    fireEvent.click(newLast);
     fireEvent.keyDown(newLast, { key: 'F2' });
     const secondEditor = screen.getByRole('textbox', { name: 'Row 50, column AY, empty' });
     fireEvent.change(secondEditor, { target: { value: '7' } });
