@@ -157,7 +157,7 @@ import type { PdfBookmarkApi } from './features/previews/DocumentReader';
 import type { SpreadsheetSheetApi } from './features/previews/SpreadsheetView';
 import type { AttachmentPreview } from '../shared/attachments';
 import { AudioRecorder, type FinishedRecording } from './features/audio/recorder';
-import { LocalTranscriber } from './features/audio/transcription';
+import { LocalTranscriber, type ModelDownloadProgress } from './features/audio/transcription';
 import { TranscriptionModelDialog } from './features/audio/TranscriptionModelDialog';
 import { DictationMicBlockedDialog } from './features/audio/DictationMicBlockedDialog';
 import {
@@ -7156,6 +7156,26 @@ export default function App() {
   const errorDetail = (error: unknown): string =>
     error instanceof Error && error.message ? error.message : '';
 
+  /**
+   * Announce model-download progress at quarter milestones, through
+   * the status live region, so a screen reader user can tell whether
+   * the download is moving. The library reports progress per file,
+   * not for the whole download, and a new file starts back at 0% —
+   * so only the highest fraction seen so far counts, and each
+   * milestone is announced once. Reset before each download starts.
+   * Completion needs no separate announcement: the download is
+   * followed at once by "Transcribing your dictation", and a failure
+   * opens the announced failure dialog instead.
+   */
+  const downloadProgressAnnouncedRef = useRef(0);
+  const announceDownloadProgress = (progress: ModelDownloadProgress) => {
+    const milestone = Math.floor(progress.fraction * 4) / 4;
+    if (milestone > downloadProgressAnnouncedRef.current && milestone < 1) {
+      downloadProgressAnnouncedRef.current = milestone;
+      setStatusMessage(`Downloading the transcription model: ${Math.round(milestone * 100)}% complete.`);
+    }
+  };
+
   const transcribeRecording = async (
     recording: FinishedRecording,
     modelId: TranscriptionModelOption['id'],
@@ -7170,12 +7190,17 @@ export default function App() {
     const model = TRANSCRIPTION_MODELS.find((option) => option.id === modelId);
     if (transcriber.loadedModelId !== model?.modelId) {
       setStatusMessage('Downloading the transcription model. This happens once.');
+      downloadProgressAnnouncedRef.current = 0;
       try {
-        await transcriber.ensureModel(modelId);
+        await transcriber.ensureModel(modelId, announceDownloadProgress);
       } catch (error) {
         // The download failed, but the words are not lost: keep the
         // recording, and the dialog offers Retry transcription, which
-        // re-runs the download without speaking again.
+        // re-runs the download without speaking again. The in-session
+        // confirmation is revoked too: a choice whose model failed to
+        // download must ask again on the next dictation, with the
+        // notice, instead of trusting a model that is not there.
+        transcriptionModelConfirmedRef.current = null;
         dictationFailedRecordingRef.current = { recording, modelId, noteId };
         setDictationTranscribeFailed({ kind: 'download', detail: errorDetail(error) });
         return;
@@ -7552,11 +7577,15 @@ export default function App() {
       const bytes = new Uint8Array(data);
       const blob = new Blob([bytes.buffer], { type: audioMimeType(audioPath) || 'audio/webm' });
       try {
-        await transcriber.ensureModel(modelId);
+        downloadProgressAnnouncedRef.current = 0;
+        await transcriber.ensureModel(modelId, announceDownloadProgress);
       } catch {
         // The audio file is still there, so the way back is simply to
         // transcribe it again; name the download failure instead of
-        // the generic line.
+        // the generic line. The in-session confirmation is revoked
+        // too, so the next dictation asks again with the notice
+        // instead of trusting a model that is not there.
+        transcriptionModelConfirmedRef.current = null;
         setStatusMessage(
           'The transcription model could not be downloaded. Check that this computer is online, then try transcribing again.',
         );
@@ -9910,15 +9939,13 @@ export default function App() {
           onClose={closeDialog}
           onSave={async (value) => {
             if (await persistSettings((prev) => ({ ...prev, ...value }))) {
-              // A model changed in Settings is confirmed in this
-              // session too, so the next dictation trusts it without
-              // asking again (see transcriptionModelConfirmedRef).
-              if (
-                value.transcriptionModel !== undefined &&
-                value.transcriptionModel !== settings.transcriptionModel
-              ) {
-                transcriptionModelConfirmedRef.current = value.transcriptionModel;
-              }
+              // A model picked in Settings is deliberately NOT
+              // confirmed in this session: its files have still never
+              // downloaded, so the next dictation re-opens the chooser
+              // with the notice instead of dictating with no model.
+              // Only a choice made in the chooser itself counts
+              // against the re-ask (see transcriptionModelConfirmedRef
+              // in toggleDictation and chooseTranscriptionModel).
               setStatusMessage('Settings saved.');
             }
           }}

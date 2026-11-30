@@ -26,6 +26,27 @@ describe('LocalTranscriber', () => {
     expect(createPipeline.mock.calls[0][2].device).toBe('webgpu');
   });
 
+  it('reports per-file download progress with the file name', async () => {
+    // The app announces download milestones from this report, so the
+    // file name must travel with the fraction: without it the app
+    // cannot tell one file's 50% from the next file starting over.
+    const createPipeline = vi.fn<TranscriptionDeps['createPipeline']>(
+      async (_task, _model, options) => {
+        options.progress_callback?.({ status: 'progress', file: 'config.json', progress: 100 });
+        options.progress_callback?.({ status: 'done', file: 'config.json' });
+        options.progress_callback?.({ status: 'progress', file: 'onnx/encoder_model.onnx', progress: 50 });
+        const transcribe: Transcriber = async () => ({ text: 'hi' });
+        return transcribe;
+      },
+    );
+    const { engine } = makeEngine({ createPipeline });
+    const progress = vi.fn();
+    await engine.ensureModel('smaller', progress);
+    expect(progress).toHaveBeenCalledWith({ fraction: 1, file: 'config.json' });
+    expect(progress).toHaveBeenCalledWith({ fraction: 0.5, file: 'onnx/encoder_model.onnx' });
+    expect(progress).toHaveBeenCalledWith({ fraction: 1, file: 'config.json' });
+  });
+
   it('loads the larger model when asked', async () => {
     const { engine } = makeEngine();
     await engine.ensureModel('larger');

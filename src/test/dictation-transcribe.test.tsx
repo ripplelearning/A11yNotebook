@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../renderer/App';
 import type { NotebookBridge } from '../shared/bridge';
@@ -36,13 +36,19 @@ import { vaultExtensions } from './vault-extensions';
 const transcriberMocks = vi.hoisted(() => ({
   ensureModel: vi.fn<(optionId: string) => Promise<void>>(async () => {}),
   transcribe: vi.fn<(blob: Blob, optionId: string) => Promise<string>>(async () => 'Hello world.'),
+  /** Progress reports the fake engine emits before the load resolves. */
+  progressEvents: [] as { fraction: number; file?: string }[],
 }));
 
 vi.mock('../renderer/features/audio/transcription', () => {
   class FakeLocalTranscriber {
     loadedModelId: string | null = null;
     status = 'idle';
-    async ensureModel(optionId: string): Promise<void> {
+    async ensureModel(
+      optionId: string,
+      onProgress?: (progress: { fraction: number; file?: string }) => void,
+    ): Promise<void> {
+      for (const event of transcriberMocks.progressEvents) onProgress?.(event);
       await transcriberMocks.ensureModel(optionId);
       this.loadedModelId =
         optionId === 'smaller' ? 'onnx-community/whisper-base' : 'onnx-community/whisper-small';
@@ -110,6 +116,7 @@ function installBridge(
   settingsOverride: Partial<NotebookSettings> = {},
   entries: { name: string; content: string }[] = [{ name: 'Idea.md', content: NOTE_CONTENT }],
 ) {
+  let listener: ((command: MenuCommand) => void) | undefined;
   const vault: VaultInfo = {
     name: 'Study',
     path: '/study',
@@ -148,8 +155,9 @@ function installBridge(
     },
     setShortcutCaptureActive: vi.fn(),
     onMenuCommand: (callback: (command: MenuCommand) => void) => {
+      listener = callback;
       return () => {
-        void callback;
+        listener = undefined;
       };
     },
   };
@@ -160,7 +168,16 @@ function installBridge(
     configurable: true,
   });
   vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
-  return { getUserMedia, saveSettings };
+  return { getUserMedia, saveSettings, menu: (command: MenuCommand) => act(() => listener?.(command)) };
+}
+
+async function openSettingsViaPalette(menu: (command: MenuCommand) => void) {
+  menu('command-search');
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+  const search = within(palette).getByRole('searchbox', { name: 'Search Command Palette' });
+  fireEvent.change(search, { target: { value: 'settings' } });
+  fireEvent.click(within(palette).getByRole('button', { name: 'Settings' }));
+  return screen.findByRole('dialog', { name: 'Settings' });
 }
 
 beforeEach(() => {
@@ -168,6 +185,7 @@ beforeEach(() => {
   transcriberMocks.ensureModel.mockImplementation(async () => {});
   transcriberMocks.transcribe.mockReset();
   transcriberMocks.transcribe.mockImplementation(async () => 'Hello world.');
+  transcriberMocks.progressEvents = [];
 });
 
 afterEach(() => {
@@ -449,5 +467,84 @@ describe('dictation transcription', () => {
     fireEvent.click(await screen.findByRole('treeitem', { name: /Other\.md/ }));
     await screen.findByRole('heading', { name: 'Other', level: 2 });
     expect(screen.queryByText(/Hello world\./)).not.toBeInTheDocument();
+  });
+
+  it('announces download progress at milestones while the model downloads', async () => {
+    // Tristen's 1.9.30 verdict: no accessible updates on download
+    // progress, so she could not tell whether the larger model had
+    // finished downloading. The status live region must announce
+    // quarter milestones as the download proceeds.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia, {
+      transcriptionModel: 'smaller',
+      transcriptionModelsDownloaded: ['smaller'],
+    });
+    let resolveLoad!: () => void;
+    const loadGate = new Promise<void>((resolve) => {
+      resolveLoad = resolve;
+    });
+    transcriberMocks.progressEvents = [{ fraction: 0.3 }, { fraction: 0.6 }];
+    transcriberMocks.ensureModel.mockImplementationOnce(() => loadGate);
+    render(<App />);
+    await openNoteInEditMode();
+    await startDictation();
+
+    await stopDictation();
+    await expectStatus('Downloading the transcription model: 50% complete.');
+    resolveLoad();
+    await expectStatus('Dictation inserted.');
+  });
+
+  it('asks for the model again after a download failure, instead of trusting the failed choice', async () => {
+    // The 1.9.30 retry loop: the model was chosen in the chooser,
+    // the download failed (CSP), and every later dictation in the
+    // session went straight to recording without asking again — the
+    // in-session confirmation was never revoked by the failure.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia);
+    transcriberMocks.ensureModel.mockRejectedValueOnce(new Error('Failed to fetch'));
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Download model' }));
+    await expectStatus('Dictating. Press Ctrl+Alt+D again to stop, or F9 to turn the microphone off.');
+
+    await stopDictation();
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'The transcription model could not be downloaded',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard recording' }));
+    await expectStatus('Recording discarded.');
+
+    // Dictating again re-opens the chooser with the notice that the
+    // saved choice never downloaded, instead of recording with no model.
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const reAsk = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    expect(within(reAsk).getByText(/has not downloaded yet/)).toBeInTheDocument();
+  });
+
+  it('asks on first dictation when the model was picked in Settings, not the chooser', async () => {
+    // Tristen's 1.9.30 verdict: first-time dictation did not ask which
+    // model to use. A model changed in Settings used to count as
+    // confirmed in the session, so dictation trusted a choice whose
+    // files never downloaded. Picking it in Settings must not skip
+    // the chooser: the first dictation re-asks, with the notice.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    const { menu } = installBridge(getUserMedia);
+    render(<App />);
+    await openNoteInEditMode();
+
+    const settingsDialog = await openSettingsViaPalette(menu);
+    fireEvent.click(
+      within(settingsDialog).getByRole('radio', { name: /Larger model/ }),
+    );
+    fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Save settings' }));
+    await expectStatus('Settings saved.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    expect(within(chooser).getByText(/has not downloaded yet/)).toBeInTheDocument();
   });
 });
