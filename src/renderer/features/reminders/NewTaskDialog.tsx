@@ -12,12 +12,12 @@ import type { TaskLinkKind } from '../../../shared/task-links';
  * grid context menu's Create task — opens this component through the
  * same opener, with the same fields and the same behavior.
  *
- * A task always lives in the Tasks notebook, as its own note, and only
- * links to the item it is associated with. Associating a task never
- * changes the associated note, file, or link. The Associate with
- * dropdown lists everything a task can be linked to: notes, files,
- * saved web links, and notebooks — or no association at all. Templates
- * are not notes, so they never appear here.
+ * A task always lives in Tasks — shown only in the Tasks view, never
+ * as a notebook — and only links to the item it is associated with.
+ * Associating a task never changes the associated note, file, or link.
+ * The Associate with dropdown lists everything a task can be linked
+ * to: notes, files, saved web links, and notebooks — or no association
+ * at all. Templates are not notes, so they never appear here.
  */
 export type TaskAssociationKind = 'note' | 'file' | 'link' | 'notebook';
 
@@ -60,8 +60,8 @@ function resolveSelection(
   options: TaskAssociationOption[],
   initialOption?: TaskAssociationOption,
 ): TaskAssociationOption | undefined {
-  // No initial option means no association: the task just lives in the
-  // Tasks notebook. A note is never picked for the user.
+  // No initial option means no association: the task just lives in
+  // Tasks. A note is never picked for the user.
   if (
     initialOption &&
     options.some((option) => option.kind === initialOption.kind && option.path === initialOption.path)
@@ -112,8 +112,8 @@ export default function NewTaskDialog({
     });
   }, [visibleOptions, initialOption]);
   // Every association is a link to the picked item — including a note.
-  // The task itself always lives in the Tasks notebook, so no
-  // association ever writes into the picked item.
+  // The task itself always lives in Tasks, so no association ever
+  // writes into the picked item.
   const link: TaskAssociationLink | undefined = selection
     ? {
         kind: selection.kind === 'note' ? 'note' : selection.kind === 'notebook' ? 'notebook' : 'file',
@@ -164,7 +164,7 @@ export default function NewTaskDialog({
         }}
       >
         <p>
-          Tasks live in the Tasks notebook and link to the item you associate them with. The associated note, file, or
+          Tasks live in the Tasks view and link to the item you associate them with. The associated note, file, or
           link is never changed.
         </p>
         <label>
@@ -192,8 +192,8 @@ export default function NewTaskDialog({
         </label>
         <p>
           {selection
-            ? `Task will be saved in the Tasks notebook and linked to ${selection.path}.`
-            : 'Task will be saved in the Tasks notebook with no link.'}
+            ? `Task will be saved in Tasks and linked to ${selection.path}.`
+            : 'Task will be saved in Tasks with no link.'}
         </p>
         <label>
           Task description

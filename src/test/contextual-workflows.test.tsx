@@ -209,7 +209,7 @@ describe('contextual navigation and creation', () => {
     // disabled instead of submitting an empty task.
     expect(within(dialog).getByRole('button', { name: 'Create task' })).toBeDisabled();
     // Ctrl+N opens the same unified dialog as the grid menu: the task
-    // is saved as its own note in the Tasks notebook and only linked to
+    // is saved as its own note in hidden task storage and only linked to
     // the associated note, never written into it, and templates are
     // never offered as an association.
     const options = await waitFor(() => {
@@ -232,7 +232,6 @@ describe('contextual navigation and creation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
     await waitFor(() =>
       expect(bridge.vault.createTask).toHaveBeenCalledWith({
-        notebookPath: 'Tasks',
         text: 'Plan review',
         due: '',
         reminder: '',
@@ -261,7 +260,7 @@ describe('contextual navigation and creation', () => {
     expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument();
   });
 
-  it('opens the same unified dialog from Ctrl+N whatever the Tasks notebook filter is', async () => {
+  it('opens the same unified dialog from Ctrl+N whatever the Tasks view notebook filter is', async () => {
     const { bridge } = setup();
     bridge.vault.getTasks.mockResolvedValue([
       { id: 'existing-task', path: 'Planning/Tasks.md', line: 1, text: 'Existing task', complete: false },
@@ -285,7 +284,6 @@ describe('contextual navigation and creation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create task' }));
     await waitFor(() =>
       expect(bridge.vault.createTask).toHaveBeenCalledWith({
-        notebookPath: 'Tasks',
         text: 'Review plan',
         due: '',
         reminder: '',

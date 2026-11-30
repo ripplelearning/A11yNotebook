@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 describe('trusted creation and import workflows', () => {
-  it('creates unique task notes in the root or selected notebook and indexes them', async () => {
+  it('creates unique task notes in hidden storage or the selected notebook and indexes them', async () => {
     await service.createFolder('Work');
     const first = await service.createTask({ notebookPath: 'Work', text: '  Plan accessibility review  ' });
     expect(first).toEqual([expect.objectContaining({ text: 'Plan accessibility review', complete: false })]);
@@ -31,6 +31,10 @@ describe('trusted creation and import workflows', () => {
     expect(first[0].taskId).toMatch(/^[\w-]{8,}$/);
     const all = await service.createTask({ text: 'Second task' });
     expect(all).toHaveLength(2);
+    // With no notebook the task lives in hidden storage, not at the
+    // library root and not in a Tasks notebook.
+    expect(all.find((task) => task.text === 'Second task')?.path).toBe('.tasks/Second task.md');
+    expect((await service.getVault()).entries).toHaveLength(1);
     expect(await service.search({ text: 'accessibility' })).toHaveLength(1);
     expect(await service.getProvenance(first[0].path)).toBe('task');
     const vault = await service.getVault();
@@ -52,11 +56,13 @@ describe('trusted creation and import workflows', () => {
     await service.createTask({ text: 'Plan: review/Q&A' });
     await service.createTask({ text: '...' });
     await service.createTask({ text: 'x'.repeat(200) });
-    const paths = (await service.getVault()).entries.map((entry) => entry.path);
-    expect(paths).toContain('Plan- review-Q&A.md');
-    expect(paths.some((entry) => /^Plan- review-Q&A-[\w-]+\.md$/.test(entry))).toBe(true);
-    expect(paths.some((entry) => /^Tasks-[\w-]+\.md$/.test(entry))).toBe(true);
-    expect(paths).toContain(`${'x'.repeat(100)}.md`);
+    const paths = (await service.getTasks()).map((task) => task.path);
+    expect(paths).toContain('.tasks/Plan- review-Q&A.md');
+    expect(paths.some((entry) => /^\.tasks\/Plan- review-Q&A-[\w-]+\.md$/.test(entry))).toBe(true);
+    expect(paths.some((entry) => /^\.tasks\/Task-[\w-]+\.md$/.test(entry))).toBe(true);
+    expect(paths).toContain(`.tasks/${'x'.repeat(100)}.md`);
+    // Hidden storage is not a visible note: nothing appears in the vault.
+    expect((await service.getVault()).entries).toEqual([]);
   });
 
   it('stores due date, reminder time, and priority on a created task note', async () => {
@@ -251,20 +257,21 @@ describe('one unreadable note does not break task listing (Area F, 1.9.28 retest
     }
   });
 
-  it('creates a task in Tasks and lists it when another note cannot be read', async () => {
+  it('creates a task in hidden storage and lists it when another note cannot be read', async () => {
     await service.createFolder('Research');
     await service.createNote('Research/Guide.md', '# Guide\n\nArchive guide.\n');
     await service.createNote('Research/Broken.md', '# Broken\n\n- [ ] Broken task\n');
     const unreadable = await makeUnreadable('Research/Broken.md');
     try {
-      await service.createFolder('Tasks');
-      const created = await service.createTask({ notebookPath: 'Tasks', text: 'Review the guide' });
+      const created = await service.createTask({ text: 'Review the guide' });
       const fresh = created.find((task) => task.text === 'Review the guide');
       expect(fresh).toBeDefined();
-      expect(fresh?.path.startsWith('Tasks/')).toBe(true);
+      expect(fresh?.path.startsWith('.tasks/')).toBe(true);
       if (unreadable) expect(created.some((task) => task.text === 'Broken task')).toBe(false);
       const vault = await service.getVault();
-      expect(vault.entries.find((entry) => entry.path === 'Tasks')).toBeDefined();
+      // No Tasks notebook is created, and no stray Tasks folder appears
+      // inside Research either.
+      expect(vault.entries.find((entry) => entry.path === 'Tasks')).toBeUndefined();
       expect(
         vault.entries
           .find((entry) => entry.path === 'Research')

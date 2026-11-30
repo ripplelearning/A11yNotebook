@@ -90,6 +90,23 @@ describe('reconcileTaskAutoLinks', () => {
     });
   });
 
+  it('creates no auto-link for a task in hidden storage, and drops a stale one', () => {
+    const hidden = { id: '.tasks/Buy milk.md#stable123', path: '.tasks/Buy milk.md' };
+    const staleAuto = link({
+      id: 'link-stale-hidden',
+      taskId: hidden.id,
+      taskPath: hidden.path,
+      target: hidden.path,
+      auto: true,
+    });
+    // The hidden task's note is not a library entry, so no view could
+    // open the auto-link; the visible task still gets one.
+    const result = reconcileTaskAutoLinks([hidden, tasks[1]], [staleAuto], []);
+    expect(result.changed).toBe(true);
+    expect(result.links).toHaveLength(1);
+    expect(result.links[0]).toMatchObject({ taskId: 'Guide.md#stable123', auto: true });
+  });
+
   it('does not duplicate a link a task already has to its own note', () => {
     const userLink = link({ id: 'link-user', taskId: 'Tasks.md:1', taskPath: 'Tasks.md', target: 'Tasks.md' });
     const autoLink = link({
