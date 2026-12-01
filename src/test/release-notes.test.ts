@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.32')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.33')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -77,6 +77,13 @@ describe('release notes by version', () => {
     expect(allItems(sections)).toContain(
       'Dialog-created tasks no longer create a Tasks notebook or folder. Tasks live in the Tasks view; the only tasks that also exist elsewhere are the ones you create in a Markdown note.',
     );
+  });
+
+  it("1.9.32 re-ships 1.9.31's entries: 1.9.31 never published, so the version users install shows the same fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.32');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(11);
+    expect(allItems(sections)).toEqual(allItems(getReleaseNotesForVersion('1.9.31')));
   });
 
   it('lists one entry per version, in ascending semver order', () => {

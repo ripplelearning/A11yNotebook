@@ -64,12 +64,20 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.30 re-ships 1.9.29's new
-    // features (Windows-only) plus its own Mac-build change.
-    expect(screen.getByText(/Spreadsheets now behave like a grid/)).toBeInTheDocument();
-    expect(screen.getByText(/Spreadsheet is now a choice when you create a new note/)).toBeInTheDocument();
-    expect(screen.getByText(/Cut, copy, and paste now work for notes, files, links/)).toBeInTheDocument();
-    expect(screen.getByText(/The Mac build ships again/)).toBeInTheDocument();
+    // Only the running version's entries: 1.9.32 re-ships 1.9.31's fixes
+    // (1.9.31's release build failed before publishing, so no 1.9.31
+    // build ever reached users).
+    expect(screen.getByText(/Dictation asks which microphone/)).toBeInTheDocument();
+    expect(screen.getByText(/Cut, copy, and paste now work across libraries and drives/)).toBeInTheDocument();
+    expect(screen.getByText(/Spreadsheet notes now use a generic/)).toBeInTheDocument();
+    expect(screen.getByText(/Date Created column, to the right of Type/)).toBeInTheDocument();
+    expect(screen.getByText(/Spreadsheet cells now announce value first/)).toBeInTheDocument();
+    expect(screen.getByText(/Undo \(Ctrl\+Z\) works in spreadsheets again/)).toBeInTheDocument();
+    expect(screen.getByText(/Dictation transcribes in the installed app again/)).toBeInTheDocument();
+    expect(screen.getByText(/Dialog-created tasks no longer create a Tasks notebook/)).toBeInTheDocument();
+    expect(screen.getByText(/Activating a bookmark from the Bookmarks list/)).toBeInTheDocument();
+    expect(screen.getByText(/only the current version’s changes/)).toBeInTheDocument();
+    expect(screen.getByText(/Opening a spreadsheet note with Enter/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
@@ -78,9 +86,9 @@ describe('Tutorial dialog', () => {
 
   it("shows only the current version's entries in What's New mode", () => {
     render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
-    expect(screen.getByText(/Spreadsheets now behave like a grid/)).toBeInTheDocument();
-    expect(screen.getByText(/The Mac build ships again/)).toBeInTheDocument();
+    expect(screen.getByText(/Dictation asks which microphone/)).toBeInTheDocument();
+    expect(screen.getByText(/Spreadsheet cells now announce value first/)).toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Dictation now transcribes in the installed app/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();
   });
 });
