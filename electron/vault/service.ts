@@ -26,7 +26,12 @@ import { parseFrontMatter } from '../../src/shared/front-matter';
 import type { DocxStructure } from '../../src/shared/docx';
 import { parseDocxStructure } from './docx-parser';
 import type { SpreadsheetWorkbook } from '../../src/shared/spreadsheet';
-import { blankSpreadsheetWorkbook } from '../../src/shared/spreadsheet';
+import {
+  blankSpreadsheetWorkbook,
+  SPREADSHEET_MAX_CELLS,
+  SPREADSHEET_MAX_COLUMNS,
+  SPREADSHEET_MAX_ROWS,
+} from '../../src/shared/spreadsheet';
 import { parseXlsxWorkbook } from './xlsx-parser';
 import { writeXlsxWorkbook, writeXlsxWorkbookFresh } from './xlsx-writer';
 import { parseOdsWorkbook } from './ods-parser';
@@ -596,17 +601,17 @@ export function createVaultService(
     }
     let cells = 0;
     for (const sheet of workbook.sheets) {
-      if (typeof sheet.name !== 'string' || !Array.isArray(sheet.rows) || sheet.rows.length > 10_000) {
+      if (typeof sheet.name !== 'string' || !Array.isArray(sheet.rows) || sheet.rows.length > SPREADSHEET_MAX_ROWS) {
         throw new Error('Spreadsheet data is invalid.');
       }
       for (const row of sheet.rows) {
-        if (!Array.isArray(row) || row.length > 256) throw new Error('Spreadsheet data is invalid.');
+        if (!Array.isArray(row) || row.length > SPREADSHEET_MAX_COLUMNS) throw new Error('Spreadsheet data is invalid.');
         for (const cell of row) {
           if (typeof cell !== 'object' || cell === null || typeof cell.text !== 'string') {
             throw new Error('Spreadsheet data is invalid.');
           }
           cells += 1;
-          if (cells > 500_000) throw new Error('Spreadsheet data is invalid.');
+          if (cells > SPREADSHEET_MAX_CELLS) throw new Error('Spreadsheet data is invalid.');
         }
       }
     }
@@ -617,7 +622,7 @@ export function createVaultService(
     const { effectivePath, isAlius } = await effectiveContentPath(relativePath);
     const read = (label: string) =>
       isAlius ? readAliusTargetBytes(effectivePath, label) : readVaultFileBytes(relativePath, label);
-    if (/\.xlsx$/i.test(effectivePath)) {
+    if (/\.xlsx$/i.test(effectivePath) || /\.a11ysheet$/i.test(effectivePath)) {
       return parseXlsxWorkbook(await read('XLSX'));
     }
     if (/\.ods$/i.test(effectivePath)) {
@@ -654,7 +659,7 @@ export function createVaultService(
       ? await readAliusTargetBytes(effectivePath, 'spreadsheet')
       : await readVaultFileBytes(relativePath, 'spreadsheet');
     let bytes: Buffer;
-    if (/\.xlsx$/i.test(effectivePath)) {
+    if (/\.xlsx$/i.test(effectivePath) || /\.a11ysheet$/i.test(effectivePath)) {
       if (workbook.sourceFormat !== 'xlsx') throw new Error('This spreadsheet is not an .xlsx file.');
       bytes = writeXlsxWorkbook(originalBytes, workbook);
     } else if (/\.ods$/i.test(effectivePath)) {
@@ -714,11 +719,16 @@ export function createVaultService(
       const childPath = await resolveEntry(childRelative);
       if (entry.isDirectory()) {
         const dirIdentity = await protection.identity(childPath);
+        // The Date Created column reads this birthtime: a missing or
+        // zero birthtime stays unset, and the grid shows "Unknown".
+        const dirStat = await lstat(childPath).catch(() => null);
+        const createdMs = dirStat && dirStat.birthtimeMs > 0 ? dirStat.birthtimeMs : null;
         result.push({
           name: entry.name,
           path: childRelative,
           kind: 'notebook',
           ...(dirIdentity && dirIdentity in protectionRecords ? { protected: true } : {}),
+          ...(createdMs !== null ? { createdMs } : {}),
           children: await scanDirectory(childPath, childRelative, origins, supersededRecords, live, protectionRecords),
         });
       } else if (entry.isFile()) {
@@ -729,6 +739,8 @@ export function createVaultService(
         const origin = await provenance.get(childPath, origins);
         const fileIdentity = await provenance.identity(childPath);
         if (fileIdentity) live.add(fileIdentity);
+        const fileStat = await lstat(childPath).catch(() => null);
+        const createdMs = fileStat && fileStat.birthtimeMs > 0 ? fileStat.birthtimeMs : null;
         const record: VaultEntry = {
           name: entry.name,
           path: childRelative,
@@ -736,6 +748,7 @@ export function createVaultService(
           ...(origin ? { provenance: origin } : {}),
           ...(fileIdentity && fileIdentity in supersededRecords ? { superseded: true } : {}),
           ...(fileIdentity && fileIdentity in protectionRecords ? { protected: true } : {}),
+          ...(createdMs !== null ? { createdMs } : {}),
         };
         if (isAlius) {
           // Resolve the original for the grid (Type "Alius", broken
@@ -1169,18 +1182,21 @@ export function createVaultService(
   }
 
   /**
-   * Create a blank spreadsheet (.xlsx) with one empty sheet. The bytes
-   * come from the fresh-package writer, and the file is stored through
-   * the same creation path as any other new file, so provenance,
-   * encryption, and the search index all apply. A name that already
-   * exists fails the same way a duplicate note name does.
+   * Create a blank spreadsheet (.a11ysheet) with one empty sheet. The
+   * bytes come from the fresh-package writer — a minimal .xlsx package
+   * under a generic name — and the file is stored through the same
+   * creation path as any other new file, so provenance, encryption,
+   * and the search index all apply. A name that already exists fails
+   * the same way a duplicate note name does. An existing .xlsx file
+   * keeps opening as an Excel spreadsheet; nothing is renamed or
+   * migrated.
    */
   async function createSpreadsheet(
     relativePath: string,
     assertCurrent?: () => void,
   ): Promise<VaultInfo> {
     assertCurrent?.();
-    if (!/\.xlsx$/i.test(relativePath)) throw new Error('New spreadsheets must use the .xlsx extension.');
+    if (!/\.a11ysheet$/i.test(relativePath)) throw new Error('New spreadsheets must use the .a11ysheet extension.');
     const bytes = writeXlsxWorkbookFresh(blankSpreadsheetWorkbook());
     const view = await createDocument(relativePath, bytes, 'created', assertCurrent);
     if (!view) throw new Error('The spreadsheet could not be created.');

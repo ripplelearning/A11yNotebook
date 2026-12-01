@@ -43,6 +43,7 @@ const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
   doc: 'Word document',
   xlsx: 'Excel spreadsheet',
   xls: 'Excel spreadsheet',
+  a11ysheet: 'Spreadsheet',
   ods: 'Spreadsheet',
   csv: 'CSV',
   pptx: 'PowerPoint presentation',

@@ -38,7 +38,13 @@ describe('vault filesystem service', () => {
     await service.saveNote('Research.html', '<h1>Updated</h1>');
     expect(await service.readNote('Research.html')).toBe('<h1>Updated</h1>');
     expect((await service.getVault()).entries).toEqual([
-      { name: 'Research.html', path: 'Research.html', kind: 'note', provenance: 'created' },
+      {
+        name: 'Research.html',
+        path: 'Research.html',
+        kind: 'note',
+        provenance: 'created',
+        createdMs: expect.any(Number),
+      },
     ]);
   });
 
@@ -54,7 +60,16 @@ describe('vault filesystem service', () => {
         name: 'Research',
         path: 'Research',
         kind: 'notebook',
-        children: [{ name: 'Ideas.md', path: 'Research/Ideas.md', kind: 'note', provenance: 'created' }],
+        createdMs: expect.any(Number),
+        children: [
+          {
+            name: 'Ideas.md',
+            path: 'Research/Ideas.md',
+            kind: 'note',
+            provenance: 'created',
+            createdMs: expect.any(Number),
+          },
+        ],
       },
     ]);
     await expect(access(path.join(temporaryDirectory, '.a11ynotebook'))).resolves.toBeUndefined();

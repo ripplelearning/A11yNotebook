@@ -13,9 +13,23 @@ export interface DetailsViewItem {
   aliusTarget?: string;
   /** True when an Alius record's original file cannot be found. */
   aliusBroken?: boolean;
+  /** Creation time in milliseconds, from the filesystem birthtime; null or missing when unknown. */
+  createdMs?: number | null;
 }
 
-type Column = 'name' | 'kind' | 'path';
+/**
+ * A creation timestamp as MM/DD/YYYY in local time, the app's standing
+ * date format; "Unknown" when the filesystem reported no birthtime.
+ */
+export function formatCreatedDate(milliseconds: number | null | undefined): string {
+  if (!milliseconds) return 'Unknown';
+  const date = new Date(milliseconds);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${month}/${day}/${date.getFullYear()}`;
+}
+
+type Column = 'name' | 'kind' | 'path' | 'created';
 type Sort = { column: Column; direction: 'ascending' | 'descending' };
 
 export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
@@ -98,8 +112,23 @@ export default function DetailsView<T extends DetailsViewItem>({
 
   const sortedItems = useMemo(() => {
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-    const value = (item: T, column: Column) => (column === 'name' ? item.name : column === 'path' ? item.path : typeLabel(item));
+    const value = (item: T, column: Column) =>
+      column === 'name'
+        ? item.name
+        : column === 'path'
+          ? item.path
+          : column === 'created'
+            ? formatCreatedDate(item.createdMs)
+            : typeLabel(item);
     return [...items].sort((left, right) => {
+      if (sort.column === 'created') {
+        // Dates sort by time, not by their MM/DD/YYYY text: a missing
+        // creation time sorts last ascending, first descending, like
+        // any other value reversed by a second click on the header.
+        const first = left.createdMs ?? Number.POSITIVE_INFINITY;
+        const second = right.createdMs ?? Number.POSITIVE_INFINITY;
+        return (first - second) * (sort.direction === 'ascending' ? 1 : -1) || left.path.localeCompare(right.path);
+      }
       const first = value(left, sort.column);
       const second = value(right, sort.column);
       return (
@@ -317,7 +346,7 @@ export default function DetailsView<T extends DetailsViewItem>({
   return (
     <div
       ref={grid}
-      className="details-view"
+      className={columns.length > 2 ? 'details-view details-view--three-columns' : 'details-view'}
       role="grid"
       aria-label={label}
       aria-rowcount={sortedItems.length + 1}
@@ -345,7 +374,7 @@ export default function DetailsView<T extends DetailsViewItem>({
             onKeyDown={(event) => handleHeaderKeyDown(event, column)}
           >
             <button type="button" tabIndex={-1} onClick={() => toggleSort(column)}>
-              {column === 'name' ? 'Name' : column === 'path' ? 'Path' : 'Type'}
+              {column === 'name' ? 'Name' : column === 'path' ? 'Path' : column === 'created' ? 'Date Created' : 'Type'}
             </button>
           </div>
         ))}
@@ -395,7 +424,13 @@ export default function DetailsView<T extends DetailsViewItem>({
                 onDoubleClick={() => onOpen(item)}
                 onKeyDown={(event) => handleKeyDown(event, item, index)}
               >
-                {column === 'name' ? item.name : column === 'path' ? item.path : typeLabel(item)}
+                {column === 'name'
+                  ? item.name
+                  : column === 'path'
+                    ? item.path
+                    : column === 'created'
+                      ? formatCreatedDate(item.createdMs)
+                      : typeLabel(item)}
               </div>
             ))}
           </div>

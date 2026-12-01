@@ -37,8 +37,15 @@ describe('link notes (standalone .url grid items)', () => {
         name: 'Research',
         path: 'Research',
         kind: 'notebook',
+        createdMs: expect.any(Number),
         children: [
-          { name: 'Example Site.url', path: 'Research/Example Site.url', kind: 'link', provenance: 'created' },
+          {
+            name: 'Example Site.url',
+            path: 'Research/Example Site.url',
+            kind: 'link',
+            provenance: 'created',
+            createdMs: expect.any(Number),
+          },
         ],
       },
     ]);
@@ -78,7 +85,9 @@ describe('link notes (standalone .url grid items)', () => {
       '[InternetShortcut]\r\nURL=https://example.com/other\r\n',
     );
     const vault = await service.getVault();
-    expect(vault.entries).toEqual([{ name: 'Other.url', path: 'Other.url', kind: 'link' }]);
+    expect(vault.entries).toEqual([
+      { name: 'Other.url', path: 'Other.url', kind: 'link', createdMs: expect.any(Number) },
+    ]);
   });
 
   it('edits the address in place and keeps other lines in the file', async () => {
@@ -109,7 +118,13 @@ describe('link notes (standalone .url grid items)', () => {
     expect(saved.path).toBe('New Title.url');
     const vault = await service.getVault();
     expect(vault.entries).toEqual([
-      { name: 'New Title.url', path: 'New Title.url', kind: 'link', provenance: 'created' },
+      {
+        name: 'New Title.url',
+        path: 'New Title.url',
+        kind: 'link',
+        provenance: 'created',
+        createdMs: expect.any(Number),
+      },
     ]);
   });
 

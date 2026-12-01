@@ -3849,7 +3849,7 @@ export function setupVaultIpc(
       await resolve(effective);
       return { path: relative, kind: '.docx', text: '' };
     }
-    if (/\.(?:xlsx|ods|csv|xls|pptx|odp)$/i.test(effective)) {
+    if (/\.(?:xlsx|ods|csv|xls|pptx|odp|a11ysheet)$/i.test(effective)) {
       // Spreadsheets and slide decks load their own structured data;
       // the preview carries no text.
       await resolve(effective);
@@ -3883,7 +3883,7 @@ export function setupVaultIpc(
   ipcMain.handle(IPC_CHANNELS.vaultReadSpreadsheet, async (event, relative: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relative !== 'string') throw new Error('Spreadsheet requests require a spreadsheet path.');
-    if (!/\.(?:xlsx|ods|csv|xls)$/i.test(await effectiveContentPath(requireService(), relative))) {
+    if (!/\.(?:xlsx|ods|csv|xls|a11ysheet)$/i.test(await effectiveContentPath(requireService(), relative))) {
       throw new Error('Spreadsheet requests require a spreadsheet path.');
     }
     const access = captureVaultAccess(event, isTrustedSender);
@@ -3911,7 +3911,7 @@ export function setupVaultIpc(
   ipcMain.handle(IPC_CHANNELS.vaultSaveSpreadsheet, async (event, relative: unknown, workbook: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relative !== 'string') throw new Error('Spreadsheet saving requires a spreadsheet path.');
-    if (!/\.(?:xlsx|ods|csv)$/i.test(await effectiveContentPath(requireService(), relative))) {
+    if (!/\.(?:xlsx|ods|csv|a11ysheet)$/i.test(await effectiveContentPath(requireService(), relative))) {
       throw new Error('Spreadsheet saving requires a spreadsheet path.');
     }
     const access = captureVaultAccess(event, isTrustedSender);

@@ -71,6 +71,7 @@ export default function NotesFilesScreen({
         {...details}
         label="Notes and files"
         items={notesAndFiles}
+        columns={['name', 'kind', 'created']}
         emptyMessage={
           !hasLibrary
             ? 'Open a library to view notes and files.'

@@ -254,6 +254,7 @@ import NotebooksScreen from './features/screens/NotebooksScreen';
 import NotesFilesScreen from './features/screens/NotesFilesScreen';
 import ExternalFileDialog from './features/vault/ExternalFileDialog';
 import { isInternallySupportedPath } from '../shared/file-provenance';
+import { SPREADSHEET_NOTE_EXTENSION } from '../shared/spreadsheet';
 import { filterHiddenOriginals, supersededPaths } from '../shared/library-views';
 
 type DialogId =
@@ -2854,7 +2855,7 @@ export default function App() {
       return;
     }
     if (dispatchKind === 'attachment') {
-      if (/\.(?:txt|csv|html?|pdf|epub|docx|rtf|doc|xlsx|ods|xls|pptx|odp)$/i.test(dispatchPath)) {
+      if (/\.(?:txt|csv|html?|pdf|epub|docx|rtf|doc|xlsx|ods|xls|a11ysheet|pptx|odp)$/i.test(dispatchPath)) {
         const preview = await bridge.vault.readAttachment(entry.path);
         if (!canOpen()) return;
         setAttachment(preview);
@@ -5590,7 +5591,7 @@ export default function App() {
       const leaf =
         request.action === 'new-note'
           ? format === 'spreadsheet'
-            ? `${name.replace(/\.xlsx$/i, '')}.xlsx`
+            ? `${name.replace(/\.a11ysheet$/i, '')}${SPREADSHEET_NOTE_EXTENSION}`
             : `${name.replace(/\.(?:md|html|htm|txt)$/i, '')}.${format === 'html' ? 'html' : format === 'txt' ? 'txt' : 'md'}`
           : name;
       const relative = [parent, leaf].filter(Boolean).join('/');

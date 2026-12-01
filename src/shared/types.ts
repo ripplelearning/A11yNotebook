@@ -61,6 +61,8 @@ export interface VaultEntry {
   superseded?: boolean;
   /** True when the item is protected: renaming, moving, deleting, and editing are blocked until it is unprotected. */
   protected?: boolean;
+  /** Creation time in milliseconds, from the filesystem birthtime; null or missing when the filesystem does not report one. */
+  createdMs?: number | null;
   /** Absolute path of the original file, for Alius records only. */
   aliusTarget?: string;
   /** True when an Alius record's original file cannot be found. */

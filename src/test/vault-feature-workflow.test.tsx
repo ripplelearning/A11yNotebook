@@ -339,7 +339,7 @@ describe('feature wiring in the application shell', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'New Note Name' }), { target: { value: 'Budget' } });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Note format' }), { target: { value: 'spreadsheet' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'New note' }));
-    await waitFor(() => expect(bridge.vault.createSpreadsheet).toHaveBeenCalledWith('Budget.xlsx'));
+    await waitFor(() => expect(bridge.vault.createSpreadsheet).toHaveBeenCalledWith('Budget.a11ysheet'));
     expect(bridge.vault.createNote).not.toHaveBeenCalled();
   });
   it('renders HTML task semantics accessibly and toggles by stable task identity', async () => {

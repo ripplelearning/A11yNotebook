@@ -27,6 +27,28 @@ export interface SpreadsheetSheet {
 
 export type SpreadsheetSourceFormat = 'xlsx' | 'ods' | 'csv' | 'xls';
 
+/**
+ * The file extension for a spreadsheet note created in the app. The
+ * file's bytes are still a minimal .xlsx package — only the name is
+ * generic — so the app reads it through the xlsx parser and writer,
+ * and an existing .xlsx spreadsheet keeps opening unchanged.
+ */
+export const SPREADSHEET_NOTE_EXTENSION = '.a11ysheet';
+
+/**
+ * The size caps every spreadsheet surface shares: the parsers enforce
+ * them on read, the save validation enforces them on write, and the
+ * grid enforces them when Tab or Enter grows the sheet.
+ */
+export const SPREADSHEET_MAX_ROWS = 10_000;
+export const SPREADSHEET_MAX_COLUMNS = 256;
+export const SPREADSHEET_MAX_CELLS = 500_000;
+
+/** True for any path the spreadsheet view opens: xlsx, ods, csv, xls, or a native .a11ysheet note. */
+export function isSpreadsheetPath(value: string): boolean {
+  return /\.(?:xlsx|ods|csv|xls|a11ysheet)$/i.test(value);
+}
+
 export interface SpreadsheetWorkbook {
   sourceFormat: SpreadsheetSourceFormat;
   sheets: SpreadsheetSheet[];

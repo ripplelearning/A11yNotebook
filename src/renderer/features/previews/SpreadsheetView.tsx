@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import {
   applyCellEdit,
   columnLabel,
+  SPREADSHEET_MAX_CELLS,
+  SPREADSHEET_MAX_COLUMNS,
+  SPREADSHEET_MAX_ROWS,
   type SpreadsheetCell,
   type SpreadsheetWorkbook,
 } from '../../../shared/spreadsheet';
@@ -66,6 +69,19 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const [saving, setSaving] = useState(false);
   const workbookRef = useRef<SpreadsheetWorkbook | null>(null);
   workbookRef.current = workbook;
+  // The smallest grid this sheet displays: a sheet that loads empty
+  // opens as 50 rows by 50 columns, and Tab/Enter growth raises it, so
+  // typing in the first cell never collapses it and growing past the
+  // edge always shows the new row or column. The minimum is fixed when
+  // the sheet is first seen; a sheet that loads with data keeps its own
+  // size, so Home, End, and paging on an existing file still reach the
+  // last used cell.
+  const [minDisplay, setMinDisplay] = useState({ rows: 0, columns: 0 });
+  const minDisplayRef = useRef(new Map<string, { rows: number; columns: number }>());
+  // The path whose workbook just loaded and took focus; a workbook
+  // reload for the same path (an edit, a save) must not steal focus
+  // back to the first cell.
+  const focusedPathRef = useRef<string | null>(null);
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
   const editorRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -99,6 +115,36 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       cancelled = true;
     };
   }, [path]);
+
+  // Fix the empty-sheet minimum for the current sheet the first time
+  // it is seen, and move focus to its first cell when it opens —
+  // opening a spreadsheet lands in the spreadsheet, like any other
+  // note type, instead of leaving focus in the Notes and Files grid.
+  useEffect(() => {
+    if (!workbook) return;
+    const key = `${path}:${sheetIndex}`;
+    let entry = minDisplayRef.current.get(key);
+    if (!entry) {
+      const current = workbook.sheets[sheetIndex];
+      const empty = !current || current.rows.every((row) => row.length === 0);
+      entry = empty ? { rows: 50, columns: 50 } : { rows: 0, columns: 0 };
+      minDisplayRef.current.set(key, entry);
+    }
+    setMinDisplay(entry);
+  }, [workbook, sheetIndex, path]);
+
+  useEffect(() => {
+    if (!workbook || focusedPathRef.current === path) return;
+    // A blank sheet has no cells until the minimum above renders
+    // them, so wait for that render instead of marking focus done:
+    // the effect re-runs when the minimum changes.
+    const first = cellRefs.current.get('0:0');
+    if (!first) return;
+    focusedPathRef.current = path;
+    gridHasFocusRef.current = true;
+    pendingFocusRef.current = true;
+    first.focus();
+  }, [workbook, path, minDisplay]);
 
   const save = useCallback(async () => {
     const current = workbookRef.current;
@@ -134,8 +180,24 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
 
   const sheet = workbook?.sheets[sheetIndex];
   const merged = useMemo(() => buildMergedCellMap(sheet?.mergedCells ?? []), [sheet?.mergedCells]);
-  const columnCount = sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0;
-  const rowCount = sheet ? sheet.rows.length : 0;
+  const modelColumnCount = sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0;
+  const modelRowCount = sheet ? sheet.rows.length : 0;
+  // The displayed grid is the sheet's own size, raised to the
+  // per-sheet minimum; the model stays sparse, and the writers drop
+  // the empty cells on save.
+  const columnCount = Math.max(modelColumnCount, minDisplay.columns);
+  const rowCount = Math.max(modelRowCount, minDisplay.rows);
+  // Ctrl+Home/Ctrl+End jump to the first/last used cell, not the last
+  // displayed one: a new sheet displays 50 by 50, but its used cells
+  // are only the ones with content.
+  const usedBounds = {
+    rowCount: Math.max(modelRowCount, 1),
+    columnCount: Math.max(modelColumnCount, 1),
+  };
+  const canGrowRow =
+    rowCount < SPREADSHEET_MAX_ROWS && (rowCount + 1) * columnCount <= SPREADSHEET_MAX_CELLS;
+  const canGrowColumn =
+    columnCount < SPREADSHEET_MAX_COLUMNS && rowCount * (columnCount + 1) <= SPREADSHEET_MAX_CELLS;
 
   const normalizeSelectionValue = useCallback(
     (value: GridSelection): GridSelection => {
@@ -208,6 +270,50 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     setEditText(initialText ?? cell?.text ?? '');
   };
 
+  // Tab past the last column and Enter past the last row grow the
+  // sheet instead of stopping: a new row is a full display-width row
+  // of empty cells, and a new column pads every row to the new width
+  // (or starts the first row when the sheet has none). Growing raises
+  // the displayed minimum too, so the new row or column actually
+  // shows even when the model is still smaller than the minimum.
+  // Empty cells cost nothing on save — the writers drop them — and
+  // the caps above bound the growth.
+  const growRow = () => {
+    const next = { ...minDisplay, rows: Math.max(minDisplay.rows, rowCount + 1) };
+    minDisplayRef.current.set(`${path}:${sheetIndex}`, next);
+    setMinDisplay(next);
+    setWorkbook((current) => {
+      if (!current) return current;
+      const nextWorkbook = copyWorkbook(current);
+      const rows = nextWorkbook.sheets[sheetIndex]?.rows;
+      if (!rows) return current;
+      rows.push(Array.from({ length: columnCount }, (): SpreadsheetCell => ({ text: '' })));
+      return nextWorkbook;
+    });
+    setDirty(true);
+  };
+
+  const growColumn = () => {
+    const next = { ...minDisplay, columns: Math.max(minDisplay.columns, columnCount + 1) };
+    minDisplayRef.current.set(`${path}:${sheetIndex}`, next);
+    setMinDisplay(next);
+    setWorkbook((current) => {
+      if (!current) return current;
+      const nextWorkbook = copyWorkbook(current);
+      const targetSheet = nextWorkbook.sheets[sheetIndex];
+      if (!targetSheet) return current;
+      if (!targetSheet.rows.length) {
+        targetSheet.rows.push(Array.from({ length: columnCount + 1 }, (): SpreadsheetCell => ({ text: '' })));
+      } else {
+        for (const row of targetSheet.rows) {
+          while (row.length <= columnCount) row.push({ text: '' });
+        }
+      }
+      return nextWorkbook;
+    });
+    setDirty(true);
+  };
+
   const commitEdit = (move: 'stay' | 'down' | 'up' | GridPosition) => {
     const target = editingRef.current;
     if (!target || !sheet) return;
@@ -230,6 +336,37 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     setDirty(true);
     pendingFocusRef.current = true;
     if (move === 'stay') return;
+    // Tab past the last column, or Enter past the last row, grows the
+    // sheet instead of stopping; at the size cap the move stays put.
+    // A grown move sets the selection directly: the normal path would
+    // clamp it back to the old edge, since the grown bounds only exist
+    // after the next render.
+    if (move === 'down' && row === rowCount - 1) {
+      if (!canGrowRow) {
+        announce('The sheet has reached its size limit.');
+        return;
+      }
+      growRow();
+      announce(`Row ${rowCount + 1} added.`);
+      setSelection({ anchor: { row: rowCount, column }, active: { row: rowCount, column } });
+      return;
+    }
+    if (move !== 'down' && move !== 'up' && (move.column >= columnCount || move.row >= rowCount)) {
+      if ((move.column >= columnCount && !canGrowColumn) || (move.row >= rowCount && !canGrowRow)) {
+        announce('The sheet has reached its size limit.');
+        return;
+      }
+      if (move.column >= columnCount) {
+        growColumn();
+        announce(`Column ${columnLabel(move.column)} added.`);
+      }
+      if (move.row >= rowCount) {
+        growRow();
+        announce(`Row ${move.row + 1} added.`);
+      }
+      setSelection({ anchor: move, active: move });
+      return;
+    }
     const next =
       move === 'down' || move === 'up'
         ? moveActive(
@@ -325,9 +462,18 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       case 'Home':
       case 'End': {
         event.preventDefault();
+        // Plain Home/End reach the displayed row's ends; Ctrl+Home and
+        // Ctrl+End reach the first/last used cell instead.
+        const control = event.ctrlKey || event.metaKey;
         const edge =
-          event.ctrlKey || event.metaKey ? (event.key === 'Home' ? 'first-cell' : 'last-cell') : event.key === 'Home' ? 'home' : 'end';
-        applySelection(moveToEdge(selection, edge, bounds, merged, extend), extend);
+          control
+            ? event.key === 'Home'
+              ? 'first-cell'
+              : 'last-cell'
+            : event.key === 'Home'
+              ? 'home'
+              : 'end';
+        applySelection(moveToEdge(selection, edge, control ? usedBounds : bounds, merged, extend), extend);
         break;
       }
       case 'PageUp':
@@ -341,8 +487,23 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       }
       case 'Enter': {
         // Enter moves down, committing first when an edit is open; the
-        // editor input handles the committing case itself.
+        // editor input handles the committing case itself. Enter in the
+        // last row adds a row and moves down into it.
         event.preventDefault();
+        if (selection.active.row === rowCount - 1) {
+          if (!canGrowRow) {
+            announce('The sheet has reached its size limit.');
+            break;
+          }
+          growRow();
+          announce(`Row ${rowCount + 1} added.`);
+          pendingFocusRef.current = true;
+          setSelection({
+            anchor: { row: rowCount, column: selection.active.column },
+            active: { row: rowCount, column: selection.active.column },
+          });
+          break;
+        }
         applySelection(moveActive(selection, 'down', bounds, merged, false), false);
         break;
       }
@@ -357,10 +518,24 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         if (event.ctrlKey || event.metaKey) return;
         // Tab moves within the grid, except at the edges, where it leaves
         // the grid the way Tab normally does: forward from the last cell,
-        // backward from the first.
+        // backward from the first. Forward Tab from the very last cell
+        // adds a column and moves into it instead, unless the sheet is
+        // already at its size limit.
         const last = selection.active.row === rowCount - 1 && selection.active.column === columnCount - 1;
         const first = selection.active.row === 0 && selection.active.column === 0;
-        if ((!event.shiftKey && last) || (event.shiftKey && first)) return;
+        if (!event.shiftKey && last) {
+          if (!canGrowColumn) return;
+          event.preventDefault();
+          growColumn();
+          announce(`Column ${columnLabel(columnCount)} added.`);
+          pendingFocusRef.current = true;
+          setSelection({
+            anchor: { row: selection.active.row, column: columnCount },
+            active: { row: selection.active.row, column: columnCount },
+          });
+          return;
+        }
+        if (event.shiftKey && first) return;
         event.preventDefault();
         const next = tabTarget(selection.active.row, selection.active.column, !event.shiftKey);
         applySelection({ anchor: next, active: next }, false);
@@ -387,10 +562,17 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       if (event.ctrlKey || event.metaKey) return;
       const last = editing.row === rowCount - 1 && editing.column === columnCount - 1;
       const first = editing.row === 0 && editing.column === 0;
-      // At the edges Tab leaves the editor and the blur commits the edit.
-      if ((!event.shiftKey && last) || (event.shiftKey && first)) return;
+      // At the edges Tab leaves the editor and the blur commits the edit —
+      // except forward Tab from the very last cell, which grows a column:
+      // commitEdit grows when the target is past the last column.
+      if (event.shiftKey && first) return;
+      if (!event.shiftKey && last && !canGrowColumn) return;
       event.preventDefault();
-      commitEdit(tabTarget(editing.row, editing.column, !event.shiftKey));
+      commitEdit(
+        !event.shiftKey && last
+          ? { row: editing.row, column: columnCount }
+          : tabTarget(editing.row, editing.column, !event.shiftKey),
+      );
     } else if (event.key === 'Escape') {
       event.preventDefault();
       cancelEdit();
@@ -504,7 +686,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         <button type="button" onClick={deleteRow} disabled={!sheet.rows.length}>
           Delete row {selection.active.row + 1}
         </button>{' '}
-        <button type="button" onClick={deleteColumn} disabled={columnCount === 0}>
+        <button type="button" onClick={deleteColumn} disabled={modelColumnCount === 0}>
           Delete column {columnLabel(selection.active.column)}
         </button>
       </p>
@@ -519,9 +701,9 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocusRef.current = false;
         }}
       >
-        <table role="grid" aria-label={`${sheet.name} — ${sheet.rows.length} ${sheet.rows.length === 1 ? 'row' : 'rows'}`} onKeyDown={onGridKeyDown}>
+        <table role="grid" aria-label={`${sheet.name} — ${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`} onKeyDown={onGridKeyDown}>
           <caption>
-            {sheet.name} — {sheet.rows.length} {sheet.rows.length === 1 ? 'row' : 'rows'}
+            {sheet.name} — {rowCount} {rowCount === 1 ? 'row' : 'rows'}
           </caption>
           <thead>
             <tr role="row">
@@ -536,52 +718,57 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
             </tr>
           </thead>
           <tbody>
-            {sheet.rows.map((row, rowIndex) => (
-              <tr key={rowIndex} role="row">
-                <th scope="row" role="rowheader">
-                  {rowIndex + 1}
-                </th>
-                {Array.from({ length: columnCount }, (_, columnIndex) => {
-                  if (merged.covered.has(`${rowIndex}:${columnIndex}`)) return null;
-                  const cell = row[columnIndex];
-                  const span = merged.anchors.get(`${rowIndex}:${columnIndex}`);
-                  const inSelection = isCellInSelection(selection, rowIndex, columnIndex);
-                  const isActive = selection.active.row === rowIndex && selection.active.column === columnIndex;
-                  const label = describeCell(rowIndex, columnIndex, cell, merged);
-                  const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
-                  return (
-                    <td
-                      key={columnIndex}
-                      role="gridcell"
-                      tabIndex={isActive ? 0 : -1}
-                      aria-selected={inSelection}
-                      aria-label={label}
-                      colSpan={span?.columnSpan}
-                      rowSpan={span?.rowSpan}
-                      ref={(el) => {
-                        if (el) cellRefs.current.set(`${rowIndex}:${columnIndex}`, el);
-                        else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
-                      }}
-                      onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
-                      onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
-                    >
-                      {isEditing ? (
-                        <input
-                          ref={editorRef}
-                          aria-label={label}
-                          value={editText}
-                          onChange={(event) => setEditText(event.target.value)}
-                          onKeyDown={onEditorKeyDown}
-                          onBlur={() => commitEdit('stay')}
-                        />
-                      ) : (
-                        cell?.text ?? ''
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {Array.from({ length: rowCount }, (_, rowIndex) => {
+              // Rows and columns past the sheet's own data are empty
+              // cells of the displayed grid.
+              const row = sheet.rows[rowIndex];
+              return (
+                <tr key={rowIndex} role="row">
+                  <th scope="row" role="rowheader">
+                    {rowIndex + 1}
+                  </th>
+                  {Array.from({ length: columnCount }, (_, columnIndex) => {
+                    if (merged.covered.has(`${rowIndex}:${columnIndex}`)) return null;
+                    const cell = row?.[columnIndex];
+                    const span = merged.anchors.get(`${rowIndex}:${columnIndex}`);
+                    const inSelection = isCellInSelection(selection, rowIndex, columnIndex);
+                    const isActive = selection.active.row === rowIndex && selection.active.column === columnIndex;
+                    const label = describeCell(rowIndex, columnIndex, cell, merged);
+                    const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
+                    return (
+                      <td
+                        key={columnIndex}
+                        role="gridcell"
+                        tabIndex={isActive ? 0 : -1}
+                        aria-selected={inSelection}
+                        aria-label={label}
+                        colSpan={span?.columnSpan}
+                        rowSpan={span?.rowSpan}
+                        ref={(el) => {
+                          if (el) cellRefs.current.set(`${rowIndex}:${columnIndex}`, el);
+                          else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
+                        }}
+                        onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
+                        onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
+                      >
+                        {isEditing ? (
+                          <input
+                            ref={editorRef}
+                            aria-label={label}
+                            value={editText}
+                            onChange={(event) => setEditText(event.target.value)}
+                            onKeyDown={onEditorKeyDown}
+                            onBlur={() => commitEdit('stay')}
+                          />
+                        ) : (
+                          cell?.text ?? ''
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

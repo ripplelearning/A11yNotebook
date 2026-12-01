@@ -108,6 +108,7 @@ export const IMPORT_EXTENSIONS = [
   'xlsx',
   'ods',
   'xls',
+  'a11ysheet',
   'pptx',
   'odp',
   'png',
@@ -250,7 +251,7 @@ export async function readImportSource(source: string, assertCurrent: () => void
       'Choose a supported note, document, image, audio, or cognitive asset. There is no internal importer for this format; use Open With for supported external documents.',
     );
   const extension = path.extname(source).toLowerCase();
-  const limit = ['.pdf', '.epub', '.docx', '.doc', '.xlsx', '.ods', '.xls', '.pptx', '.odp', '.webm', '.mp3', '.wav', '.m4a', '.ogg', '.flac'].includes(extension)
+  const limit = ['.pdf', '.epub', '.docx', '.doc', '.xlsx', '.ods', '.xls', '.a11ysheet', '.pptx', '.odp', '.webm', '.mp3', '.wav', '.m4a', '.ogg', '.flac'].includes(extension)
     ? 40 * 1024 * 1024
     : IMAGE_TYPES[extension] || extension === '.rtf'
       ? 20 * 1024 * 1024
@@ -300,7 +301,7 @@ export async function readImportSource(source: string, assertCurrent: () => void
   } else if (extension === '.docx') parseDocxStructure(bytes, { forImport: true });
   else if (extension === '.pdf') await validatePdfImport(bytes);
   else if (extension === '.epub') extractEpubPages(bytes, { forImport: true });
-  else if (extension === '.xlsx') parseXlsxWorkbook(bytes);
+  else if (extension === '.xlsx' || extension === '.a11ysheet') parseXlsxWorkbook(bytes);
   else if (extension === '.ods') parseOdsWorkbook(bytes);
   else if (extension === '.xls') parseXlsWorkbook(bytes);
   else if (extension === '.pptx') parsePptxDeck(bytes);
@@ -411,7 +412,7 @@ export async function readImport(source: string, assertCurrent: () => void, allo
     if (extension === '.docx') parseDocxStructure(content, { forImport: true });
     if (extension === '.pdf') await validatePdfImport(content);
     if (extension === '.epub') extractEpubPages(content, { forImport: true });
-    if (extension === '.xlsx') parseXlsxWorkbook(content);
+    if (extension === '.xlsx' || extension === '.a11ysheet') parseXlsxWorkbook(content);
     if (extension === '.ods') parseOdsWorkbook(content);
     if (extension === '.xls') parseXlsWorkbook(content);
     if (extension === '.pptx') parsePptxDeck(content);
