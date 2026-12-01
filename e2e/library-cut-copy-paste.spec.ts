@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   closeApp,
@@ -30,7 +31,13 @@ interface LaunchedApp {
   paths: SeedPaths;
 }
 
-async function launchClipboardApp(): Promise<LaunchedApp> {
+async function launchClipboardApp(options?: { trashable?: boolean }): Promise<LaunchedApp> {
+  // Undoing a copy paste deletes the duplicate to the Recycle Bin, and
+  // trashing refuses some mounts (a tmpfs /tmp): a test that undoes a
+  // copy seeds under the home directory, where trashing works, instead
+  // of the temp dir — the same technique templates-save-as-template
+  // uses for its discard test.
+  const baseDir = options?.trashable ? mkdtempSync(path.join(homedir(), 'a11y-e2e-clipboard-')) : undefined;
   const paths = seedLibrary([
     {
       name: 'Research',
@@ -40,7 +47,7 @@ async function launchClipboardApp(): Promise<LaunchedApp> {
       ],
     },
     { name: 'Archive', files: [{ name: 'Archived.md', content: '# Archived\n\nOld note.\n' }] },
-  ]);
+  ], baseDir);
   const { app, page } = await launchApp(paths.userDataDir);
   await waitForApp(page);
   await dismissTutorial(page);
@@ -169,6 +176,60 @@ test('pasting with an empty clipboard says nothing to paste', async () => {
     await focusCell(page, 'Idea.md');
     await pressShortcut(page, 'Control+V');
     await expect(statusLine(page)).toContainText('Nothing to paste. Cut or copy an item first.');
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+Z after a cut paste moves the note back', async () => {
+  const { app, page, paths } = await launchClipboardApp();
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+X');
+    await expect(statusLine(page)).toContainText('Cut Idea.md. Paste into a notebook to move it.');
+
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Archive' }).count());
+    await openNotebook(page, 'Archive');
+    await focusCell(page, 'Archived.md');
+    await pressShortcut(page, 'Control+V');
+    await expect(statusLine(page)).toContainText('Moved Idea.md into Archive.');
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea.md'))).toBe(true);
+
+    // Focus is on the pasted row in the grid: Ctrl+Z reverses the move.
+    await pressShortcut(page, 'Control+Z');
+    await expect(statusLine(page)).toContainText('Moved Idea.md back to Research.', { timeout: 30000 });
+    expect(existsSync(path.join(paths.libraryDir, 'Research', 'Idea.md'))).toBe(true);
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea.md'))).toBe(false);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+Z after a copy paste removes the duplicate', async () => {
+  const { app, page, paths } = await launchClipboardApp({ trashable: true });
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+C');
+    await expect(statusLine(page)).toContainText('Copied Idea.md. Paste into a notebook to duplicate it.');
+
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Archive' }).count());
+    await openNotebook(page, 'Archive');
+    await focusCell(page, 'Archived.md');
+    await pressShortcut(page, 'Control+V');
+    await expect(statusLine(page)).toContainText('Copied Idea.md as Idea copy.md into Archive.');
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea copy.md'))).toBe(true);
+
+    // Focus is on the pasted row in the grid: Ctrl+Z removes the duplicate.
+    await pressShortcut(page, 'Control+Z');
+    await expect(statusLine(page)).toContainText('Undid the paste: removed the copy of Idea.md.', {
+      timeout: 30000,
+    });
+    expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea copy.md'))).toBe(false);
+    expect(existsSync(path.join(paths.libraryDir, 'Research', 'Idea.md'))).toBe(true);
   } finally {
     await closeApp(app, paths);
   }

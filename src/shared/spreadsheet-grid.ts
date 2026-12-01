@@ -182,15 +182,72 @@ export function movePage(
   };
 }
 
+/** One step in a direction, span-aware like moveActive: from a merged anchor it lands past the span; into a merge it lands on the anchor. */
+function stepPosition(
+  position: GridPosition,
+  direction: 'up' | 'down' | 'left' | 'right',
+  bounds: GridBounds,
+  merged: MergedCellMap,
+): GridPosition {
+  return moveActive({ anchor: position, active: position }, direction, bounds, merged, false).active;
+}
+
+/**
+ * Ctrl+Arrow block jump: from a filled cell with a filled neighbour, land
+ * on the last filled cell of the block; otherwise land on the first
+ * filled cell past the gap, or the edge when there is none. A filled
+ * cell is whatever the caller's predicate says (the view passes the
+ * cell's text); merged cells are judged by their anchor.
+ */
+export function moveBlock(
+  selection: GridSelection,
+  direction: 'up' | 'down' | 'left' | 'right',
+  bounds: GridBounds,
+  merged: MergedCellMap,
+  isNonEmpty: (row: number, column: number) => boolean,
+  extend: boolean,
+): GridSelection {
+  const current = resolvePosition(merged, selection.active.row, selection.active.column);
+  const adjacent = stepPosition(current, direction, bounds, merged);
+  if (adjacent.row === current.row && adjacent.column === current.column) {
+    return { anchor: extend ? selection.anchor : current, active: current };
+  }
+  let next: GridPosition;
+  if (isNonEmpty(current.row, current.column) && isNonEmpty(adjacent.row, adjacent.column)) {
+    // End of the current block: walk while the next cell is filled.
+    next = adjacent;
+    for (;;) {
+      const after = stepPosition(next, direction, bounds, merged);
+      if ((after.row === next.row && after.column === next.column) || !isNonEmpty(after.row, after.column)) break;
+      next = after;
+    }
+  } else {
+    // First filled cell past the gap, or the edge when there is none.
+    next = adjacent;
+    for (;;) {
+      if (isNonEmpty(next.row, next.column)) break;
+      const after = stepPosition(next, direction, bounds, merged);
+      if (after.row === next.row && after.column === next.column) break;
+      next = after;
+    }
+  }
+  const landed = resolvePosition(merged, next.row, next.column);
+  return {
+    anchor: extend ? selection.anchor : landed,
+    active: landed,
+  };
+}
+
 /** A1-style reference for a 0-based position: { row: 1, column: 1 } -> "B2". */
 export function cellReference(row: number, column: number): string {
   return `${columnLabel(column)}${row + 1}`;
 }
 
 /**
- * The accessible name for a cell, in the same words the old per-cell
- * inputs used: "Row 1, column A, Rent" or "Row 1, column B, formula,
- * 1500". A merged anchor adds how far it spans.
+ * The accessible name for a cell, value first and coordinate second:
+ * "Rent, A1" or "1500, B3, formula". A merged anchor adds how far it
+ * spans, after the coordinate. The value leads so a screen reader user
+ * hears what the cell holds before where it sits.
  */
 export function describeCell(
   row: number,
@@ -209,7 +266,7 @@ export function describeCell(
           : span.rowSpan > 1
             ? `, merged across ${span.rowSpan} rows`
             : '';
-  return `Row ${row + 1}, column ${columnLabel(column)}${mergeNote}${cell?.formula ? ', formula' : ''}, ${cell?.text || 'empty'}`;
+  return `${cell?.text || 'empty'}, ${cellReference(row, column)}${mergeNote}${cell?.formula ? ', formula' : ''}`;
 }
 
 /** Plain-language selection: "B2", or "B2 to D4, 3 rows by 3 columns". */

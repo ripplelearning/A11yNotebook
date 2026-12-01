@@ -83,15 +83,15 @@ describe('spreadsheet preview', () => {
   it('renders an editable grid with row and column headers', async () => {
     stubVault();
     renderAttachment('Sheets/Budget.xlsx', '.xlsx');
-    expect(await screen.findByLabelText('Row 1, column A, Rent')).toBeInTheDocument();
-    expect(screen.getByLabelText('Row 1, column B, 1200')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Rent, A1')).toBeInTheDocument();
+    expect(screen.getByLabelText('1200, B1')).toBeInTheDocument();
     expect(screen.getByText('Budget — 2 rows')).toBeInTheDocument();
   });
 
   it('edits a cell and saves the updated workbook', async () => {
     stubVault();
     const saveRef = renderAttachment('Sheets/Budget.xlsx', '.xlsx');
-    const cell = await screen.findByLabelText('Row 1, column B, 1200');
+    const cell = await screen.findByLabelText('1200, B1');
     // Clicking a cell makes it the active cell; F2 edits the active cell.
     fireEvent.click(cell);
     fireEvent.keyDown(cell, { key: 'F2' });
@@ -118,26 +118,26 @@ describe('spreadsheet preview', () => {
   it('adds and deletes rows', async () => {
     stubVault();
     renderAttachment('Sheets/Budget.xlsx', '.xlsx');
-    await screen.findByLabelText('Row 1, column A, Rent');
+    await screen.findByLabelText('Rent, A1');
     fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
-    expect(screen.getByLabelText('Row 3, column A, empty')).toBeInTheDocument();
+    expect(screen.getByLabelText('empty, A3')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete row 1' }));
-    expect(screen.queryByLabelText('Row 1, column A, Rent')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Row 1, column A, Note')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Rent, A1')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Note, A1')).toBeInTheDocument();
   });
 
   it('offers a sheet picker for multi-sheet workbooks', async () => {
     stubVault();
     renderAttachment('Sheets/Budget.xlsx', '.xlsx');
-    await screen.findByLabelText('Row 1, column A, Rent');
+    await screen.findByLabelText('Rent, A1');
     fireEvent.change(screen.getByLabelText('Sheet'), { target: { value: '1' } });
-    expect(screen.getByLabelText('Row 1, column A, Only')).toBeInTheDocument();
+    expect(screen.getByLabelText('Only, A1')).toBeInTheDocument();
   });
 
   it('routes CSV files to the editable grid', async () => {
     stubVault();
     renderAttachment('Sheets/Budget.csv', '.csv');
-    expect(await screen.findByLabelText('Row 1, column A, Rent')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Rent, A1')).toBeInTheDocument();
   });
 });
 

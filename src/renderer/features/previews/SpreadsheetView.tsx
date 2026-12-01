@@ -15,6 +15,7 @@ import {
   describeSelection,
   isCellInSelection,
   moveActive,
+  moveBlock,
   movePage,
   moveToEdge,
   resolvePosition,
@@ -28,6 +29,12 @@ export interface SpreadsheetSheetApi {
   nextSheet: () => boolean;
   /** Switch to the previous sheet, wrapping around. False when no spreadsheet is open. */
   previousSheet: () => boolean;
+}
+
+/** One spreadsheet undo step: the workbook and sheet as they were before the change. */
+interface SpreadsheetUndoStep {
+  workbook: SpreadsheetWorkbook;
+  sheetIndex: number;
 }
 
 interface Props {
@@ -89,8 +96,16 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const pendingFocusRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
 
+  /** One undo step: the workbook and sheet as they were before the change. */
+  const UNDO_STACK_LIMIT = 50;
+  const undoStackRef = useRef<SpreadsheetUndoStep[]>([]);
+  const redoStackRef = useRef<SpreadsheetUndoStep[]>([]);
+
   useEffect(() => {
     let cancelled = false;
+    // A different file starts with no undo history.
+    undoStackRef.current = [];
+    redoStackRef.current = [];
     const vault = window.a11yNotebook?.vault;
     if (!vault) {
       setError('The local spreadsheet reader is unavailable.');
@@ -263,6 +278,56 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     [announce, normalizeSelectionValue],
   );
 
+  /**
+   * Apply a workbook change and record the step it replaces, so Ctrl+Z
+   * can restore it. Every mutation in this view goes through here; the
+   * mutator returns false when it changed nothing, and then nothing is
+   * recorded. Before the grid model every cell was a persistent input
+   * with native undo; the grid's transient editor has no undo target
+   * once an edit commits, so the view keeps its own stack instead.
+   */
+  const updateWorkbook = (mutate: (next: SpreadsheetWorkbook) => boolean): boolean => {
+    const current = workbookRef.current;
+    if (!current) return false;
+    const next = copyWorkbook(current);
+    if (!mutate(next)) return false;
+    undoStackRef.current.push({ workbook: current, sheetIndex });
+    if (undoStackRef.current.length > UNDO_STACK_LIMIT) undoStackRef.current.shift();
+    redoStackRef.current = [];
+    setWorkbook(next);
+    setDirty(true);
+    return true;
+  };
+
+  const undoSpreadsheet = () => {
+    const step = undoStackRef.current.pop();
+    if (!step || !workbookRef.current) {
+      announce('Nothing to undo in the spreadsheet.');
+      return;
+    }
+    redoStackRef.current.push({ workbook: workbookRef.current, sheetIndex });
+    setWorkbook(step.workbook);
+    setSheetIndex(step.sheetIndex);
+    setDirty(true);
+    pendingFocusRef.current = true;
+    announce('Undid the last spreadsheet change.');
+  };
+
+  const redoSpreadsheet = () => {
+    const step = redoStackRef.current.pop();
+    if (!step || !workbookRef.current) {
+      announce('Nothing to redo in the spreadsheet.');
+      return;
+    }
+    undoStackRef.current.push({ workbook: workbookRef.current, sheetIndex });
+    if (undoStackRef.current.length > UNDO_STACK_LIMIT) undoStackRef.current.shift();
+    setWorkbook(step.workbook);
+    setSheetIndex(step.sheetIndex);
+    setDirty(true);
+    pendingFocusRef.current = true;
+    announce('Redid the spreadsheet change.');
+  };
+
   const beginEdit = (row: number, column: number, initialText?: string) => {
     const cell = sheet?.rows[row]?.[column];
     editingRef.current = { row, column };
@@ -321,19 +386,24 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     setEditing(null);
     const { row, column } = target;
     const text = editText;
-    setWorkbook((current) => {
-      if (!current) return current;
-      const next = copyWorkbook(current);
-      const targetSheet = next.sheets[sheetIndex];
-      if (!targetSheet) return current;
-      while (targetSheet.rows.length <= row) targetSheet.rows.push([]);
-      const targetRow = targetSheet.rows[row];
-      if (!targetRow) return current;
-      while (targetRow.length <= column) targetRow.push({ text: '' });
-      targetRow[column] = applyCellEdit(targetRow[column] ?? { text: '' }, text);
-      return next;
-    });
-    setDirty(true);
+    const previous = sheet.rows[row]?.[column];
+    const edited = applyCellEdit(previous ?? { text: '' }, text);
+    if (
+      edited.text !== previous?.text ||
+      edited.formula !== previous?.formula ||
+      edited.value !== previous?.value
+    ) {
+      updateWorkbook((next) => {
+        const targetSheet = next.sheets[sheetIndex];
+        if (!targetSheet) return false;
+        while (targetSheet.rows.length <= row) targetSheet.rows.push([]);
+        const targetRow = targetSheet.rows[row];
+        if (!targetRow) return false;
+        while (targetRow.length <= column) targetRow.push({ text: '' });
+        targetRow[column] = edited;
+        return true;
+      });
+    }
     pendingFocusRef.current = true;
     if (move === 'stay') return;
     // Tab past the last column, or Enter past the last row, grows the
@@ -447,6 +517,23 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const onGridKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
     // The editor input handles its own keys while it is open.
     if (editing || !sheet) return;
+    // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo spreadsheet changes.
+    // The app leaves these keys to the grid while its cells have focus:
+    // grid cells are not editable, so native undo is a no-op there, and
+    // the note-edit timeline must not swallow the key to undo a note
+    // edit elsewhere. While the editor input is open, native undo in
+    // the input still applies (this handler returns early above).
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'z' || event.key === 'Z')) {
+      event.preventDefault();
+      if (event.shiftKey) redoSpreadsheet();
+      else undoSpreadsheet();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'y' || event.key === 'Y')) {
+      event.preventDefault();
+      redoSpreadsheet();
+      return;
+    }
     const bounds = { rowCount, columnCount };
     const extend = event.shiftKey;
     switch (event.key) {
@@ -456,7 +543,17 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       case 'ArrowRight': {
         event.preventDefault();
         const direction = event.key === 'ArrowUp' ? 'up' : event.key === 'ArrowDown' ? 'down' : event.key === 'ArrowLeft' ? 'left' : 'right';
-        applySelection(moveActive(selection, direction, bounds, merged, extend), extend);
+        // Ctrl+Arrow jumps across a block of filled cells to the start
+        // or end of the next or previous block; a plain arrow moves one cell.
+        const isCellNonEmpty = (row: number, column: number): boolean => {
+          const text = sheet.rows[row]?.[column]?.text;
+          return Boolean(text && text.trim() !== '');
+        };
+        const next =
+          event.ctrlKey || event.metaKey
+            ? moveBlock(selection, direction, bounds, merged, isCellNonEmpty, extend)
+            : moveActive(selection, direction, bounds, merged, extend);
+        applySelection(next, extend);
         break;
       }
       case 'Home':
@@ -588,58 +685,59 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   };
 
   const addRow = () => {
-    setWorkbook((current) => {
-      if (!current) return current;
-      const next = copyWorkbook(current);
-      const rows = next.sheets[sheetIndex].rows;
-      if (!rows) return current;
-      const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
-      rows.push(Array.from({ length: Math.max(width, 1) }, (): SpreadsheetCell => ({ text: '' })));
-      return next;
-    });
-    setDirty(true);
-    announce('Row added at the end of the sheet.');
+    if (
+      updateWorkbook((next) => {
+        const rows = next.sheets[sheetIndex]?.rows;
+        if (!rows) return false;
+        const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+        rows.push(Array.from({ length: Math.max(width, 1) }, (): SpreadsheetCell => ({ text: '' })));
+        return true;
+      })
+    )
+      announce('Row added at the end of the sheet.');
   };
 
   const addColumn = () => {
-    setWorkbook((current) => {
-      if (!current) return current;
-      const next = copyWorkbook(current);
-      const targetSheet = next.sheets[sheetIndex];
-      if (!targetSheet) return current;
-      for (const row of targetSheet.rows) row.push({ text: '' });
-      if (!targetSheet.rows.length) targetSheet.rows.push([{ text: '' }]);
-      return next;
-    });
-    setDirty(true);
-    announce('Column added at the end of the sheet.');
+    if (
+      updateWorkbook((next) => {
+        const targetSheet = next.sheets[sheetIndex];
+        if (!targetSheet) return false;
+        for (const row of targetSheet.rows) row.push({ text: '' });
+        if (!targetSheet.rows.length) targetSheet.rows.push([{ text: '' }]);
+        return true;
+      })
+    )
+      announce('Column added at the end of the sheet.');
   };
 
   const deleteRow = () => {
-    setWorkbook((current) => {
-      if (!current) return current;
-      const next = copyWorkbook(current);
-      const rows = next.sheets[sheetIndex].rows;
-      if (!rows || !rows.length) return current;
-      rows.splice(Math.min(selection.active.row, rows.length - 1), 1);
-      return next;
-    });
-    setDirty(true);
-    announce(`Row ${selection.active.row + 1} deleted.`);
+    const deleted = selection.active.row + 1;
+    if (
+      updateWorkbook((next) => {
+        const rows = next.sheets[sheetIndex]?.rows;
+        if (!rows || !rows.length) return false;
+        rows.splice(Math.min(selection.active.row, rows.length - 1), 1);
+        return true;
+      })
+    )
+      announce(`Row ${deleted} deleted.`);
   };
 
   const deleteColumn = () => {
-    setWorkbook((current) => {
-      if (!current) return current;
-      const next = copyWorkbook(current);
-      const rows = next.sheets[sheetIndex].rows;
-      if (!rows || !rows.some((row) => row.length > 0)) return current;
-      const column = Math.min(selection.active.column, Math.max(...rows.map((row) => row.length)) - 1);
-      for (const row of rows) row.splice(column, 1);
-      return next;
-    });
-    setDirty(true);
-    announce(`Column ${columnLabel(selection.active.column)} deleted.`);
+    const rows = sheet?.rows ?? [];
+    const deleted =
+      rows.length && rows.some((row) => row.length > 0)
+        ? Math.min(selection.active.column, Math.max(...rows.map((row) => row.length)) - 1)
+        : selection.active.column;
+    if (
+      updateWorkbook((next) => {
+        const targetRows = next.sheets[sheetIndex]?.rows;
+        if (!targetRows || !targetRows.some((row) => row.length > 0)) return false;
+        for (const row of targetRows) row.splice(deleted, 1);
+        return true;
+      })
+    )
+      announce(`Column ${columnLabel(deleted)} deleted.`);
   };
 
   if (error) return <p>{error}</p>;

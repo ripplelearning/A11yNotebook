@@ -79,28 +79,28 @@ async function pressGridEdge(page: Page, key: 'Home' | 'End') {
 test('arrow keys move the active cell and Home, End, and paging jump', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
-    const a1 = cell(page, 'Row 1, column A, Rent');
+    const a1 = cell(page, 'Rent, A1');
     await a1.click();
     await expect(a1).toBeFocused();
     await page.keyboard.press('ArrowRight');
-    await expect(cell(page, 'Row 1, column B, 1200')).toBeFocused();
+    await expect(cell(page, '1200, B1')).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(cell(page, 'Row 2, column B, 300')).toBeFocused();
+    await expect(cell(page, '300, B2')).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(cell(page, 'Row 2, column A, Food')).toBeFocused();
+    await expect(cell(page, 'Food, A2')).toBeFocused();
     await page.keyboard.press('End');
-    await expect(cell(page, 'Row 2, column B, 300')).toBeFocused();
+    await expect(cell(page, '300, B2')).toBeFocused();
     await pressGridEdge(page, 'End');
-    await expect(cell(page, 'Row 3, column B, formula, 1500')).toBeFocused();
+    await expect(cell(page, '1500, B3, formula')).toBeFocused();
     await pressGridEdge(page, 'Home');
-    await expect(cell(page, 'Row 1, column A, Rent')).toBeFocused();
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
     await page.keyboard.press('PageDown');
-    await expect(cell(page, 'Row 3, column A, Total')).toBeFocused();
+    await expect(cell(page, 'Total, A3')).toBeFocused();
     await page.keyboard.press('PageUp');
-    await expect(cell(page, 'Row 1, column A, Rent')).toBeFocused();
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
     // Arrow keys stop at the edges instead of leaving the sheet.
     await page.keyboard.press('ArrowUp');
-    await expect(cell(page, 'Row 1, column A, Rent')).toBeFocused();
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -110,19 +110,19 @@ test('arrow keys move the active cell and Home, End, and paging jump', async () 
 test('Shift+arrows extend the selection and announce its size', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
-    const a1 = cell(page, 'Row 1, column A, Rent');
+    const a1 = cell(page, 'Rent, A1');
     await a1.click();
     await page.keyboard.press('Shift+ArrowRight');
-    await expect(cell(page, 'Row 1, column A, Rent')).toHaveAttribute('aria-selected', 'true');
-    await expect(cell(page, 'Row 1, column B, 1200')).toHaveAttribute('aria-selected', 'true');
-    await expect(cell(page, 'Row 2, column A, Food')).toHaveAttribute('aria-selected', 'false');
+    await expect(cell(page, 'Rent, A1')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, '1200, B1')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'Food, A2')).toHaveAttribute('aria-selected', 'false');
     await expect(statusLine(page)).toContainText('A1 to B1, 1 row by 2 columns', { timeout: 30000 });
     await page.keyboard.press('Shift+ArrowDown');
     await expect(statusLine(page)).toContainText('A1 to B2, 2 rows by 2 columns', { timeout: 30000 });
     // A plain arrow collapses the range back to one cell.
     await page.keyboard.press('ArrowDown');
-    await expect(cell(page, 'Row 3, column B, formula, 1500')).toHaveAttribute('aria-selected', 'true');
-    await expect(cell(page, 'Row 1, column A, Rent')).toHaveAttribute('aria-selected', 'false');
+    await expect(cell(page, '1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'Rent, A1')).toHaveAttribute('aria-selected', 'false');
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -132,31 +132,31 @@ test('Shift+arrows extend the selection and announce its size', async () => {
 test('F2 edits, Enter commits and moves down, Escape cancels, typing starts editing', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
-    const b1 = cell(page, 'Row 1, column B, 1200');
+    const b1 = cell(page, '1200, B1');
     await b1.click();
     await page.keyboard.press('F2');
-    const editor = page.getByRole('textbox', { name: 'Row 1, column B, 1200' });
+    const editor = page.getByRole('textbox', { name: '1200, B1' });
     await expect(editor).toBeVisible();
     await expect(editor).toHaveValue('1200');
     await editor.fill('1300');
     await page.keyboard.press('Enter');
-    await expect(cell(page, 'Row 1, column B, 1300')).toBeVisible();
-    await expect(cell(page, 'Row 2, column B, 300')).toBeFocused();
+    await expect(cell(page, '1300, B1')).toBeVisible();
+    await expect(cell(page, '300, B2')).toBeFocused();
     // Escape restores the prior value.
     await page.keyboard.press('F2');
-    const second = page.getByRole('textbox', { name: 'Row 2, column B, 300' });
+    const second = page.getByRole('textbox', { name: '300, B2' });
     await second.fill('9999');
     await page.keyboard.press('Escape');
-    await expect(cell(page, 'Row 2, column B, 300')).toBeVisible();
-    await expect(cell(page, 'Row 2, column B, 9999')).toHaveCount(0);
-    await expect(cell(page, 'Row 2, column B, 300')).toBeFocused();
+    await expect(cell(page, '300, B2')).toBeVisible();
+    await expect(cell(page, '9999, B2')).toHaveCount(0);
+    await expect(cell(page, '300, B2')).toBeFocused();
     // Typing a character starts editing with that character.
-    await cell(page, 'Row 1, column A, Rent').click();
+    await cell(page, 'Rent, A1').click();
     await page.keyboard.press('x');
-    const typed = page.getByRole('textbox', { name: 'Row 1, column A, Rent' });
+    const typed = page.getByRole('textbox', { name: 'Rent, A1' });
     await expect(typed).toHaveValue('x');
     await page.keyboard.press('Escape');
-    await expect(cell(page, 'Row 1, column A, Rent')).toBeVisible();
+    await expect(cell(page, 'Rent, A1')).toBeVisible();
     // The committed edit survives a save back to disk.
     await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
     await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
@@ -173,17 +173,65 @@ test('F2 edits, Enter commits and moves down, Escape cancels, typing starts edit
 test('Ctrl+PageDown and Ctrl+PageUp switch sheets', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
-    const a1 = cell(page, 'Row 1, column A, Rent');
+    const a1 = cell(page, 'Rent, A1');
     await a1.click();
     await pressShortcut(page, 'Control+PageDown');
     await expect(page.locator('table caption')).toContainText('Notes — 1 row', { timeout: 30000 });
-    const title = cell(page, 'Row 1, column A, merged across 2 columns, Title');
+    const title = cell(page, 'Title, A1, merged across 2 columns');
     await expect(title).toBeVisible();
     await expect(title).toHaveAttribute('colspan', '2');
     await expect(statusLine(page)).toContainText('Sheet Notes.', { timeout: 30000 });
     await pressShortcut(page, 'Control+PageUp');
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
     await expect(statusLine(page)).toContainText('Sheet Budget.', { timeout: 30000 });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+arrows jump across blocks of filled cells', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const a1 = cell(page, 'Rent, A1');
+    await a1.click();
+    await expect(a1).toBeFocused();
+    // Row 1 is fully filled, so Ctrl+Right lands on the end of the block.
+    await pressShortcut(page, 'Control+ArrowRight');
+    await expect(cell(page, '1200, B1')).toBeFocused();
+    // Past the block there is nothing filled, so Ctrl+Right stays at the edge.
+    await pressShortcut(page, 'Control+ArrowRight');
+    await expect(cell(page, '1200, B1')).toBeFocused();
+    // Column A is fully filled, so Ctrl+Down lands on the end of the block.
+    await pressShortcut(page, 'Control+ArrowLeft');
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    await pressShortcut(page, 'Control+ArrowDown');
+    await expect(cell(page, 'Total, A3')).toBeFocused();
+    await pressShortcut(page, 'Control+ArrowUp');
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+Z undoes a committed spreadsheet edit, Ctrl+Shift+Z redoes it', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const b1 = cell(page, '1200, B1');
+    await b1.click();
+    await page.keyboard.press('F2');
+    const editor = page.getByRole('textbox', { name: '1200, B1' });
+    await editor.fill('1300');
+    await page.keyboard.press('Enter');
+    await expect(cell(page, '1300, B1')).toBeVisible();
+    await pressShortcut(page, 'Control+Z');
+    await expect(cell(page, '1200, B1')).toBeVisible();
+    await expect(cell(page, '1300, B1')).toHaveCount(0);
+    await expect(statusLine(page)).toContainText('Undid the last spreadsheet change.');
+    await pressShortcut(page, 'Control+Shift+Z');
+    await expect(cell(page, '1300, B1')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Redid the spreadsheet change.');
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

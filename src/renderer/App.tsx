@@ -621,6 +621,20 @@ export default function App() {
   } | null>(null);
   const entryClipboardRef = useRef(entryClipboard);
   entryClipboardRef.current = entryClipboard;
+  /**
+   * The last entry paste, so Ctrl+Z in the Notes and Files or Notebooks
+   * grid can reverse it: a cut moves back, a copy's duplicate is
+   * removed. One step only, replaced by a newer paste, cleared when
+   * undone or when the library closes. Paste itself is new in 1.9.30,
+   * so this undo never existed before — it is the minimal wiring for
+   * the Ctrl+Z the grids never had.
+   */
+  const lastEntryPasteRef = useRef<{
+    mode: 'cut' | 'copy';
+    sourcePath: string;
+    destinationPath: string;
+    name: string;
+  } | null>(null);
   const [deleteLibraryTarget, setDeleteLibraryTarget] = useState<{ name: string; path: string; permanent: boolean } | null>(null);
   const [deleteGuard, setDeleteGuard] = useState<{
     path: string;
@@ -1062,6 +1076,8 @@ export default function App() {
   // path via the command palette.
   const stepEditHistoryRef = useRef(stepEditHistory);
   stepEditHistoryRef.current = stepEditHistory;
+  // The latest undo-last-paste closure; assigned beside runLibraryPaste.
+  const undoLastEntryPasteRef = useRef<() => Promise<void>>(async () => undefined);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.altKey || !(event.ctrlKey || event.metaKey)) return;
@@ -1069,6 +1085,26 @@ export default function App() {
       const direction =
         key === 'z' && !event.shiftKey ? 'undo' : key === 'z' || key === 'y' ? 'redo' : null;
       if (!direction) return;
+      const target = event.target instanceof Element ? event.target : null;
+      // A cut or copy just pasted in the Notes and Files or Notebooks
+      // grid owns Ctrl+Z there: it reverses that paste (move back, or
+      // delete the duplicate) instead of reaching the note-edit
+      // timeline. There is no redo for a paste.
+      if (
+        direction === 'undo' &&
+        lastEntryPasteRef.current &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"]') &&
+        target?.closest('.details-view')
+      ) {
+        event.preventDefault();
+        void undoLastEntryPasteRef.current();
+        return;
+      }
+      // The spreadsheet grid owns Ctrl+Z/Y while its cells have focus:
+      // grid cells are not editable, so native undo is a no-op there,
+      // and the timeline must not swallow the key to undo a note edit
+      // elsewhere. The grid announces when it has nothing to undo.
+      if (target?.closest('table[role="grid"]')) return;
       const timeline = undoTimelineRef.current;
       if ((direction === 'undo' ? timeline.undo.length : timeline.redo.length) === 0) return;
       // Inside the note editor, the timeline always owns Ctrl+Z/Y.
@@ -1082,7 +1118,6 @@ export default function App() {
       // non-editable targets. Text fields keep their native undo, and an
       // open dialog keeps its own keyboard behavior.
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      const target = event.target instanceof Element ? event.target : null;
       if (
         target?.closest(
           'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, select, [contenteditable="true"], [role="textbox"]',
@@ -5888,6 +5923,7 @@ export default function App() {
           setEntryClipboard(null);
           await remapOpenStateAfterMove(sourcePath, destination);
           if (focusPasted) setPendingGridFocusPath(destination);
+          lastEntryPasteRef.current = { mode: 'cut', sourcePath, destinationPath: destination, name: source.name };
           setStatusMessage(`Moved ${source.name} into ${destinationName}.`);
         } finally {
           setRelocatingPath(undefined);
@@ -5904,6 +5940,7 @@ export default function App() {
         setVault(updated);
         setTreeSelection(destination);
         if (focusPasted) setPendingGridFocusPath(destination);
+        lastEntryPasteRef.current = { mode: 'copy', sourcePath, destinationPath: destination, name: source.name };
         setStatusMessage(`Copied ${source.name} as ${name} into ${destinationName}.`);
       }
     } catch (failure) {
@@ -5920,6 +5957,86 @@ export default function App() {
     }
     void runLibraryPaste(clipboard.path, pasteTargetNotebook(focusedPath));
   };
+
+  /**
+   * Reverse the last entry paste, for Ctrl+Z in the library grids. A cut
+   * moves the item back to where it came from (and the cut goes back on
+   * the clipboard, so it can be pasted again); a copy's duplicate is
+   * removed to the Recycle Bin, never permanently. When the pasted item
+   * or its original notebook is gone, the record is dropped and the
+   * undo says so instead of acting on a stale path.
+   */
+  const undoLastEntryPaste = async (): Promise<void> => {
+    const record = lastEntryPasteRef.current;
+    const bridge = window.a11yNotebook?.vault;
+    if (!record || !bridge || !vault) return;
+    const entries = vault.entries;
+    if (!findEntry(entries, record.destinationPath)) {
+      lastEntryPasteRef.current = null;
+      setStatusMessage('That paste can no longer be undone. The pasted item is gone.');
+      return;
+    }
+    if (record.mode === 'cut') {
+      if (openNotes.some((note) => note.content !== note.saved)) {
+        setStatusMessage('Save or resolve all unsaved notes before undoing the move.');
+        return;
+      }
+      const originalParent = parentPath(record.sourcePath);
+      if (originalParent && !findEntry(entries, originalParent)) {
+        lastEntryPasteRef.current = null;
+        setStatusMessage('That paste can no longer be undone. The notebook it came from is gone.');
+        return;
+      }
+      setRelocatingPath(record.destinationPath);
+      try {
+        const updated = await bridge.move(record.destinationPath, record.sourcePath);
+        if (!updated) return;
+        setVault(updated);
+        if (findEntry(updated.entries, record.destinationPath)) return; // Native confirmation was cancelled.
+        lastEntryPasteRef.current = null;
+        await remapOpenStateAfterMove(record.destinationPath, record.sourcePath);
+        setEntryClipboard({ mode: 'cut', path: record.sourcePath, libraryPath: vault.path });
+        setStatusMessage(
+          `Moved ${record.name} back to ${originalParent ? baseName(originalParent) : 'the library root'}.`,
+        );
+      } catch (failure) {
+        const message = cleanBridgeError(failure);
+        setStatusMessage(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
+      } finally {
+        setRelocatingPath(undefined);
+      }
+      return;
+    }
+    // A copy's duplicate goes with its own tasks (duplicates of the
+    // source's); a copy open with unsaved changes refuses instead.
+    if (
+      openNotes.some(
+        (note) =>
+          (note.path === record.destinationPath || note.path.startsWith(`${record.destinationPath}/`)) &&
+          note.content !== note.saved,
+      )
+    ) {
+      setStatusMessage('Save or resolve the unsaved changes in the copied item before undoing the paste.');
+      return;
+    }
+    try {
+      const updated = await bridge.delete(record.destinationPath);
+      if (!updated) return;
+      setVault(updated);
+      if (findEntry(updated.entries, record.destinationPath)) return;
+      lastEntryPasteRef.current = null;
+      setOpenNotes((current) =>
+        current.filter(
+          (item) => item.path !== record.destinationPath && !item.path.startsWith(`${record.destinationPath}/`),
+        ),
+      );
+      setStatusMessage(`Undid the paste: removed the copy of ${record.name}.`);
+    } catch (failure) {
+      const message = cleanBridgeError(failure);
+      setStatusMessage(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
+    }
+  };
+  undoLastEntryPasteRef.current = undoLastEntryPaste;
 
   const openContextMenu = (target: HTMLElement, pointer?: { x: number; y: number }) => {
     if (activeDialog || itemDialog || activeConflict || document.querySelector('[role="dialog"], [role="alertdialog"]'))
@@ -6011,6 +6128,7 @@ export default function App() {
   // The app returns to the Libraries view with focus on the libraries grid.
   const closeLibraryState = () => {
     vaultGenerationRef.current += 1;
+    lastEntryPasteRef.current = null;
     setVault(null);
     setOpenNotes([]);
     setAttachment(null);
