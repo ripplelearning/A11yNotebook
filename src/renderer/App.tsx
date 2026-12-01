@@ -5995,7 +5995,7 @@ export default function App() {
         if (findEntry(updated.entries, record.destinationPath)) return; // Native confirmation was cancelled.
         lastEntryPasteRef.current = null;
         await remapOpenStateAfterMove(record.destinationPath, record.sourcePath);
-        setEntryClipboard({ mode: 'cut', path: record.sourcePath });
+        setEntryClipboard({ mode: 'cut', path: record.sourcePath, libraryPath: vault.path });
         setStatusMessage(
           `Moved ${record.name} back to ${originalParent ? baseName(originalParent) : 'the library root'}.`,
         );
