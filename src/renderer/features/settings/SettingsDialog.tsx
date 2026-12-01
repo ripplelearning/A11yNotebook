@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { COMMANDS, defaultShortcut } from '../../../shared/command-registry';
 import { DEFAULT_SETTINGS, validateSettings, type NotebookSettings } from '../../../shared/settings';
-import { TRANSCRIPTION_MODELS } from '../../../shared/audio';
+import { TRANSCRIPTION_MODELS, audioInputDevices, microphoneDisplayLabel, type MicrophoneDevice } from '../../../shared/audio';
 import Modal from '../../components/Modal';
 import {
   refreshPdfReadingPreferences,
@@ -64,6 +64,25 @@ export default function SettingsDialog({
   isMac = false,
 }: Props) {
   const [draft, setDraft] = useState(settings);
+  // Microphones listed for the Microphone setting, read once when the
+  // dialog opens. Labels need microphone permission; before the first
+  // dictation the list may be unlabelled, so the numbered fallbacks
+  // apply. When the list cannot be read at all, the setting keeps the
+  // saved choice (or the default) and offers nothing to change.
+  const [microphones, setMicrophones] = useState<MicrophoneDevice[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const enumerate = navigator.mediaDevices?.enumerateDevices?.bind(navigator.mediaDevices);
+    if (!enumerate) return;
+    void enumerate()
+      .then((devices) => {
+        if (!cancelled) setMicrophones(audioInputDevices(devices));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const capture = useShortcutCapture(
     draft.shortcuts,
     (id, shortcut) =>
@@ -360,6 +379,52 @@ export default function SettingsDialog({
               {option.label} ({option.size}): {option.summary}
             </label>
           ))}
+        </fieldset>
+        <fieldset>
+          <legend>
+            <h3>Microphone</h3>
+          </legend>
+          <p>
+            The microphone dictation and audio notes record from. Dictation asks the first time it starts
+            when more than one microphone is available; changing it here changes it for later dictations
+            too.
+          </p>
+          <label>
+            Microphone
+            <select
+              value={draft.microphoneDeviceId ?? ''}
+              onChange={(event) => {
+                const deviceId = event.target.value;
+                const device = microphones.find((candidate) => candidate.deviceId === deviceId);
+                setDraft({
+                  ...draft,
+                  microphoneDeviceId: deviceId ? deviceId : undefined,
+                  microphoneDeviceLabel: device ? device.label : undefined,
+                });
+              }}
+            >
+              <option value="">Default microphone</option>
+              {microphones.map((device, index) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {microphoneDisplayLabel(device, index)}
+                </option>
+              ))}
+              {draft.microphoneDeviceId &&
+              !microphones.some((device) => device.deviceId === draft.microphoneDeviceId) ? (
+                <option value={draft.microphoneDeviceId}>
+                  {draft.microphoneDeviceLabel
+                    ? `${draft.microphoneDeviceLabel} (not connected)`
+                    : 'Saved microphone (not connected)'}
+                </option>
+              ) : null}
+            </select>
+          </label>
+          {microphones.length === 0 ? (
+            <p>
+              No microphones could be listed. Dictation uses the default microphone until a choice is
+              made.
+            </p>
+          ) : null}
         </fieldset>
         <h3>Automatic backups</h3>
         <label>

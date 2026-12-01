@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  chooseMicrophoneIfAsked,
   closeApp,
   dismissTutorial,
   launchApp,
@@ -72,6 +73,9 @@ test('F9 mutes and unmutes the microphone during dictation', async () => {
 
     await pressShortcut(page, 'Control+Alt+D');
     await chooseModel(page);
+    // The fake-device flags list two fake microphones, so the picker
+    // asks which one to use before dictation starts.
+    await chooseMicrophoneIfAsked(page);
     await expect(statusLine(page)).toContainText('Dictating.');
 
     await pressShortcut(page, 'F9');
@@ -112,6 +116,10 @@ test('denied microphone shows the blocked dialog with Retry, and Alt+Ctrl+D retr
 
     await pressShortcut(page, 'Control+Alt+D');
     await chooseModel(page);
+    // The runner may list more than one microphone, in which case the
+    // picker asks which one to use; choosing it still hits the stubbed
+    // microphone and the blocked dialog.
+    await chooseMicrophoneIfAsked(page);
     const blocked = page.getByRole('alertdialog', { name: 'Microphone is blocked' });
     await expect(blocked).toBeVisible({ timeout: 15000 });
     await expect(blocked.getByText(/cannot use the microphone/)).toBeVisible();
@@ -119,6 +127,7 @@ test('denied microphone shows the blocked dialog with Retry, and Alt+Ctrl+D retr
 
     // Retry tries the microphone again (still denied) — the dialog stays.
     await blocked.getByRole('button', { name: 'Retry' }).click();
+    await chooseMicrophoneIfAsked(page);
     await expect(page.getByRole('alertdialog', { name: 'Microphone is blocked' })).toBeVisible();
     expect(await gumCalls()).toBe(2);
 
@@ -128,6 +137,7 @@ test('denied microphone shows the blocked dialog with Retry, and Alt+Ctrl+D retr
     await blocked.getByRole('button', { name: 'Cancel' }).click();
     await expect(blocked).toHaveCount(0);
     await pressShortcut(page, 'Control+Alt+D');
+    await chooseMicrophoneIfAsked(page);
     await expect(page.getByRole('alertdialog', { name: 'Microphone is blocked' })).toBeVisible({
       timeout: 15000,
     });

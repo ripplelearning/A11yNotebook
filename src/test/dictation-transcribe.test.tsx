@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../renderer/App';
 import type { NotebookBridge } from '../shared/bridge';
@@ -36,13 +36,19 @@ import { vaultExtensions } from './vault-extensions';
 const transcriberMocks = vi.hoisted(() => ({
   ensureModel: vi.fn<(optionId: string) => Promise<void>>(async () => {}),
   transcribe: vi.fn<(blob: Blob, optionId: string) => Promise<string>>(async () => 'Hello world.'),
+  /** Progress reports the fake engine emits before the load resolves. */
+  progressEvents: [] as { fraction: number; file?: string }[],
 }));
 
 vi.mock('../renderer/features/audio/transcription', () => {
   class FakeLocalTranscriber {
     loadedModelId: string | null = null;
     status = 'idle';
-    async ensureModel(optionId: string): Promise<void> {
+    async ensureModel(
+      optionId: string,
+      onProgress?: (progress: { fraction: number; file?: string }) => void,
+    ): Promise<void> {
+      for (const event of transcriberMocks.progressEvents) onProgress?.(event);
       await transcriberMocks.ensureModel(optionId);
       this.loadedModelId =
         optionId === 'smaller' ? 'onnx-community/whisper-base' : 'onnx-community/whisper-small';
@@ -109,7 +115,9 @@ function installBridge(
   getUserMedia: (constraints: { audio: boolean }) => Promise<unknown>,
   settingsOverride: Partial<NotebookSettings> = {},
   entries: { name: string; content: string }[] = [{ name: 'Idea.md', content: NOTE_CONTENT }],
+  enumerateDevices?: () => Promise<{ deviceId: string; kind: string; label: string }[]>,
 ) {
+  let listener: ((command: MenuCommand) => void) | undefined;
   const vault: VaultInfo = {
     name: 'Study',
     path: '/study',
@@ -148,19 +156,29 @@ function installBridge(
     },
     setShortcutCaptureActive: vi.fn(),
     onMenuCommand: (callback: (command: MenuCommand) => void) => {
+      listener = callback;
       return () => {
-        void callback;
+        listener = undefined;
       };
     },
   };
   window.a11yNotebook = bridge as unknown as NotebookBridge;
   mediaDevicesDescriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
   Object.defineProperty(navigator, 'mediaDevices', {
-    value: { getUserMedia },
+    value: { getUserMedia, ...(enumerateDevices ? { enumerateDevices } : {}) },
     configurable: true,
   });
   vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
-  return { getUserMedia, saveSettings };
+  return { getUserMedia, saveSettings, menu: (command: MenuCommand) => act(() => listener?.(command)) };
+}
+
+async function openSettingsViaPalette(menu: (command: MenuCommand) => void) {
+  menu('command-search');
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+  const search = within(palette).getByRole('searchbox', { name: 'Search Command Palette' });
+  fireEvent.change(search, { target: { value: 'settings' } });
+  fireEvent.click(within(palette).getByRole('button', { name: 'Settings' }));
+  return screen.findByRole('dialog', { name: 'Settings' });
 }
 
 beforeEach(() => {
@@ -168,6 +186,7 @@ beforeEach(() => {
   transcriberMocks.ensureModel.mockImplementation(async () => {});
   transcriberMocks.transcribe.mockReset();
   transcriberMocks.transcribe.mockImplementation(async () => 'Hello world.');
+  transcriberMocks.progressEvents = [];
 });
 
 afterEach(() => {
@@ -449,5 +468,284 @@ describe('dictation transcription', () => {
     fireEvent.click(await screen.findByRole('treeitem', { name: /Other\.md/ }));
     await screen.findByRole('heading', { name: 'Other', level: 2 });
     expect(screen.queryByText(/Hello world\./)).not.toBeInTheDocument();
+  });
+
+  it('announces download progress at milestones while the model downloads', async () => {
+    // Tristen's 1.9.30 verdict: no accessible updates on download
+    // progress, so she could not tell whether the larger model had
+    // finished downloading. The status live region must announce
+    // quarter milestones as the download proceeds.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia, {
+      transcriptionModel: 'smaller',
+      transcriptionModelsDownloaded: ['smaller'],
+    });
+    let resolveLoad!: () => void;
+    const loadGate = new Promise<void>((resolve) => {
+      resolveLoad = resolve;
+    });
+    transcriberMocks.progressEvents = [{ fraction: 0.3 }, { fraction: 0.6 }];
+    transcriberMocks.ensureModel.mockImplementationOnce(() => loadGate);
+    render(<App />);
+    await openNoteInEditMode();
+    await startDictation();
+
+    await stopDictation();
+    await expectStatus('Downloading the transcription model: 50% complete.');
+    resolveLoad();
+    await expectStatus('Dictation inserted.');
+  });
+
+  it('asks for the model again after a download failure, instead of trusting the failed choice', async () => {
+    // The 1.9.30 retry loop: the model was chosen in the chooser,
+    // the download failed (CSP), and every later dictation in the
+    // session went straight to recording without asking again — the
+    // in-session confirmation was never revoked by the failure.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia);
+    transcriberMocks.ensureModel.mockRejectedValueOnce(new Error('Failed to fetch'));
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Download model' }));
+    await expectStatus('Dictating. Press Ctrl+Alt+D again to stop, or F9 to turn the microphone off.');
+
+    await stopDictation();
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'The transcription model could not be downloaded',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard recording' }));
+    await expectStatus('Recording discarded.');
+
+    // Dictating again re-opens the chooser with the notice that the
+    // saved choice never downloaded, instead of recording with no model.
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const reAsk = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    expect(within(reAsk).getByText(/has not downloaded yet/)).toBeInTheDocument();
+  });
+
+  it('asks on first dictation when the model was picked in Settings, not the chooser', async () => {
+    // Tristen's 1.9.30 verdict: first-time dictation did not ask which
+    // model to use. A model changed in Settings used to count as
+    // confirmed in the session, so dictation trusted a choice whose
+    // files never downloaded. Picking it in Settings must not skip
+    // the chooser: the first dictation re-asks, with the notice.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    const { menu } = installBridge(getUserMedia);
+    render(<App />);
+    await openNoteInEditMode();
+
+    const settingsDialog = await openSettingsViaPalette(menu);
+    fireEvent.click(
+      within(settingsDialog).getByRole('radio', { name: /Larger model/ }),
+    );
+    fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Save settings' }));
+    await expectStatus('Settings saved.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Choose a transcription model' });
+    expect(within(chooser).getByText(/has not downloaded yet/)).toBeInTheDocument();
+  });
+
+  it('asks which microphone to use when more than one is available, and records from the chosen one', async () => {
+    // Tristen's 1.9.30 hypothesis: dictation never asked which
+    // microphone source to use. With two microphones and no saved
+    // choice, the first dictation asks, and the recording uses the
+    // microphone picked — not the default.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    const { saveSettings } = installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a microphone' });
+    expect(within(picker).getByText('Built-in Microphone')).toBeInTheDocument();
+    expect(within(picker).getByText('USB Headset')).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('radio', { name: 'USB Headset' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Use this microphone' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+
+    // No probe: the labels were already known, so the microphone was
+    // used exactly once, with the chosen device.
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-2' } } });
+    await vi.waitFor(() =>
+      expect(saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ microphoneDeviceId: 'mic-2' }),
+      ),
+    );
+
+    await stopDictation();
+    await expectStatus('Dictation inserted.');
+  });
+
+  it('does not ask when only one microphone is available', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [{ deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' }],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(screen.queryByRole('dialog', { name: 'Choose a microphone' })).not.toBeInTheDocument();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+  });
+
+  it('does not count the system-default pseudo-device as a second microphone', async () => {
+    // Chromium lists the system default alongside each real
+    // microphone (deviceId "default"), so one real microphone looks
+    // like two entries. The picker must not ask a single-microphone
+    // user to choose — this is what broke the CI end-to-end tests,
+    // where the fake-device flags list "default" plus two fake inputs.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'default', kind: 'audioinput', label: 'Default' },
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(screen.queryByRole('dialog', { name: 'Choose a microphone' })).not.toBeInTheDocument();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+  });
+
+  it('lists only real microphones in the picker, not the system default', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'default', kind: 'audioinput', label: 'Fake Default Audio Input' },
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Fake Audio Input 1' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'Fake Audio Input 2' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a microphone' });
+    expect(within(picker).queryByText('Fake Default Audio Input')).not.toBeInTheDocument();
+    expect(within(picker).getByText('Fake Audio Input 1')).toBeInTheDocument();
+    expect(within(picker).getByText('Fake Audio Input 2')).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('radio', { name: 'Fake Audio Input 2' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Use this microphone' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-2' } } });
+  });
+
+  it('uses the saved microphone without asking again', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      {
+        transcriptionModel: 'smaller',
+        transcriptionModelsDownloaded: ['smaller'],
+        microphoneDeviceId: 'mic-2',
+        microphoneDeviceLabel: 'USB Headset',
+      },
+      undefined,
+      async () => [
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(screen.queryByRole('dialog', { name: 'Choose a microphone' })).not.toBeInTheDocument();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-2' } } });
+  });
+
+  it('starts nothing when the microphone picker is cancelled', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      async () => [
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+      ],
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a microphone' });
+    fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }));
+    await expectStatus('Dictation is off.');
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Stop dictation' })).not.toBeInTheDocument();
+  });
+
+  it('probes for microphone permission when the device list has no labels yet', async () => {
+    // Labels need microphone permission: with two unlabelled devices
+    // the app grants it with a short probe, reads the list again, and
+    // the picker names each microphone instead of "Microphone 1" and
+    // "Microphone 2".
+    const stopTrack = vi.fn();
+    const seenConstraints: unknown[] = [];
+    const getUserMedia = vi.fn(async (constraints: { audio: boolean }) => {
+      seenConstraints.push(constraints);
+      return { getTracks: () => [{ stop: stopTrack }] };
+    });
+    const enumerateDevices = vi
+      .fn()
+      .mockImplementationOnce(async () => [
+        { deviceId: 'mic-1', kind: 'audioinput', label: '' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: '' },
+      ])
+      .mockImplementationOnce(async () => [
+        { deviceId: 'mic-1', kind: 'audioinput', label: 'Built-in Microphone' },
+        { deviceId: 'mic-2', kind: 'audioinput', label: 'USB Headset' },
+      ]);
+    installBridge(
+      getUserMedia,
+      { transcriptionModel: 'smaller', transcriptionModelsDownloaded: ['smaller'] },
+      undefined,
+      enumerateDevices,
+    );
+    render(<App />);
+    await openNoteInEditMode();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+    // The probe asked for the default microphone first and released
+    // it, then the list was read again — now with labels, so the
+    // picker names the microphones.
+    const picker = await screen.findByRole('dialog', { name: 'Choose a microphone' });
+    expect(stopTrack).toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+    expect(within(picker).getByText('USB Headset')).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('radio', { name: 'USB Headset' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Use this microphone' }));
+    await screen.findByRole('button', { name: 'Stop dictation' });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(seenConstraints[1]).toEqual({ audio: { deviceId: { exact: 'mic-2' } } });
   });
 });

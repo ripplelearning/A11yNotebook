@@ -29,6 +29,20 @@ export interface PipelineOptions {
   }) => void;
 }
 
+/**
+ * One progress report while a model downloads: the fraction of the
+ * file currently downloading, and that file's name when the library
+ * reports it. The library reports progress per file, not for the
+ * whole download — there is no total until every file is known — so
+ * callers must not present the fraction as overall progress.
+ */
+export interface ModelDownloadProgress {
+  /** 0..1 progress of the file currently downloading. */
+  fraction: number;
+  /** File being downloaded, for example 'onnx/encoder_model.onnx'. */
+  file?: string;
+}
+
 export interface TranscriptionDeps {
   createPipeline: (
     task: 'automatic-speech-recognition',
@@ -91,7 +105,7 @@ export class LocalTranscriber {
   /** Download (once) and load the chosen model. Safe to call repeatedly. */
   async ensureModel(
     optionId: TranscriptionModelOption['id'],
-    onProgress?: (fraction: number) => void,
+    onProgress?: (progress: ModelDownloadProgress) => void,
   ): Promise<void> {
     const option = TRANSCRIPTION_MODELS.find((candidate) => candidate.id === optionId);
     if (!option) throw new Error('Choose a transcription model first.');
@@ -118,13 +132,13 @@ export class LocalTranscriber {
 
   private async load(
     option: TranscriptionModelOption,
-    onProgress?: (fraction: number) => void,
+    onProgress?: (progress: ModelDownloadProgress) => void,
   ): Promise<void> {
-    const progress_callback = (data: { status: string; progress?: number }) => {
+    const progress_callback = (data: { status: string; file?: string; progress?: number }) => {
       if (data.status === 'progress' && typeof data.progress === 'number') {
-        onProgress?.(Math.max(0, Math.min(1, data.progress / 100)));
+        onProgress?.({ fraction: Math.max(0, Math.min(1, data.progress / 100)), file: data.file });
       }
-      if (data.status === 'done') onProgress?.(1);
+      if (data.status === 'done') onProgress?.({ fraction: 1, file: data.file });
     };
     try {
       // Full-precision weights on WebGPU: the reliable path, and the

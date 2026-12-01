@@ -59,6 +59,34 @@ describe('packaged Content Security Policy lets dictation download its model', (
     expect(connectSrc).toContain('https://*.hf.co');
   });
 
+  it('allows the jsDelivr CDN the ONNX runtime downloads from at runtime', () => {
+    // @huggingface/transformers does not bundle onnxruntime-web: at
+    // pipeline time it fetches the WASM factory (.mjs) and binary
+    // (.wasm) from https://cdn.jsdelivr.net/npm/onnxruntime-web@<version>/dist/
+    // (transformers sets ONNX_ENV.wasm.wasmPaths to that prefix when
+    // nothing else is set). In 1.9.30 the packaged build refused both
+    // fetches — connect-src had no jsDelivr host — so the runtime
+    // could not load at all and dictation failed with "no available
+    // backend found". A fetch checks every hop against connect-src.
+    const connectSrc = directive(productionCsp(), 'connect-src').split(' ');
+    expect(connectSrc).toContain('https://cdn.jsdelivr.net');
+  });
+
+  it('allows the jsDelivr CDN and blob: scripts the ONNX runtime imports', () => {
+    // In Electron (not a Chrome extension, so IS_CHROME_AVAILABLE is
+    // false) transformers fetches the WASM factory and imports it
+    // from a blob: URL; when that fetch fails it falls back to
+    // importing the jsDelivr URL directly — Tristen's 1.9.30 error
+    // was exactly "Failed to fetch dynamically imported module:
+    // https://cdn.jsdelivr.net/npm/onnxruntime-web@.../ort-wasm-simd-threaded.asyncify.mjs".
+    // Both import shapes are governed by script-src, so both hosts
+    // must be allowed there. blob: here is safe: only this page's
+    // own code can create blob: URLs.
+    const scriptSrc = directive(productionCsp(), 'script-src').split(' ');
+    expect(scriptSrc).toContain('https://cdn.jsdelivr.net');
+    expect(scriptSrc).toContain('blob:');
+  });
+
   it('does not open connect-src to every HTTPS host', () => {
     const connectSrc = directive(productionCsp(), 'connect-src').split(' ');
     expect(connectSrc).not.toContain('https:');

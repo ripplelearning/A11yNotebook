@@ -8,7 +8,12 @@
  * which saves it through the main-process bridge; this module never
  * touches the filesystem.
  */
-import { pickRecordingMimeType, recordingExtension } from '../../../shared/audio';
+import {
+  pickRecordingMimeType,
+  recordingExtension,
+  type MicrophoneAudioConstraint,
+  type MicrophoneConstraints,
+} from '../../../shared/audio';
 
 export type RecorderStatus = 'idle' | 'recording' | 'stopped' | 'error';
 
@@ -30,12 +35,18 @@ export interface RecorderLike {
 }
 
 export interface RecorderDeps {
-  getUserMedia(constraints: { audio: boolean }): Promise<RecorderStream>;
+  getUserMedia(constraints: MicrophoneConstraints): Promise<RecorderStream>;
   createRecorder(
     stream: RecorderStream,
     options: { mimeType: string },
   ): RecorderLike;
   isTypeSupported(mimeType: string): boolean;
+  /**
+   * Which microphone to record from: true for the default, or an exact
+   * deviceId chosen in the microphone dialog or Settings. Defaults to
+   * the default microphone.
+   */
+  audioConstraint?: MicrophoneAudioConstraint;
 }
 
 export interface FinishedRecording {
@@ -104,7 +115,7 @@ export class AudioRecorder {
     this.discardOnFinish = false;
     let stream: RecorderStream;
     try {
-      stream = await this.deps.getUserMedia({ audio: true });
+      stream = await this.deps.getUserMedia({ audio: this.deps.audioConstraint ?? true });
     } catch (error) {
       this.status = 'error';
       const details = thrownErrorDetails(error, 'Microphone is unavailable.');
