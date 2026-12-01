@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.33')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.34')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -81,6 +81,13 @@ describe('release notes by version', () => {
 
   it("1.9.32 re-ships 1.9.31's entries: 1.9.31 never published, so the version users install shows the same fixes", () => {
     const sections = getReleaseNotesForVersion('1.9.32');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(11);
+    expect(allItems(sections)).toEqual(allItems(getReleaseNotesForVersion('1.9.31')));
+  });
+
+  it("1.9.33 re-ships 1.9.31's entries: neither 1.9.31 nor 1.9.32 published, so the version users install shows the same fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.33');
     expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
     expect(allItems(sections)).toHaveLength(11);
     expect(allItems(sections)).toEqual(allItems(getReleaseNotesForVersion('1.9.31')));

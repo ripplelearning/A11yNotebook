@@ -80,12 +80,20 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.30 re-ships 1.9.29's new
-    // features (Windows-only) plus its own Mac-build change.
-    await expect(whatsNew.getByText(/Spreadsheets now behave like a grid/)).toBeVisible();
-    await expect(whatsNew.getByText(/Spreadsheet is now a choice when you create a new note/)).toBeVisible();
-    await expect(whatsNew.getByText(/Cut, copy, and paste now work for notes, files, links/)).toBeVisible();
-    await expect(whatsNew.getByText(/The Mac build ships again/)).toBeVisible();
+    // Only the running version's entries: 1.9.33 re-ships 1.9.31's fixes
+    // (1.9.31's and 1.9.32's release builds both failed before publishing,
+    // so no 1.9.31 or 1.9.32 build ever reached users).
+    await expect(whatsNew.getByText(/Dictation asks which microphone/)).toBeVisible();
+    await expect(whatsNew.getByText(/Cut, copy, and paste now work across libraries and drives/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet notes now use a generic/)).toBeVisible();
+    await expect(whatsNew.getByText(/Date Created column, to the right of Type/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet cells now announce value first/)).toBeVisible();
+    await expect(whatsNew.getByText(/Undo \(Ctrl\+Z\) works in spreadsheets again/)).toBeVisible();
+    await expect(whatsNew.getByText(/Dictation transcribes in the installed app again/)).toBeVisible();
+    await expect(whatsNew.getByText(/Dialog-created tasks no longer create a Tasks notebook/)).toBeVisible();
+    await expect(whatsNew.getByText(/Activating a bookmark from the Bookmarks list/)).toBeVisible();
+    await expect(whatsNew.getByText(/only the current version’s changes/)).toBeVisible();
+    await expect(whatsNew.getByText(/Opening a spreadsheet note with Enter/)).toBeVisible();
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
     await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);

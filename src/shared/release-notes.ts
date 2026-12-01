@@ -332,6 +332,36 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.31's and 1.9.32's release builds both failed before anything was
+  // published, so no 1.9.31 or 1.9.32 build ever reached users. 1.9.33
+  // re-ships the same user-visible changes (the 1.9.30 precedent) so
+  // What's New in the version users install shows the real fixes.
+  {
+    version: '1.9.33',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Dictation asks which microphone to use when there is more than one, and announces download progress while a transcription model downloads.',
+          'Cut, copy, and paste now work across libraries and drives: copy a note into another folder or drive, paste a notebook into another notebook to make it a sub-notebook, or move a notebook into a different library.',
+          'Spreadsheet notes now use a generic .a11ysheet extension and the Type column shows "Spreadsheet". A new spreadsheet starts with 50 rows and 50 columns; Tab in the last column adds another column and Enter in the last row adds another row.',
+          'The Notes and Files grid has a Date Created column, to the right of Type, in MM/DD/YYYY and sortable.',
+          'Spreadsheet cells now announce value first, then position — "SC ID, A1".',
+          'Undo (Ctrl+Z) works in spreadsheets again, and Ctrl+ArrowKey jumps to the previous or next block of text in a row or column.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Dictation transcribes in the installed app again. The packaged build’s security policy blocked the download of the transcription runtime itself, so dictation worked in development and never in the shipped build. A failed download now re-opens the model chooser instead of silently keeping a choice that never downloaded.',
+          'Dialog-created tasks no longer create a Tasks notebook or folder. Tasks live in the Tasks view; the only tasks that also exist elsewhere are the ones you create in a Markdown note.',
+          'Activating a bookmark from the Bookmarks list in a Markdown note now lands focus on the containing heading, so the screen reader stays in reading mode instead of switching to forms mode, while the selection still lands on the exact bookmarked line. A position bookmark jump lands on the exact bookmarked spot, not the heading before it.',
+          'What’s New (Help menu and the tutorial’s last page) now shows only the current version’s changes, not every change since 1.9.17.',
+          'Opening a spreadsheet note with Enter now moves keyboard focus to the beginning of the spreadsheet, like any other note type.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

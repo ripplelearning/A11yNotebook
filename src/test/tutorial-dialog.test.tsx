@@ -64,9 +64,9 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.32 re-ships 1.9.31's fixes
-    // (1.9.31's release build failed before publishing, so no 1.9.31
-    // build ever reached users).
+    // Only the running version's entries: 1.9.33 re-ships 1.9.31's fixes
+    // (1.9.31's and 1.9.32's release builds both failed before publishing,
+    // so no 1.9.31 or 1.9.32 build ever reached users).
     expect(screen.getByText(/Dictation asks which microphone/)).toBeInTheDocument();
     expect(screen.getByText(/Cut, copy, and paste now work across libraries and drives/)).toBeInTheDocument();
     expect(screen.getByText(/Spreadsheet notes now use a generic/)).toBeInTheDocument();
