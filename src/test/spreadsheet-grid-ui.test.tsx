@@ -397,7 +397,7 @@ describe('blank spreadsheet note', () => {
     stubVault();
     renderSheet();
     await screen.findByRole('grid', { name: 'Budget — 3 rows' });
-    expect(screen.getByLabelText('Row 1, column A, Rent')).toHaveFocus();
+    expect(screen.getByLabelText('Rent, A1')).toHaveFocus();
   });
 
   it('moves focus to the first cell again when a spreadsheet is reopened after a remount', async () => {
@@ -405,69 +405,69 @@ describe('blank spreadsheet note', () => {
     // load-time focus runs again: focus returns to the first cell
     // instead of staying in the Notes and Files grid.
     const { unmount } = renderBlank();
-    const first = await screen.findByLabelText('Row 1, column A, empty');
+    const first = await screen.findByLabelText('empty, A1');
     expect(first).toHaveFocus();
     first.blur();
     expect(first).not.toHaveFocus();
     unmount();
     renderBlank();
-    expect(await screen.findByLabelText('Row 1, column A, empty')).toHaveFocus();
+    expect(await screen.findByLabelText('empty, A1')).toHaveFocus();
   });
 
   it('opens a blank sheet as 50 rows by 50 columns with focus on the first cell', async () => {
     renderBlank();
     const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });
     expect(within(grid).getByRole('columnheader', { name: 'AX' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Row 50, column AX, empty')).toBeInTheDocument();
-    expect(screen.getByLabelText('Row 1, column A, empty')).toHaveFocus();
+    expect(screen.getByLabelText('empty, AX50')).toBeInTheDocument();
+    expect(screen.getByLabelText('empty, A1')).toHaveFocus();
   });
 
   it('Tab in the last column adds a column and moves into it', async () => {
     renderBlank();
-    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    const last = await screen.findByLabelText('empty, AX50');
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Tab' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 50, column AY, empty');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY50');
     expect(screen.getByRole('columnheader', { name: 'AY' })).toBeInTheDocument();
   });
 
   it('Enter in the last row adds a row and moves down into it', async () => {
     renderBlank();
-    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    const last = await screen.findByLabelText('empty, AX50');
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 51, column AX, empty');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AX51');
     expect(await screen.findByRole('grid', { name: 'Sheet1 — 51 rows' })).toBeInTheDocument();
   });
 
   it('Tab and Enter grow the sheet from the cell editor too', async () => {
     renderBlank();
-    const last = await screen.findByLabelText('Row 50, column AX, empty');
+    const last = await screen.findByLabelText('empty, AX50');
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'F2' });
-    const editor = screen.getByRole('textbox', { name: 'Row 50, column AX, empty' });
+    const editor = screen.getByRole('textbox', { name: 'empty, AX50' });
     fireEvent.change(editor, { target: { value: '99' } });
     fireEvent.keyDown(editor, { key: 'Tab' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 50, column AY, empty');
-    expect(screen.getByLabelText('Row 50, column AX, 99')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY50');
+    expect(screen.getByLabelText('99, AX50')).toBeInTheDocument();
 
-    const newLast = screen.getByLabelText('Row 50, column AY, empty');
+    const newLast = screen.getByLabelText('empty, AY50');
     fireEvent.click(newLast);
     fireEvent.keyDown(newLast, { key: 'F2' });
-    const secondEditor = screen.getByRole('textbox', { name: 'Row 50, column AY, empty' });
+    const secondEditor = screen.getByRole('textbox', { name: 'empty, AY50' });
     fireEvent.change(secondEditor, { target: { value: '7' } });
     fireEvent.keyDown(secondEditor, { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 51, column AY, empty');
-    expect(screen.getByLabelText('Row 50, column AY, 7')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY51');
+    expect(screen.getByLabelText('7, AY50')).toBeInTheDocument();
   });
 
   it('End reaches the last displayed column while Ctrl+End reaches the last used cell', async () => {
     renderBlank();
-    const a1 = await screen.findByLabelText('Row 1, column A, empty');
+    const a1 = await screen.findByLabelText('empty, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'End' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 1, column AX, empty');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AX1');
     fireEvent.keyDown(activeCell(), { key: 'End', ctrlKey: true });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Row 1, column A, empty');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A1');
   });
 });

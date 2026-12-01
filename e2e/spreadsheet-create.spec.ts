@@ -172,7 +172,7 @@ test('opening a spreadsheet with Enter moves focus to the first cell', async () 
     await expect(cell).toBeVisible({ timeout: 30000 });
     await cell.click();
     await page.keyboard.press('Enter');
-    const first = page.getByRole('gridcell', { name: 'Row 1, column A, empty', exact: true });
+    const first = page.getByRole('gridcell', { name: 'empty, A1', exact: true });
     await expect(first).toBeVisible({ timeout: 30000 });
     await expect(first).toBeFocused({ timeout: 30000 });
     expect(pageErrors).toEqual([]);
