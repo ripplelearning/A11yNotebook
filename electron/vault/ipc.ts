@@ -3417,6 +3417,30 @@ export function setupVaultIpc(
     assetDraftGeneration += 1;
     return serializeVaultOperation(() => requireService().copyEntry(relative, destination, access.assertCurrent));
   });
+  ipcMain.handle(
+    IPC_CHANNELS.vaultPasteEntryFromLibrary,
+    async (event, sourceLibrary: unknown, relative: unknown, destination: unknown, mode: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (
+        typeof sourceLibrary !== 'string' ||
+        typeof relative !== 'string' ||
+        typeof destination !== 'string' ||
+        (mode !== 'cut' && mode !== 'copy')
+      )
+        throw new Error('Invalid cross-library paste request.');
+      const access = captureVaultAccess(event, isTrustedSender);
+      assetDraftGeneration += 1;
+      return serializeVaultOperation(() =>
+        requireService().pasteEntryFromLibrary(
+          sourceLibrary,
+          relative,
+          destination,
+          mode,
+          access.assertCurrent,
+        ),
+      );
+    },
+  );
   ipcMain.handle(IPC_CHANNELS.vaultEmailItem, async (event, relativePath: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relativePath !== 'string') throw new Error('Path must be text.');

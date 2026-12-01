@@ -110,6 +110,7 @@ const CHANNELS: typeof SharedChannels = {
   vaultSetProtection: 'vault:set-protection',
   vaultGetItemStats: 'vault:get-item-stats',
   vaultCopyEntry: 'vault:copy-entry',
+  vaultPasteEntryFromLibrary: 'vault:paste-entry-from-library',
   vaultEmailItem: 'vault:email-item',
   vaultSearch: 'vault:search',
   vaultTags: 'vault:tags',
@@ -277,6 +278,14 @@ const bridge: NotebookBridge = {
     getItemStats: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultGetItemStats, relativePath),
     copyEntry: (relativePath, destination) =>
       ipcRenderer.invoke(CHANNELS.vaultCopyEntry, relativePath, destination),
+    pasteEntryFromLibrary: (sourceLibrary, relativePath, destination, mode) =>
+      ipcRenderer.invoke(
+        CHANNELS.vaultPasteEntryFromLibrary,
+        sourceLibrary,
+        relativePath,
+        destination,
+        mode,
+      ),
     emailItem: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultEmailItem, relativePath),
     search: (query) => ipcRenderer.invoke(CHANNELS.vaultSearch, query),
     getTags: () => ipcRenderer.invoke(CHANNELS.vaultTags),

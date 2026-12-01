@@ -101,6 +101,19 @@ export interface VaultBridge {
   getItemStats?(path: string): Promise<ItemStats>;
   /** Duplicate an item, recursively for notebooks; absent on older bridges. */
   copyEntry?(path: string, destination: string): Promise<VaultInfo>;
+  /**
+   * Paste a cut or copied item from another library into this one: copy
+   * duplicates it, cut moves it across library folders (copy, then
+   * delete from the source library, so it works across drives).
+   * `sourceLibrary` is the source library's folder; absent on older
+   * bridges, which cannot paste across libraries.
+   */
+  pasteEntryFromLibrary?(
+    sourceLibrary: string,
+    path: string,
+    destination: string,
+    mode: 'cut' | 'copy',
+  ): Promise<VaultInfo>;
   /** Open a new email with the file attached; absent on older bridges. */
   emailItem?(path: string): Promise<void>;
   search(query: VaultSearchQuery): Promise<VaultSearchResult[]>;

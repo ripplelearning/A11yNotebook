@@ -184,6 +184,27 @@ export function validateStageDelete(entries: VaultEntry[], targetPath: string): 
 }
 
 /**
+ * Validate pasting a cut or copied entry from another library into a
+ * notebook in the library now open. The source is never looked up in
+ * this library's tree — it lives in the library it was cut or copied
+ * from, and the main process checks it still exists there — so only
+ * the destination is checked here. A cut from another library can
+ * never be "already in" this library's notebook, and protection on the
+ * source is enforced where the item lives, in the main process.
+ */
+export function validateCrossLibraryPaste(
+  entries: VaultEntry[],
+  destinationNotebook: string,
+): LivePasteCheck {
+  if (destinationNotebook) {
+    const destination = findEntryInTree(entries, destinationNotebook);
+    if (!destination || destination.kind !== 'notebook')
+      return { kind: 'error', message: 'The destination notebook is no longer in the library.' };
+  }
+  return { kind: 'ok', destination: destinationNotebook };
+}
+
+/**
  * Validate pasting a cut or copied entry from the live library into a
  * notebook, for the Notes and Files and Notebooks grids. The grids apply
  * immediately — unlike the Organize Library dialog, which stages — so
