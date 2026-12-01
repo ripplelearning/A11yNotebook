@@ -162,10 +162,18 @@ async function jumpToBookmark(
   await expect(statusLine(page)).toContainText(`Jumped to ${expectedHeading}.`, { timeout: 30000 });
 }
 
-/** Jump to a position bookmark from the Bookmarks list: focus AND the DOM selection land on the bookmarked line itself — the paragraph holding it — not on the section heading before it. */
+/** Jump to a position bookmark from the Bookmarks list: DOM focus lands
+ * on the bookmarked line's containing heading — the reading-mode
+ * target that never engages forms mode — while the DOM selection lands
+ * on the bookmarked line itself, not on the section heading before it.
+ * Focusing the line's own <p> or <li> put JAWS into forms mode in
+ * reading mode (1.9.30 retest, Area C 1.9.31); the selection is what
+ * the virtual cursor follows, so the exact line is still the reading
+ * position. */
 async function jumpToLine(
   page: import('@playwright/test').Page,
   buttonName: string | RegExp,
+  expectedHeading: string,
   expectedParagraph: string,
   expectedSelection: string,
   expectedStatus: string,
@@ -175,7 +183,19 @@ async function jumpToLine(
   await bookmarkButton.click();
   await expect
     .poll(() => readingJumpState(page), { timeout: 10000 })
-    .toEqual({ tag: 'P', text: expectedParagraph, selection: expectedSelection });
+    .toEqual({ tag: 'H2', text: expectedHeading, selection: expectedSelection });
+  // The selection sits inside the bookmarked line's text, not the
+  // heading's text or another look-alike line.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const selection = window.getSelection();
+          return selection?.anchorNode?.textContent ?? '';
+        }),
+      { timeout: 10000 },
+    )
+    .toContain(expectedParagraph);
   await expect(statusLine(page)).toContainText(expectedStatus, { timeout: 30000 });
 }
 
@@ -231,8 +251,8 @@ test('Ctrl+Alt+J jumps to the next note bookmark in reading and edit mode, wrapp
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
       .toEqual({
-        tag: 'P',
-        text: 'Reference details here. Look things up here.',
+        tag: 'H2',
+        text: 'Reference',
         selection: 'Reference details here.',
       });
     await expect(statusLine(page)).toContainText('Jumped to Reference details.', { timeout: 30000 });
@@ -328,6 +348,7 @@ test('jump to a position bookmark in a later section of a markdown note', async 
     await jumpToLine(
       page,
       /\(position\)/,
+      'Usage',
       'Usage details here. This is the section to bookmark.',
       'Usage details here.',
       'Jumped to Usage.',
@@ -369,7 +390,7 @@ test('position bookmark lands on the second of two identical lines', async () =>
     await bookmarkButton.click();
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
-      .toEqual({ tag: 'P', text: 'Details here.', selection: 'Details here.' });
+      .toEqual({ tag: 'H2', text: 'Later', selection: 'Details here.' });
     // And it must be the SECOND Details line: the selection must sit inside it.
     const secondLine = await page.evaluate(() => {
       const paragraphs = [...document.querySelectorAll('p')].filter((p) => p.textContent === 'Details here.');

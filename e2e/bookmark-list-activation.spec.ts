@@ -252,8 +252,8 @@ test('list activation after moving to another section lands on the position book
     await expectLandedAndStays(
       page,
       {
-        tag: 'P',
-        text: 'Reference details here. Look things up here.',
+        tag: 'H2',
+        text: 'Reference',
         selection: 'Reference details here.',
       },
       'Jumped to Reference.',

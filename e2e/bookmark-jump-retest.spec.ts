@@ -202,9 +202,11 @@ test('her exact scenario: select text, Ctrl+Alt+B, move away, Ctrl+Alt+J lands o
     });
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landedA = await readingJumpState(page);
-    expect(landedA.text).toContain(THIRD_LINE);
+    // Focus is on the containing heading; the selection — the exact
+    // line — is what must sit in the third line's text.
+    expect(landedA.anchorText).toContain(THIRD_LINE);
     // The selection must sit inside the third line's text, not the
     // paragraph's first line.
     expect(landedA.anchorText.indexOf('and a third line')).toBeLessThanOrEqual(landedA.anchorOffset);
@@ -218,9 +220,9 @@ test('her exact scenario: select text, Ctrl+Alt+B, move away, Ctrl+Alt+J lands o
     });
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landedB = await readingJumpState(page);
-    expect(landedB.text).toContain(THIRD_LINE);
+    expect(landedB.anchorText).toContain(THIRD_LINE);
     expect(landedB.anchorText.indexOf('and a third line')).toBeLessThanOrEqual(landedB.anchorOffset);
     await expect(statusLine(page)).toContainText('Jumped to My usage spot.', { timeout: 30000 });
     expect(pageErrors).toEqual([]);
@@ -269,9 +271,9 @@ test('a second bookmark from the same caret stores the exact line, not the first
     await pressShortcut(page, 'Control+Alt+J');
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'and a third' });
+      .toMatchObject({ tag: 'H2', text: 'Usage', selection: 'and a third' });
     const landed = await readingJumpState(page);
-    expect(landed.text).toContain(THIRD_LINE);
+    expect(landed.anchorText).toContain(THIRD_LINE);
     await expect(statusLine(page)).toContainText('Jumped to First spot.', { timeout: 30000 });
     expect(pageErrors).toEqual([]);
   } finally {
@@ -399,7 +401,7 @@ test('list activation in edit mode moves the textarea selection to each bookmark
     await page.getByRole('button', { name: 'Reference spot (position)' }).click();
     await expect
       .poll(() => readingJumpState(page), { timeout: 10000 })
-      .toMatchObject({ tag: 'P', selection: 'Reference details here.' });
+      .toMatchObject({ tag: 'H2', text: 'Reference', selection: 'Reference details here.' });
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
