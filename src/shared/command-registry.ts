@@ -85,6 +85,7 @@ export type CommandId =
   | 'insert-link'
   | 'insert-table'
   | 'insert-math'
+  | 'insert-checklist'
   | 'insert-attachment'
   | 'open-citation-generator'
   | 'open-bibliography'
@@ -805,6 +806,12 @@ export const COMMANDS: CommandDefinition[] = [
     label: 'Insert math',
     description: 'Show the Mathematics toolbar to type ASCII math and insert it as MathML.',
     shortcut: 'Alt+=',
+    contexts: ['editor-selection'],
+  },
+  {
+    id: 'insert-checklist',
+    label: 'Insert checklist',
+    description: 'Insert a checklist that stays out of the Tasks view.',
     contexts: ['editor-selection'],
   },
   {

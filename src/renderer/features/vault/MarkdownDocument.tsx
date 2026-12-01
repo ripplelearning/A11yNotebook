@@ -58,6 +58,43 @@ function markdownTaskLines(markdown: InstanceType<typeof MarkdownIt>, content: s
   return lines;
 }
 
+/**
+ * Checklist lines come from the markdown-it token stream, like task
+ * lines, so fenced code, blockquotes, and list items can never shift
+ * the mapping: a checklist is consecutive top-level paragraph lines
+ * starting with `[ ]` or `[x]`, with no bullet. Only `paragraph_open`
+ * tokens at level 0 qualify — a paragraph inside a blockquote or a
+ * list item is nested, so it is never a checklist item. A paragraph
+ * can hold several checklist lines (softbreaks between them), so each
+ * line of the paragraph's inline content is checked on its own, and
+ * its source line is the paragraph's first line plus its offset.
+ */
+function markdownChecklistLines(markdown: InstanceType<typeof MarkdownIt>, content: string): number[] {
+  const lines: number[] = [];
+  let tokens: ReturnType<InstanceType<typeof MarkdownIt>['parse']> = [];
+  try {
+    tokens = markdown.parse(content, {});
+  } catch {
+    return lines;
+  }
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.type !== 'paragraph_open' || token.level !== 0 || !token.map) continue;
+    const startLine = token.map[0] + 1;
+    for (let inner = index + 1; inner < tokens.length; inner += 1) {
+      const item = tokens[inner];
+      if (item.type === 'inline') {
+        item.content.split('\n').forEach((lineText, offset) => {
+          if (/^\[([ xX])\](?:\s+.*)?$/.test(lineText)) lines.push(startLine + offset);
+        });
+        break;
+      }
+      if (item.type === 'paragraph_close') break;
+    }
+  }
+  return lines;
+}
+
 const KNOWN_PLACEHOLDERS = new Set<string>(KNOWN_TEMPLATE_PLACEHOLDERS);
 
 /**
@@ -217,6 +254,131 @@ function renderMarkdownTaskCheckboxes(html: string, lines: number[], toggleable:
   return template.innerHTML;
 }
 
+/**
+ * The accessible name for one checklist line: the text after its
+ * marker, plus any following text on the same line (which may live in
+ * later text nodes, for example inside bold or a link), stopping at
+ * the next newline or hard break. The marker itself is never part of
+ * the name.
+ */
+function checklistLineLabel(paragraph: HTMLParagraphElement, fromNode: Text, segmentRemainder: string): string {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let label = segmentRemainder;
+  let passed = false;
+  let current: Node | null;
+  while ((current = walker.nextNode())) {
+    if (!passed) {
+      if (current === fromNode) passed = true;
+      continue;
+    }
+    if (current instanceof HTMLBRElement) break;
+    if (current.nodeType === Node.TEXT_NODE) {
+      const data = (current as Text).data;
+      const newline = data.indexOf('\n');
+      if (newline === -1) label += data;
+      else {
+        label += data.slice(0, newline);
+        break;
+      }
+    }
+  }
+  return label.trim();
+}
+
+/**
+ * Reading view renders bare `[ ]` / `[x]` paragraph lines as real
+ * checkboxes — checklists that are never tasks. Only top-level
+ * paragraphs qualify (parentNode === template.content), so a `[ ]`
+ * line inside a blockquote or a list item stays literal text. A
+ * paragraph can hold several checklist lines, separated by softbreaks,
+ * so the walk is over the paragraph's descendant text nodes, and a
+ * line starts at the paragraph start or right after a newline. A line
+ * only converts when the marker sits in a text node that is a direct
+ * child of the paragraph, or right after a newline in the same text
+ * node: a `[ ]` that opens inside formatting (for example `**[ ] x**`)
+ * is not at the source line's start, and the token walk did not count
+ * it. Each converted line gets its own line on screen (a <br> before
+ * every checklist item after the first line), the marker is stripped,
+ * and the checkbox carries the 1-based source line, so activating it
+ * toggles that line through onToggleMarkdownChecklist. The accessible
+ * name is the line's own text, like the task checkboxes; an empty
+ * `[ ]` line falls back to 'Checklist item'.
+ */
+function renderMarkdownChecklistCheckboxes(html: string, lines: number[], toggleable: boolean): string {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  let checklistIndex = 0;
+  template.content.querySelectorAll('p').forEach((paragraph) => {
+    if (paragraph.parentNode !== template.content) return;
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let current: Text | null;
+    while ((current = walker.nextNode() as Text | null)) textNodes.push(current);
+    let atLineStart = true;
+    let firstLine = true;
+    textNodes.forEach((node) => {
+      const isDirect = node.parentNode === paragraph;
+      const segments = node.data.split('\n');
+      const replacement: Node[] = [];
+      let pending = '';
+      const flushPending = () => {
+        if (pending) {
+          replacement.push(document.createTextNode(pending));
+          pending = '';
+        }
+      };
+      segments.forEach((segment, segmentIndex) => {
+        if (segmentIndex > 0) {
+          atLineStart = true;
+          firstLine = false;
+        }
+        const match =
+          atLineStart && (isDirect || segmentIndex > 0)
+            ? /^\[([ xX])\](?:\s+.*)?$/.exec(segment)
+            : null;
+        if (match) {
+          const remainder = segment.replace(/^\[([ xX])\]\s*/, '');
+          const label = checklistLineLabel(paragraph, node, remainder);
+          const line = lines[checklistIndex];
+          checklistIndex += 1;
+          const checked = match[1].toLowerCase() === 'x';
+          flushPending();
+          if (!firstLine) replacement.push(document.createElement('br'));
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          if (toggleable && line !== undefined) {
+            checkbox.dataset.markdownChecklistLine = String(line);
+            checkbox.setAttribute(
+              'aria-label',
+              label ? `Mark ${checked ? 'incomplete' : 'complete'}: ${label}` : 'Checklist item',
+            );
+          } else {
+            checkbox.disabled = true;
+            checkbox.setAttribute('aria-label', 'Checklist item');
+          }
+          if (checked) {
+            // Set the attribute, not just the property: the property
+            // does not survive serializing the template back to an
+            // HTML string.
+            checkbox.setAttribute('checked', '');
+            checkbox.checked = true;
+          }
+          replacement.push(checkbox);
+          pending += remainder;
+          atLineStart = false;
+        } else {
+          if (segmentIndex > 0) pending += '\n';
+          pending += segment;
+          if (segment !== '') atLineStart = false;
+        }
+      });
+      flushPending();
+      node.replaceWith(...replacement);
+    });
+  });
+  return template.innerHTML;
+}
+
 function createMarkdown(links: VaultLink[], notePath?: string) {
   const markdown = new MarkdownIt({ html: false, linkify: true, typographer: false });
   // Chicago notes-bibliography footnotes ([^1] markers with definitions)
@@ -294,6 +456,8 @@ interface MarkdownDocumentProps {
   onToggleHtmlTask?: (taskId: string) => void;
   /** Reading-view Markdown task toggle: called with the 1-based source line. Absent keeps checkboxes disabled. */
   onToggleMarkdownTask?: (line: number) => void;
+  /** Reading-view checklist toggle: called with the 1-based source line. Absent keeps checkboxes disabled. */
+  onToggleMarkdownChecklist?: (line: number) => void;
   /** Typed values for the note's {{Name}} template fields, in field order. */
   templateFieldValues?: string[];
   /** Called with the field index and typed value; absent keeps the field inputs disabled. */
@@ -330,6 +494,7 @@ export default function MarkdownDocument({
   htmlTasks = [],
   onToggleHtmlTask,
   onToggleMarkdownTask,
+  onToggleMarkdownChecklist,
   templateFieldValues = [],
   onTemplateFieldChange,
   announce,
@@ -546,10 +711,14 @@ export default function MarkdownDocument({
           return template.innerHTML;
         })()
       : format === 'markdown' && mode === 'read-only'
-        ? renderMarkdownTaskCheckboxes(
-            html,
-            markdownTaskLines(createMarkdown(links, notePath), content),
-            onToggleMarkdownTask !== undefined,
+        ? renderMarkdownChecklistCheckboxes(
+            renderMarkdownTaskCheckboxes(
+              html,
+              markdownTaskLines(createMarkdown(links, notePath), content),
+              onToggleMarkdownTask !== undefined,
+            ),
+            markdownChecklistLines(createMarkdown(links, notePath), content),
+            onToggleMarkdownChecklist !== undefined,
           )
         : html;
   // Template fields render in the reading view only (editing mode shows
@@ -573,6 +742,18 @@ export default function MarkdownDocument({
       ref={readingRef}
       className="document-body markdown-body"
       onClick={(event) => {
+        const markdownChecklist = (event.target as HTMLElement).closest<HTMLInputElement>(
+          'input[data-markdown-checklist-line]',
+        );
+        if (markdownChecklist) {
+          // Let state drive the visual state: the re-render after a
+          // successful toggle flips the marker, and a failed toggle
+          // leaves the checkbox exactly as it was.
+          event.preventDefault();
+          const line = Number(markdownChecklist.dataset.markdownChecklistLine);
+          if (line) onToggleMarkdownChecklist?.(line);
+          return;
+        }
         const markdownCheckbox = (event.target as HTMLElement).closest<HTMLInputElement>(
           'input[data-markdown-task-line]',
         );

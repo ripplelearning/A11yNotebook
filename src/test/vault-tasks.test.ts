@@ -13,6 +13,13 @@ afterEach(async () => {
 });
 
 describe('Markdown task indexing', () => {
+  it('returns no tasks for bare checklist lines', () => {
+    // A checklist line has no bullet in front of the brackets, so it
+    // is never a task: it stays out of the Tasks view entirely.
+    expect(parseMarkdownTasks('[ ] Buy milk\n[x] Buy eggs\n[ ] \n', 'List.md')).toEqual([]);
+    expect(parseMarkdownTasks('Intro\n[ ] Buy milk\n- [ ] Call the store', 'List.md')).toHaveLength(1);
+  });
+
   it('parses checkboxes, due dates, priorities, and source line numbers', () => {
     expect(
       parseMarkdownTasks('- [ ] Read chapter due:2026-10-05 priority:high\n- [x] Submit 📅 2026-10-06', 'Class.md'),
