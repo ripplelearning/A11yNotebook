@@ -64,7 +64,19 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.31')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.32')).toEqual([]);
+  });
+
+  it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.31');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(11);
+    expect(allItems(sections)).toContain(
+      'Spreadsheet cells now announce value first, then position — "SC ID, A1".',
+    );
+    expect(allItems(sections)).toContain(
+      'Dialog-created tasks no longer create a Tasks notebook or folder. Tasks live in the Tasks view; the only tasks that also exist elsewhere are the ones you create in a Markdown note.',
+    );
   });
 
   it('lists one entry per version, in ascending semver order', () => {
@@ -86,10 +98,12 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(76);
+    expect(items).toHaveLength(87);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
-    expect(items[items.length - 1]).toBe(MAC_BUILD_AGAIN);
+    expect(items[items.length - 1]).toBe(
+      'Opening a spreadsheet note with Enter now moves keyboard focus to the beginning of the spreadsheet, like any other note type.',
+    );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {
         expect(items).toContain(item);
