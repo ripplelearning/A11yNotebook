@@ -770,6 +770,27 @@ count toward due-date and priority sorting, filtering, and the
 per-notebook progress summaries. Notes in encrypted envelopes are never
 read or shown as tasks.
 
+### Checklists
+
+A checklist is a short list inside a note that is not a task. Write
+each item on its own line starting with `[ ]`, with nothing in front
+of it:
+
+```
+[ ] Pack passport
+[ ] Book hotel
+[x] Buy tickets
+```
+
+In reading mode, each line shows as a checkbox you can check and
+uncheck, and the change is saved in the note, so you can come back
+later and tick off more items. Checklist items never appear in the
+Tasks view, never get due dates or priorities, and never become tasks:
+only lines starting with a dash, star, or plus in front of the
+brackets (`- [ ]`) are tasks. Use **Insert checklist** from the
+command palette to drop three empty checklist lines into a note you
+are editing; type the first item right away, then fill in the rest.
+
 ### Citations and bibliographies
 
 Each notebook keeps its own bibliography. From the Insert menu, choose

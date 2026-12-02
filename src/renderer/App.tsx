@@ -6883,6 +6883,30 @@ export default function App() {
     }
   };
   /**
+   * Flip a bare `[ ]` / `[x]` checklist line in the open note. A
+   * checklist line is never a task, so it is not looked up in the
+   * Tasks view: the marker on the given 1-based line is flipped
+   * directly, through updateNoteContent, so the flip records edit
+   * history and is undoable through the normal edit undo. Like
+   * toggleTask, it refuses while the note holds unsaved edits or a
+   * conflict is active.
+   */
+  const toggleMarkdownChecklist = (line: number) => {
+    if (!currentNote) return;
+    if (currentNote.content !== currentNote.saved || activeConflict) {
+      setStatusMessage('Save or resolve unsaved note changes before toggling this checklist item.');
+      return;
+    }
+    const lines = currentNote.content.split(/\r?\n/);
+    const text = lines[line - 1];
+    const match = text ? /^\[([ xX])\]/.exec(text) : null;
+    if (!match) return;
+    const checked = match[1].toLowerCase() === 'x';
+    lines[line - 1] = text.replace(/^\[([ xX])\]/, checked ? '[ ]' : '[x]');
+    updateNoteContent(currentNote.id, lines.join('\n'), 'edit');
+    setStatusMessage(checked ? 'Checklist item marked open.' : 'Checklist item marked complete.');
+  };
+  /**
    * Reverse the most recent task toggle. 'done' means the toggle was
    * reversed (and is now redoable); 'kept' means the entry was put back
    * because the note is dirty or the toggle failed, so the caller must
@@ -8329,6 +8353,42 @@ export default function App() {
         }
       }, 0);
       setStatusMessage('Math template inserted. Type the math inside it.');
+      return;
+    }
+    if (commandId === 'insert-checklist') {
+      if (mode !== 'edit' || !currentNote) {
+        setStatusMessage('Switch to edit mode first.');
+        return;
+      }
+      if (document.querySelector('.rich-text-editor')) {
+        insertTextIntoNote('[ ] \n[ ] \n[ ] ');
+        setStatusMessage('Checklist inserted. Type the first item.');
+        return;
+      }
+      // Plain-source editing: insert three empty checklist lines at
+      // the caret, starting on their own line, with the caret right
+      // after the first `[ ] ` so the first item can be typed at once.
+      const textarea = editorRef.current;
+      if (!textarea) {
+        setStatusMessage('Switch to rich text editing to insert a checklist.');
+        return;
+      }
+      const start = textarea.selectionStart ?? currentNote.content.length;
+      const end = textarea.selectionEnd ?? start;
+      const before = currentNote.content.slice(0, start);
+      const prefix = before && !before.endsWith('\n') ? '\n' : '';
+      const insert = `${prefix}[ ] \n[ ] \n[ ] `;
+      const caret = start + prefix.length + 4;
+      updateNoteContent(currentNote.id, `${before}${insert}${currentNote.content.slice(end)}`, 'edit');
+      // The controlled textarea re-renders with the new value; place
+      // the caret after that render lands, as list continuation does.
+      window.setTimeout(() => {
+        if (document.contains(textarea)) {
+          textarea.focus();
+          textarea.setSelectionRange(caret, caret);
+        }
+      }, 0);
+      setStatusMessage('Checklist inserted. Type the first item.');
       return;
     }
     if (commandId === 'open-vault' || commandId === 'new-library') {
@@ -9990,6 +10050,11 @@ export default function App() {
                             );
                             if (task) void toggleTask(task);
                           }
+                        : undefined
+                    }
+                    onToggleMarkdownChecklist={
+                      mode === 'read-only' && !currentNoteProtected && !currentNoteEditLocked && !switchingVault
+                        ? (line) => toggleMarkdownChecklist(line)
                         : undefined
                     }
                     templateFieldValues={templateFieldValuesRef.current[currentNote.path] ?? []}
