@@ -284,3 +284,127 @@ test('letter and number headers are not announced, and the header row and column
     await closeApp(app, paths);
   }
 });
+
+test('Tab in the last column adds a column, Enter moves to the first column of the next row', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const b1 = cell(page, '1200, B1');
+    await b1.click();
+    await expect(b1).toBeFocused();
+    // B1 is the last column, so Tab grows a column instead of wrapping.
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, C1')).toBeFocused();
+    await expect(page.locator('table caption')).toContainText('Budget — 3 rows');
+    // Enter in navigation mode moves to the first column of the next row.
+    await page.keyboard.press('Enter');
+    await expect(cell(page, 'Food, A2')).toBeFocused();
+    // Ctrl+End now reaches the last displayed cell, Ctrl+Home the first.
+    await pressGridEdge(page, 'End');
+    await expect(cell(page, 'empty, C3')).toBeFocused();
+    await pressGridEdge(page, 'Home');
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+A selects the whole sheet and Delete clears a cell, undoable with Ctrl+Z', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const a1 = cell(page, 'Rent, A1');
+    await a1.click();
+    await pressShortcut(page, 'Control+A');
+    await expect(cell(page, '1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
+    await expect(cell(page, 'Rent, A1')).toHaveAttribute('aria-selected', 'true');
+    await expect(statusLine(page)).toContainText('A1 to B3, 3 rows by 2 columns', { timeout: 30000 });
+    const b1 = cell(page, '1200, B1');
+    await b1.click();
+    await page.keyboard.press('Delete');
+    await expect(cell(page, 'empty, B1')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Cleared B1.', { timeout: 30000 });
+    await pressShortcut(page, 'Control+Z');
+    await expect(cell(page, '1200, B1')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Undid the last spreadsheet change.');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+C, Ctrl+X, and Ctrl+V copy, cut, and paste inside the sheet', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const a1 = cell(page, 'Rent, A1');
+    await a1.click();
+    await expect(a1).toBeFocused();
+    await page.keyboard.press('Shift+ArrowRight');
+    await pressShortcut(page, 'Control+C');
+    await expect(statusLine(page)).toContainText('Copied A1 to B1.', { timeout: 30000 });
+    // The copy reaches the system clipboard as tab-separated values.
+    const clipboardText = await app.evaluate(({ clipboard }) => clipboard.readText());
+    expect(clipboardText).toBe('Rent\t1200');
+    // Paste the range at A3, replacing the Total row.
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowDown');
+    await expect(cell(page, 'Total, A3')).toBeFocused();
+    await pressShortcut(page, 'Control+V');
+    await expect(cell(page, 'Rent, A3')).toBeVisible();
+    await expect(cell(page, '1200, B3')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Pasted A3 to B3.', { timeout: 30000 });
+    // The paste is undoable.
+    await pressShortcut(page, 'Control+Z');
+    await expect(cell(page, 'Total, A3')).toBeVisible();
+    await expect(cell(page, '1500, B3, formula')).toBeVisible();
+    // Cut B1 and paste it into a new column grown with Tab.
+    const b1 = cell(page, '1200, B1');
+    await b1.click();
+    await pressShortcut(page, 'Control+X');
+    await expect(cell(page, 'empty, B1')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Cut B1.', { timeout: 30000 });
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, C1')).toBeFocused();
+    await pressShortcut(page, 'Control+V');
+    await expect(cell(page, '1200, C1')).toBeVisible();
+    // The cut and paste survive a save back to disk.
+    await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
+    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
+    expect(saved.sheets[0].rows[0][1].text).toBe('');
+    expect(saved.sheets[0].rows[0][2].text).toBe('1200');
+    expect(saved.sheets[0].rows[2][0].text).toBe('Total');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('an arrow key after typing commits and leaves the cell; F2 keeps arrows for editing', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const a1 = cell(page, 'Rent, A1');
+    await a1.click();
+    await expect(a1).toBeFocused();
+    await page.keyboard.press('x');
+    const typed = page.getByRole('textbox', { name: 'Rent, A1' });
+    await expect(typed).toHaveValue('x');
+    await typed.fill('xray');
+    await page.keyboard.press('ArrowRight');
+    await expect(cell(page, 'xray, A1')).toBeVisible();
+    await expect(cell(page, '1200, B1')).toBeFocused();
+    // F2 edits the same way, but the arrow moves the caret inside the
+    // input and the cell stays in edit mode.
+    await page.keyboard.press('F2');
+    const editor = page.getByRole('textbox', { name: '1200, B1' });
+    await expect(editor).toHaveValue('1200');
+    await page.keyboard.press('ArrowLeft');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue('1200');
+    await page.keyboard.press('Escape');
+    await expect(cell(page, '1200, B1')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});

@@ -14,9 +14,11 @@ import {
   movePage,
   moveToEdge,
   normalizeSelection,
+  parseTabSeparated,
   resolveHeaders,
   resolvePosition,
   selectionCellCount,
+  serializeRange,
   type GridSelection,
 } from '../shared/spreadsheet-grid';
 
@@ -86,7 +88,7 @@ describe('arrow movement', () => {
 });
 
 describe('edge and page movement', () => {
-  it('jumps within the row and to the first and last used cells', () => {
+  it('jumps within the row and to the first and last cells of the bounds', () => {
     expect(moveToEdge(selection(2, 2), 'home', BOUNDS, EMPTY_MERGED, false)).toEqual(selection(2, 0));
     expect(moveToEdge(selection(2, 2), 'end', BOUNDS, EMPTY_MERGED, false)).toEqual(selection(2, 3));
     expect(moveToEdge(selection(2, 2), 'first-cell', BOUNDS, EMPTY_MERGED, false)).toEqual(selection(0, 0));
@@ -216,5 +218,52 @@ describe('header detection', () => {
     expect(headerDescription(0, 0, 0, 0)).toBe('Column header, Row header');
     expect(headerDescription(0, 0, 1, 1)).toBeUndefined();
     expect(headerDescription(undefined, undefined, 0, 0)).toBeUndefined();
+  });
+});
+
+describe('tab-separated copy and paste', () => {
+  const grid: string[][] = [
+    ['Rent', '1200', ''],
+    ['Food', '300', 'Note'],
+  ];
+  const getText = (row: number, column: number) => grid[row]?.[column] ?? '';
+
+  it('serializes a range with tabs and newlines, keeping empty fields', () => {
+    expect(serializeRange(selection(0, 0), getText)).toBe('Rent');
+    expect(serializeRange({ anchor: { row: 0, column: 0 }, active: { row: 0, column: 2 } }, getText)).toBe(
+      'Rent\t1200\t',
+    );
+    expect(serializeRange({ anchor: { row: 0, column: 0 }, active: { row: 1, column: 1 } }, getText)).toBe(
+      'Rent\t1200\nFood\t300',
+    );
+    // A backwards selection serializes in reading order.
+    expect(serializeRange({ anchor: { row: 1, column: 1 }, active: { row: 0, column: 0 } }, getText)).toBe(
+      'Rent\t1200\nFood\t300',
+    );
+  });
+
+  it('parses tab-separated text, dropping one trailing terminator but keeping inner gaps', () => {
+    expect(parseTabSeparated('Rent\t1200\nFood\t300')).toEqual([
+      ['Rent', '1200'],
+      ['Food', '300'],
+    ]);
+    expect(parseTabSeparated('Rent\t1200\r\nFood\t300\r\n')).toEqual([
+      ['Rent', '1200'],
+      ['Food', '300'],
+    ]);
+    expect(parseTabSeparated('A\t\tC\n\nD\tE\tF')).toEqual([
+      ['A', '', 'C'],
+      [''],
+      ['D', 'E', 'F'],
+    ]);
+    expect(parseTabSeparated('Only')).toEqual([['Only']]);
+  });
+
+  it('round-trips a range through serialize and parse', () => {
+    const range = { anchor: { row: 0, column: 0 }, active: { row: 1, column: 2 } };
+    expect(parseTabSeparated(serializeRange(range, getText))).toEqual([
+      ['Rent', '1200', ''],
+      ['Food', '300', 'Note'],
+    ]);
   });
 });

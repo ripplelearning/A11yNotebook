@@ -63,8 +63,25 @@ function activeCell() {
   return document.activeElement as HTMLElement;
 }
 
+// jsdom has no system clipboard, so copy/paste tests that exercise
+// the clipboard path stub one in; the afterEach below removes it.
+function stubWorkingClipboard() {
+  let text = '';
+  const clipboard = {
+    writeText: vi.fn(async (value: string) => {
+      text = value;
+    }),
+    readText: vi.fn(async () => text),
+  };
+  Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+  return clipboard;
+}
+
 describe('spreadsheet grid', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  });
 
   it('renders a grid with roving tabindex and labelled cells', async () => {
     stubVault();
@@ -99,7 +116,7 @@ describe('spreadsheet grid', () => {
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
   });
 
-  it('moves by page and wraps Tab across rows', async () => {
+  it('moves by page, and Tab in the last column adds a column instead of wrapping', async () => {
     stubVault();
     renderSheet();
     const a1 = await screen.findByLabelText('Rent, A1');
@@ -112,10 +129,27 @@ describe('spreadsheet grid', () => {
     expect(activeCell()).toHaveAttribute('aria-label', '1200, B1');
     fireEvent.keyDown(activeCell(), { key: 'Tab' });
     expect(activeCell()).toHaveAttribute('aria-label', 'Note, C1');
+    // Tab in the last column grows the sheet; it no longer wraps to
+    // the next row's first cell.
     fireEvent.keyDown(activeCell(), { key: 'Tab' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, D1');
+    // The new column's letter is visual only (hidden from assistive
+    // technology), so assert its text rather than a header role.
+    const grid = screen.getByRole('grid', { name: 'Budget — 3 rows' });
+    expect(within(grid).getByText('D')).toBeInTheDocument();
     fireEvent.keyDown(activeCell(), { key: 'Tab', shiftKey: true });
     expect(activeCell()).toHaveAttribute('aria-label', 'Note, C1');
+  });
+
+  it('Enter moves to the first column of the next row', async () => {
+    stubVault();
+    renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    b1.focus();
+    fireEvent.keyDown(b1, { key: 'Enter' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+    fireEvent.keyDown(activeCell(), { key: 'Enter' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
   });
 
   it('extends a range with Shift+arrows and announces its size', async () => {
@@ -134,6 +168,162 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
     expect(screen.getByLabelText('1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Rent, A1')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('selects the whole sheet with Ctrl+A and announces its size', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'a', ctrlKey: true });
+    expect(screen.getByLabelText('Rent, A1')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
+    expect(announce).toHaveBeenCalledWith('A1 to C3, 3 rows by 3 columns');
+  });
+
+  it('Delete clears the focused cell and Ctrl+Z restores it; Backspace clears too', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    fireEvent.click(b1);
+    fireEvent.keyDown(b1, { key: 'Delete' });
+    expect(screen.getByLabelText('empty, B1')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Cleared B1.');
+    fireEvent.keyDown(activeCell(), { key: 'z', ctrlKey: true });
+    expect(screen.getByLabelText('1200, B1')).toBeInTheDocument();
+    const a1 = screen.getByLabelText('Rent, A1');
+    fireEvent.click(a1);
+    fireEvent.keyDown(a1, { key: 'Backspace' });
+    expect(screen.getByLabelText('empty, A1')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Cleared A1.');
+    // Deleting an already-empty cell says so instead of recording an undo step.
+    const c2 = screen.getByLabelText('empty, C2');
+    fireEvent.click(c2);
+    fireEvent.keyDown(c2, { key: 'Delete' });
+    expect(announce).toHaveBeenCalledWith('C2 is already empty.');
+  });
+
+  it('Delete clears a selected range', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(activeCell(), { key: 'Delete' });
+    expect(screen.getByLabelText('empty, A1')).toBeInTheDocument();
+    expect(screen.getByLabelText('empty, B1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Note, C1')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Cleared A1 to B1.');
+  });
+
+  it('copies and pastes cells inside the sheet', async () => {
+    stubWorkingClipboard();
+    stubVault();
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(activeCell(), { key: 'c', ctrlKey: true });
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('Copied A1 to B1.'));
+    // A plain arrow collapses the range; move to A3 and paste there.
+    fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
+    fireEvent.keyDown(activeCell(), { key: 'ArrowLeft' });
+    fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
+    fireEvent.keyDown(activeCell(), { key: 'v', ctrlKey: true });
+    expect(await screen.findByLabelText('Rent, A3')).toBeInTheDocument();
+    expect(screen.getByLabelText('1200, B3')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Pasted A3 to B3.');
+    expect(activeCell()).toHaveAttribute('aria-label', '1200, B3');
+    // The paste is undoable.
+    fireEvent.keyDown(activeCell(), { key: 'z', ctrlKey: true });
+    expect(screen.getByLabelText('Total, A3')).toBeInTheDocument();
+    expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
+  });
+
+  it('cuts a cell and pastes it elsewhere', async () => {
+    stubWorkingClipboard();
+    stubVault();
+    const { announce } = renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    fireEvent.click(b1);
+    fireEvent.keyDown(b1, { key: 'x', ctrlKey: true });
+    expect(await screen.findByLabelText('empty, B1')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Cut B1.');
+    const c3 = screen.getByLabelText('empty, C3');
+    fireEvent.click(c3);
+    fireEvent.keyDown(c3, { key: 'v', ctrlKey: true });
+    expect(await screen.findByLabelText('1200, C3')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Pasted C3.');
+  });
+
+  it('copies and pastes through the in-app fallback when the system clipboard is unavailable', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'c', ctrlKey: true });
+    expect(announce).toHaveBeenCalledWith(
+      'Copied A1. The system clipboard is unavailable, so this copy can only be pasted inside this spreadsheet.',
+    );
+    fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
+    fireEvent.keyDown(activeCell(), { key: 'v', ctrlKey: true });
+    expect(await screen.findByLabelText('Rent, A2')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Pasted A2.');
+  });
+
+  it('pastes with nothing copied says so', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'v', ctrlKey: true });
+    expect(announce).toHaveBeenCalledWith('Nothing to paste.');
+    expect(screen.getByLabelText('Rent, A1')).toBeInTheDocument();
+  });
+
+  it('an arrow key after typing commits and leaves the cell, while F2 keeps the arrows for editing', async () => {
+    stubVault();
+    renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'x' });
+    const typed = screen.getByRole('textbox');
+    expect(typed).toHaveValue('x');
+    fireEvent.change(typed, { target: { value: 'xray' } });
+    fireEvent.keyDown(typed, { key: 'ArrowRight' });
+    expect(screen.getByLabelText('xray, A1')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', '1200, B1');
+    // F2 opens the same cell for editing; the arrow moves the caret
+    // inside the input instead of leaving the cell.
+    fireEvent.keyDown(activeCell(), { key: 'F2' });
+    const f2Editor = screen.getByRole('textbox');
+    expect(f2Editor).toHaveValue('1200');
+    fireEvent.keyDown(f2Editor, { key: 'ArrowLeft' });
+    expect(screen.getByRole('textbox')).toBe(f2Editor);
+    expect(document.activeElement).toBe(f2Editor);
+    expect(screen.getByRole('gridcell', { name: '1200, B1' })).toBeInTheDocument();
+    fireEvent.keyDown(f2Editor, { key: 'Escape' });
+    expect(screen.getByLabelText('1200, B1')).toBeInTheDocument();
+  });
+
+  it('Tab and Shift+Tab in the editor save and move to the next and previous cells', async () => {
+    stubVault();
+    renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    fireEvent.click(b1);
+    fireEvent.keyDown(b1, { key: 'F2' });
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '1300' } });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(screen.getByLabelText('1300, B1')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Note, C1');
+    fireEvent.keyDown(activeCell(), { key: 'F2' });
+    const second = screen.getByRole('textbox');
+    fireEvent.change(second, { target: { value: 'Memo' } });
+    fireEvent.keyDown(second, { key: 'Tab', shiftKey: true });
+    expect(screen.getByLabelText('Memo, C1')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', '1300, B1');
   });
 
   it('clicking sets the active cell and Shift+click extends the range', async () => {
@@ -562,13 +752,38 @@ describe('blank spreadsheet note', () => {
     expect(screen.getByText('AY')).toBeInTheDocument();
   });
 
-  it('Enter in the last row adds a row and moves down into it', async () => {
+  it('Enter in the last row adds a row and moves into its first cell', async () => {
     renderBlank();
     const last = await screen.findByLabelText('empty, AX50');
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AX51');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A51');
     expect(await screen.findByRole('grid', { name: 'Sheet1 — 51 rows' })).toBeInTheDocument();
+  });
+
+  it('Ctrl+A selects the whole blank sheet', async () => {
+    renderBlank();
+    const a1 = await screen.findByLabelText('empty, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'a', ctrlKey: true });
+    expect(screen.getByLabelText('empty, AX50')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('empty, A1')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('Tab in the last column of the editor adds a column and moves into it', async () => {
+    renderBlank();
+    const last = await screen.findByLabelText('empty, AX1');
+    fireEvent.click(last);
+    fireEvent.keyDown(last, { key: 'F2' });
+    const editor = screen.getByRole('textbox', { name: 'empty, AX1' });
+    fireEvent.change(editor, { target: { value: '9' } });
+    fireEvent.keyDown(editor, { key: 'Tab' });
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY1');
+    expect(screen.getByLabelText('9, AX1')).toBeInTheDocument();
+    // The new column's letter is visual only (hidden from assistive
+    // technology), so assert its text rather than a header role.
+    const grid = screen.getByRole('grid', { name: 'Sheet1 — 50 rows' });
+    expect(within(grid).getByText('AY')).toBeInTheDocument();
   });
 
   it('Tab and Enter grow the sheet from the cell editor too', async () => {
@@ -592,13 +807,15 @@ describe('blank spreadsheet note', () => {
     expect(screen.getByLabelText('7, AY50')).toBeInTheDocument();
   });
 
-  it('End reaches the last displayed column while Ctrl+End reaches the last used cell', async () => {
+  it('End reaches the last displayed column while Ctrl+End reaches the last displayed cell', async () => {
     renderBlank();
     const a1 = await screen.findByLabelText('empty, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'End' });
     expect(activeCell()).toHaveAttribute('aria-label', 'empty, AX1');
     fireEvent.keyDown(activeCell(), { key: 'End', ctrlKey: true });
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AX50');
+    fireEvent.keyDown(activeCell(), { key: 'Home', ctrlKey: true });
     expect(activeCell()).toHaveAttribute('aria-label', 'empty, A1');
   });
 });
