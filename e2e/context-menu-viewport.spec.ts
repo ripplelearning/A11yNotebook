@@ -5,8 +5,9 @@ import { closeApp, dismissTutorial, launchApp, openNotebook, pressShortcut, seed
 /**
  * Regression test for the PR #287 Windows CI failure: the tree-note
  * context menu has ~20 items, so on a short window it is taller than
- * the viewport and the bottom items ('Create task', 'Create reminder')
- * sat outside the viewport, where no mouse click could reach them.
+ * the viewport and the bottom items ('Create reminder',
+ * 'Edit tags and metadata…') sat outside the viewport, where no mouse
+ * click could reach them.
  * The menu is now capped at the viewport height and scrolls inside
  * itself, and keyboard focus scrolls the focused item into view.
  */
@@ -67,7 +68,7 @@ test('short window: End focuses the last item and scrolls it into view', async (
   const { app, page, paths } = await launchSmallGridApp();
   try {
     await pressShortcut(page, 'End');
-    const last = page.getByRole('menuitem', { name: 'Create reminder' });
+    const last = page.getByRole('menuitem', { name: 'Edit tags and metadata…' });
     await expect(last).toBeFocused();
     const viewportHeight = await page.evaluate(() => window.innerHeight);
     const itemBox = await last.boundingBox();

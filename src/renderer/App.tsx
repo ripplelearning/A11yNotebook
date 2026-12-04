@@ -4053,12 +4053,16 @@ export default function App() {
       return null;
     }
     const stem = defaultPasteImageName(file.name);
-    // A pasted picture needs a description: ask for it when the source
-    // provides none, and show the source's description for editing when
-    // it provides one, instead of silently falling back to the file
-    // name. The suggested file-name text stays as the starting value
-    // so accepting it keeps the picture described.
-    const alt = await askImageAlt(description?.trim() || stem, file.name || `${stem}${extension}`);
+    // A pasted picture needs a description. When the source already
+    // carries one (a web-copied picture, for example), use it as-is
+    // so the paste completes without interruption. Only when the
+    // source provides none does the paste ask, with the file-name
+    // stem as the starting value so accepting it keeps the picture
+    // described; cancelling aborts the paste.
+    const sourceAlt = description?.trim();
+    const alt = sourceAlt
+      ? sourceAlt
+      : await askImageAlt(stem, file.name || `${stem}${extension}`);
     if (alt === null) {
       setStatusMessage('Image paste cancelled.');
       return null;
