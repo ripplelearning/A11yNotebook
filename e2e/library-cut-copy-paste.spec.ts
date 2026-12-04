@@ -271,7 +271,17 @@ async function readSystemClipboardFiles(app: ElectronApplication): Promise<strin
       : process.platform === 'darwin'
         ? 'NSFilenamesPboardType'
         : 'text/uri-list';
-  return Object.entries(formats).find(([type]) => type.includes(wanted))?.[1];
+  // Chromium normalizes file clipboard data to text/uri-list when it is
+  // read back through the async Clipboard API, so on Windows (and
+  // possibly macOS) the raw format name never appears in the read-back
+  // types even though the write put FileNameW / the plist on the
+  // clipboard. Fall back to the normalized form; the content check
+  // below still proves the payload carries the copied file's path.
+  // The exact raw bytes are covered by the unit tests instead.
+  const entry =
+    Object.entries(formats).find(([type]) => type.includes(wanted)) ??
+    Object.entries(formats).find(([type]) => type.includes('text/uri-list'));
+  return entry?.[1];
 }
 
 test('copying and cutting a note places the file on the system clipboard', async () => {
