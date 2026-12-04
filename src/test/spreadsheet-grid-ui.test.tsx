@@ -257,14 +257,38 @@ describe('spreadsheet grid', () => {
     expect(announce).toHaveBeenCalledWith('Pasted C3.');
   });
 
+  it('copies through the main-process clipboard bridge when it is present', async () => {
+    stubVault();
+    const written: string[] = [];
+    (window.a11yNotebook as unknown as Record<string, unknown>).clipboard = {
+      writeText: vi.fn(async (text: string) => {
+        written.push(text);
+      }),
+      readText: vi.fn(async () => written.at(-1) ?? ''),
+    };
+    const { announce } = renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'c', ctrlKey: true });
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('Copied A1.'));
+    expect(written).toEqual(['Rent']);
+    // Paste it back at A2 through the bridge.
+    fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
+    fireEvent.keyDown(activeCell(), { key: 'v', ctrlKey: true });
+    expect(await screen.findByLabelText('Rent, A2')).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Pasted A2.');
+  });
+
   it('copies and pastes through the in-app fallback when the system clipboard is unavailable', async () => {
     stubVault();
     const { announce } = renderSheet();
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'c', ctrlKey: true });
-    expect(announce).toHaveBeenCalledWith(
-      'Copied A1. The system clipboard is unavailable, so this copy can only be pasted inside this spreadsheet.',
+    await vi.waitFor(() =>
+      expect(announce).toHaveBeenCalledWith(
+        'Copied A1. The system clipboard is unavailable, so this copy can only be pasted inside this spreadsheet.',
+      ),
     );
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
     fireEvent.keyDown(activeCell(), { key: 'v', ctrlKey: true });
@@ -278,7 +302,7 @@ describe('spreadsheet grid', () => {
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'v', ctrlKey: true });
-    expect(announce).toHaveBeenCalledWith('Nothing to paste.');
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('Nothing to paste.'));
     expect(screen.getByLabelText('Rent, A1')).toBeInTheDocument();
   });
 

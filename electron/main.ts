@@ -2,6 +2,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   Menu,
   protocol,
@@ -144,6 +145,25 @@ export function setupPdfReadingPreferencesIpc(
   });
 }
 
+/**
+ * System clipboard text for the renderer. The renderer cannot use
+ * its own clipboard API: the permission handler below grants only
+ * audio-only microphone capture, so clipboard reads and writes are
+ * denied there. The main process owns the clipboard instead, and
+ * only the app's own pages may invoke these channels.
+ */
+export function setupClipboardIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
+  ipcMain.handle(IPC_CHANNELS.clipboardReadText, async (event) => {
+    if (!isTrusted(event)) throw new Error('Untrusted clipboard request.');
+    return clipboard.readText();
+  });
+  ipcMain.handle(IPC_CHANNELS.clipboardWriteText, async (event, value: unknown) => {
+    if (!isTrusted(event)) throw new Error('Untrusted clipboard request.');
+    if (typeof value !== 'string') throw new Error('Clipboard text must be a string.');
+    clipboard.writeText(value);
+  });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -252,6 +272,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
     });
+    setupClipboardIpc(isTrustedSender);
 
     setupUpdater({
       send: (status) => sendToRenderer(IPC_CHANNELS.updaterStatus, status),

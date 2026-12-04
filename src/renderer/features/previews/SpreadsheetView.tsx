@@ -120,12 +120,56 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const gridHasFocusRef = useRef(false);
   const pendingFocusRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
-  // In-app copy when the system clipboard is unavailable (its API can
-  // be denied): copy stores the tab-separated text here too, and paste
-  // falls back to it when reading the system clipboard fails. The
-  // system clipboard always wins when it can be read, so text copied
-  // in from another app pastes as expected.
+  // In-app copy when the system clipboard is unavailable (the bridge
+  // and the renderer API can both be denied): copy stores the
+  // tab-separated text here too, and paste falls back to it when
+  // reading the system clipboard fails. The system clipboard always
+  // wins when it can be read, so text copied in from another app
+  // pastes as expected.
   const internalClipboardRef = useRef<string | null>(null);
+
+  /**
+   * Write text to the system clipboard: the main-process bridge first
+   * (the renderer's own clipboard API is denied by the permission
+   * handler), then the renderer API for environments without the
+   * bridge. False when neither is available.
+   */
+  const writeSystemClipboard = async (value: string): Promise<boolean> => {
+    const bridge = window.a11yNotebook?.clipboard;
+    if (bridge) {
+      try {
+        await bridge.writeText(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      if (!navigator.clipboard) return false;
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Read text from the system clipboard, or null when it cannot be read. */
+  const readSystemClipboard = async (): Promise<string | null> => {
+    const bridge = window.a11yNotebook?.clipboard;
+    if (bridge) {
+      try {
+        return await bridge.readText();
+      } catch {
+        return null;
+      }
+    }
+    try {
+      if (!navigator.clipboard) return null;
+      return await navigator.clipboard.readText();
+    } catch {
+      return null;
+    }
+  };
 
   /** One undo step: the workbook and sheet as they were before the change. */
   const UNDO_STACK_LIMIT = 50;
@@ -481,15 +525,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     const range = normalizeSelection(selection);
     const text = serializeRange(selection, cellText);
     internalClipboardRef.current = text;
-    let wrote = false;
-    try {
-      if (!navigator.clipboard) throw new Error('Clipboard unavailable.');
-      await navigator.clipboard.writeText(text);
-      wrote = true;
-    } catch {
-      // The in-app fallback above still lets this copy paste back
-      // into a spreadsheet; only the system clipboard is lost.
-    }
+    const wrote = await writeSystemClipboard(text);
     if (cut) {
       const cleared = updateWorkbook((next) => {
         const targetSheet = next.sheets[sheetIndex];
@@ -528,13 +564,8 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   /** Paste tab-separated clipboard text at the active cell, growing the sheet to fit. */
   const pasteClipboard = async () => {
     if (!sheet) return;
-    let text: string | null = null;
-    try {
-      if (!navigator.clipboard) throw new Error('Clipboard unavailable.');
-      text = await navigator.clipboard.readText();
-    } catch {
-      text = internalClipboardRef.current;
-    }
+    let text: string | null = await readSystemClipboard();
+    if (text === null) text = internalClipboardRef.current;
     if (text === null || text === '') {
       announce('Nothing to paste.');
       return;

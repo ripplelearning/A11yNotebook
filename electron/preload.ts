@@ -21,6 +21,8 @@ const CHANNELS: typeof SharedChannels = {
   getPdfReadingPreferences: 'get-pdf-reading-preferences',
   setPdfReadingPreferences: 'set-pdf-reading-preferences',
   pdfReadingPreferencesChanged: 'pdf-reading-preferences-changed',
+  clipboardReadText: 'clipboard:read-text',
+  clipboardWriteText: 'clipboard:write-text',
   vaultOpen: 'vault:open',
   vaultRecentLibraries: 'vault:recent-libraries',
   vaultOpenPath: 'vault:open-path',
@@ -226,6 +228,10 @@ const bridge: NotebookBridge = {
   setPdfReadingPreferences: (preferences) => ipcRenderer.invoke(CHANNELS.setPdfReadingPreferences, preferences),
   onPdfReadingPreferencesChanged: (callback) =>
     subscribe<PdfReadingPreferences>(CHANNELS.pdfReadingPreferencesChanged, callback),
+  clipboard: {
+    readText: () => ipcRenderer.invoke(CHANNELS.clipboardReadText),
+    writeText: (text) => ipcRenderer.invoke(CHANNELS.clipboardWriteText, text),
+  },
   updater: {
     check: () => ipcRenderer.invoke(CHANNELS.updaterCheck),
     download: () => ipcRenderer.invoke(CHANNELS.updaterDownload),
