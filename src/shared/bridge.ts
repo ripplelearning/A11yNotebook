@@ -102,6 +102,14 @@ export interface VaultBridge {
   /** Duplicate an item, recursively for notebooks; absent on older bridges. */
   copyEntry?(path: string, destination: string): Promise<VaultInfo>;
   /**
+   * Place a library item's file on the system clipboard as a real file,
+   * so it can be pasted into a file manager folder, a Drive folder, or
+   * an email client. A notebook places its folder; an Alius record
+   * places its original file. Absent on older bridges, which keep the
+   * in-app clipboard only. Returns the absolute path that was placed.
+   */
+  copyEntryToSystemClipboard?(path: string): Promise<{ path: string }>;
+  /**
    * Paste a cut or copied item from another library into this one: copy
    * duplicates it, cut moves it across library folders (copy, then
    * delete from the source library, so it works across drives).

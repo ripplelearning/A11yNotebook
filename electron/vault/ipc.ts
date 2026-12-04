@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, 
 import { randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { app, dialog, ipcMain, Notification, protocol, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, ClipboardItem, dialog, ipcMain, Notification, protocol, shell, type IpcMainInvokeEvent } from 'electron';
 import { IPC_CHANNELS } from '../../src/shared/ipc';
 import { createVaultService, NoteReadSizeLimitError } from './service';
 import { createAnnotationStore } from './annotations';
@@ -26,6 +26,7 @@ import {
   EXTENDABLE_PROTECTED_STORES,
   PROTECTED_STORE_NAMES,
 } from '../../src/shared/metadata-protection';
+import { buildSystemClipboardPayload } from '../../src/shared/system-clipboard';
 import { DEFAULT_REMINDER_DEFAULTS, validateReminderDefaults } from '../../src/shared/reminder-defaults';
 import { AUDIO_TYPES, DOCUMENT_TYPES, IMAGE_TYPES, protocolPath, readConvertedAttachment, readTextAttachment } from './attachments';
 import { buildEmailMessage } from './email-message';
@@ -3416,6 +3417,41 @@ export function setupVaultIpc(
     const access = captureVaultAccess(event, isTrustedSender);
     assetDraftGeneration += 1;
     return serializeVaultOperation(() => requireService().copyEntry(relative, destination, access.assertCurrent));
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultCopyEntryToSystemClipboard, async (event, relativePath: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relativePath !== 'string') throw new Error('Path must be text.');
+    const access = captureVaultAccess(event, isTrustedSender);
+    return serializeVaultOperation(async () => {
+      access.assertCurrent();
+      const service = requireService();
+      // An Alius places its original on the system clipboard, not the
+      // record file — the same target Reveal opens. A missing original
+      // is a clear error, not a silent empty clipboard.
+      const alius = await service.resolveAlius(relativePath);
+      let absolute: string;
+      if (alius) {
+        const stat = await lstat(alius.target).catch(() => null);
+        if (!stat || !stat.isFile())
+          throw new Error(
+            `The original file is no longer available at ${alius.target}. Locate the file or remove the Alius.`,
+          );
+        absolute = alius.target;
+      } else {
+        absolute = await service.resolveEntry(relativePath);
+        const stat = await lstat(absolute).catch(() => null);
+        if (!stat) throw new Error('The cut or copied item is no longer in the library.');
+      }
+      const payload = buildSystemClipboardPayload([absolute], process.platform);
+      if (!payload) throw new Error('Copying files to the system clipboard is not supported on this system.');
+      // Node's Blob accepts a Buffer at runtime, but the BlobPart type
+      // wants an ArrayBuffer-backed view: copy the bytes into one.
+      const value = Buffer.isBuffer(payload.data)
+        ? new Blob([Uint8Array.from(payload.data)], { type: 'application/octet-stream' })
+        : payload.data;
+      await clipboard.write([new ClipboardItem({ [payload.format]: value })]);
+      return { path: absolute };
+    });
   });
   ipcMain.handle(
     IPC_CHANNELS.vaultPasteEntryFromLibrary,
