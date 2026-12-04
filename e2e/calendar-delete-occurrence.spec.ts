@@ -121,7 +121,7 @@ async function launch(paths: SeedPaths): Promise<{ app: ElectronApplication; pag
   });
   await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
   await dismissTutorial(page);
-  await switchView(page, 'Control+6', async () =>
+  await switchView(page, 'Control+5', async () =>
     page.getByRole('button', { name: 'Edit Standup' }).count(),
   );
   await expect(page.getByRole('region', { name: 'Agenda' })).toBeVisible();

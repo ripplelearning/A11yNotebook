@@ -181,7 +181,7 @@ test('seeded library opens with its note, tasks, and appointment', async () => {
     await expect(taskRow('Water the plants').getByRole('checkbox')).toBeChecked();
 
     // Calendar: the agenda shows today's seeded appointment.
-    await switchView('Control+6', async () => page.getByText('Seeded dentist appointment', { exact: true }).count());
+    await switchView('Control+5', async () => page.getByText('Seeded dentist appointment', { exact: true }).count());
     await expect(page.getByRole('region', { name: 'Agenda' })).toBeVisible();
     await expect(page.getByText('Seeded dentist appointment', { exact: true })).toBeVisible();
     await expect(page.getByText(/Seeded clinic/)).toBeVisible();
@@ -247,9 +247,9 @@ test('title bar names the open notebook in the notebook views', async () => {
     });
     await expect(page).toHaveTitle('Notes & Files | Seeded | A11y Notebook');
     await switchToTitle('Control+4', 'Tasks | Seeded | A11y Notebook');
-    await switchToTitle('Control+5', 'Cognitive Tools | Seeded | A11y Notebook');
-    await switchToTitle('Control+6', 'Calendar | Seeded | A11y Notebook');
-    await switchToTitle('Control+7', 'Reminders | Seeded | A11y Notebook');
+    await switchToTitle('Control+7', 'Cognitive Tools | Seeded | A11y Notebook');
+    await switchToTitle('Control+5', 'Calendar | Seeded | A11y Notebook');
+    await switchToTitle('Control+6', 'Reminders | Seeded | A11y Notebook');
     // The untouched views keep naming the library with a notebook open.
     await switchToTitle('Control+2', 'Notebooks | library | A11y Notebook');
     await switchToTitle('Control+0', 'Contents | library | A11y Notebook');

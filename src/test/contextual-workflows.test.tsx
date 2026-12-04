@@ -114,7 +114,9 @@ describe('contextual navigation and creation', () => {
       ['2', 'Notebooks in Study library'],
       ['3', 'Notes and Files in Research'],
       ['4', 'Tasks'],
-      ['5', 'Cognitive Tools'],
+      ['5', 'Calendar'],
+      ['6', 'Reminders'],
+      ['7', 'Cognitive Tools'],
       ['0', 'Contents'],
     ];
     for (const [key, message] of destinations) {
@@ -309,7 +311,7 @@ describe('contextual navigation and creation', () => {
   it('focuses the full existing cognitive asset type chooser on every Ctrl+N', async () => {
     setup();
     await screen.findByRole('heading', { name: 'Study library' });
-    shortcut('5');
+    shortcut('7');
     shortcut('n');
     const chooser = screen.getByRole('combobox', { name: 'New asset type' });
     expect(chooser).toHaveFocus();

@@ -122,15 +122,21 @@ function newAssociatedTask() {
 
 describe('contextual shell document workflows', () => {
   it.each([
-    ['0', 'Contents in Study'],
-    ['1', 'Study'],
-    ['2', 'Notebooks in Study'],
-    ['3', 'Notes and Files in Study'],
-    ['4', 'Tasks in Study'],
-    ['5', 'Cognitive Tools in Study'],
+    ['0', 'Contents in Study', 'search'],
+    ['1', 'Study', 'search'],
+    ['2', 'Notebooks in Study', 'search'],
+    ['3', 'Notes and Files in Study', 'search'],
+    ['4', 'Tasks in Study', 'search'],
+    // The Calendar command moves focus into the calendar panel by design
+    // (App.tsx show-calendar sets pending focus to main), so focus ends
+    // on the panel rather than staying on Search; the repeat press itself
+    // steals nothing.
+    ['5', 'Calendar in Study', 'panel'],
+    ['6', 'Reminders in Study', 'search'],
+    ['7', 'Cognitive Tools in Study', 'search'],
   ])(
     'labels the exact %s destination after render and repeated navigation without stealing focus',
-    async (key, heading) => {
+    async (key, heading, focusTarget) => {
       setup();
       await screen.findByRole('heading', { name: 'Study' });
       const search = screen.getByRole('button', { name: 'Search' });
@@ -147,7 +153,11 @@ describe('contextual shell document workflows', () => {
         expect(within(screen.getByLabelText('Status bar')).getByRole('status')).not.toBeEmptyDOMElement(),
       );
       expect(screen.getByRole('tabpanel')).toBe(panel);
-      expect(search).toHaveFocus();
+      if (focusTarget === 'panel') {
+        expect(panel).toHaveFocus();
+      } else {
+        expect(search).toHaveFocus();
+      }
       expect(focused).not.toHaveBeenCalled();
       expect(blurred).not.toHaveBeenCalled();
     },
@@ -564,7 +574,7 @@ describe('contextual shell document workflows', () => {
   it('offers every supported cognitive tool type and focuses its chooser for New', async () => {
     setup();
     await screen.findByRole('heading', { name: 'Study' });
-    shortcut('5');
+    shortcut('7');
     shortcut('n');
     const chooser = screen.getByRole('combobox', { name: 'New asset type' });
     await waitFor(() => expect(chooser).toHaveFocus());
@@ -586,7 +596,7 @@ describe('contextual shell document workflows', () => {
     bridge.vault.createAsset.mockResolvedValue({ name: 'Study', path: '/study', entries: [] });
     bridge.vault.readAsset.mockResolvedValue({ path: `New${extension}`, type, content });
     await screen.findByRole('heading', { name: 'Study' });
-    shortcut('5');
+    shortcut('7');
     shortcut('n');
     fireEvent.change(screen.getByRole('combobox', { name: 'New asset type' }), { target: { value: type } });
     fireEvent.change(screen.getByRole('textbox', { name: 'New asset name' }), { target: { value: 'New' } });
@@ -609,7 +619,7 @@ describe('contextual shell document workflows', () => {
     panel.focus();
     const focused = vi.fn();
     panel.addEventListener('focus', focused);
-    shortcut('5');
+    shortcut('7');
     expect(focused).not.toHaveBeenCalled();
     expect(screen.getByRole('tabpanel')).toBe(panel);
     expect(screen.getByRole('textbox', { name: /Item text/ })).toBe(input);
@@ -818,7 +828,7 @@ describe('contextual shell document workflows', () => {
   it('keeps non-note views read-only even when the default note preference is Edit', async () => {
     setup({ mode: 'edit' });
     await screen.findByRole('heading', { name: 'Study' });
-    for (const key of ['0', '1', '2', '3', '4', '5']) {
+    for (const key of ['0', '1', '2', '3', '4', '5', '6', '7']) {
       shortcut(key);
       expect(screen.getByLabelText('Status bar')).toHaveTextContent('Mode: read-only');
     }

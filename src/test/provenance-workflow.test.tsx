@@ -228,7 +228,7 @@ describe('provenance-aware row activation', () => {
     vi.mocked(bridge.vault.get).mockResolvedValue(assets);
     render(<App />);
     await screen.findByRole('heading', { name: 'Study' });
-    fireEvent.keyDown(document.body, { key: '5', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: '7', ctrlKey: true });
     const selector = await screen.findByRole('combobox', { name: 'Asset file' });
     expect(within(selector).queryByRole('option', { name: 'Outside.outline.md' })).not.toBeInTheDocument();
     expect(within(selector).getByRole('option', { name: 'Inside.outline.md' })).toBeInTheDocument();

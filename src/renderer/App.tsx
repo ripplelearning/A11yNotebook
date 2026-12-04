@@ -8217,8 +8217,12 @@ export default function App() {
       }
       setCalendarTabOpen(true);
       setSelectedTab('calendar');
-      if (document.activeElement === tabPanelRef.current) announceStatus('Calendar');
-      else setPendingFocus('main');
+      // Announce the destination in both cases: moving focus into the
+      // panel alone does not update the status bar, so without this the
+      // status keeps announcing the previous view. Every other view
+      // shortcut announces its destination through navigateScreen.
+      announceStatus('Calendar');
+      if (document.activeElement !== tabPanelRef.current) setPendingFocus('main');
       return;
     }
     if (commandId === 'show-assets') {

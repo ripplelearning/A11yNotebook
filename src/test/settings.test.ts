@@ -234,10 +234,10 @@ describe('settings and shortcut validation', () => {
     expect(
       validateSettings({
         ...DEFAULT_SETTINGS,
-        shortcuts: { 'focus-main-content': 'Alt+2', 'show-calendar': 'Ctrl+6' },
+        shortcuts: { 'focus-main-content': 'Alt+2', 'show-calendar': 'Alt+Shift+2' },
         shortcutAliases: { 'focus-navigation': 'Alt+1' },
       }),
-    ).toMatchObject({ shortcuts: { 'show-calendar': 'Ctrl+6' }, shortcutAliases: {} });
+    ).toMatchObject({ shortcuts: { 'show-calendar': 'Alt+Shift+2' }, shortcutAliases: {} });
     expect(() => validateSettings({ ...DEFAULT_SETTINGS, shortcuts: { 'show-calendar': 6 } })).toThrow(
       /Invalid command shortcut/,
     );

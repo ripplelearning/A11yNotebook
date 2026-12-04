@@ -364,9 +364,15 @@ describe('batch 1 fixes (1.9.4)', () => {
     expect(getContextMenuCommands('search-result').map(({ id }) => id)).toContain('import-file');
   });
 
-  it('opens reminders with Ctrl+7 and keeps the old shortcut as an alias', () => {
-    expect(getCommandById('show-reminders')?.shortcut).toBe('Ctrl+7');
+  it('opens reminders with Ctrl+6 and keeps the old shortcut as an alias', () => {
+    expect(getCommandById('show-reminders')?.shortcut).toBe('Ctrl+6');
     expect(getCommandById('show-reminders')?.shortcutAliases).toContain('Ctrl+Shift+R');
+  });
+
+  it('assigns the view shortcuts Calendar Ctrl+5, Reminders Ctrl+6, Cognitive Tools Ctrl+7', () => {
+    expect(getCommandById('show-calendar')?.shortcut).toBe('Ctrl+5');
+    expect(getCommandById('show-reminders')?.shortcut).toBe('Ctrl+6');
+    expect(getCommandById('show-assets')?.shortcut).toBe('Ctrl+7');
   });
 
   it('offers Reveal in Explorer from a note tab', () => {

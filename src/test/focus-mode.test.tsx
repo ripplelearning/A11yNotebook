@@ -129,7 +129,7 @@ describe('Focus Mode (F11)', () => {
     await openNote();
     pressF11();
     expect(shell().classList.contains('focus-mode')).toBe(true);
-    fireEvent.keyDown(document.body, { key: '6', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: '5', ctrlKey: true });
     await screen.findByRole('tabpanel', { name: /Calendar/ });
     expect(shell().classList.contains('focus-mode')).toBe(false);
   });
