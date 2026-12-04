@@ -25,6 +25,8 @@ export interface AutoCapitalizationResult {
   caret: number;
   /** The capital letter that was produced, for the announcement. */
   capitalizedLetter: string;
+  /** Index of the character that changed, for editors that patch the DOM. */
+  changedIndex: number;
 }
 
 const OPENERS = new Set(['"', "'", '(', '[', '{', '“', '‘', '«']);
@@ -158,7 +160,12 @@ export function applyAutoCapitalization(
     if (masked && masked[wordStart] === ' ') return null;
     if (!startsSentence(value, wordStart)) return null;
     const letter = before.toUpperCase();
-    return { value: replaceAt(value, caret - 1, letter), caret, capitalizedLetter: letter };
+    return {
+      value: replaceAt(value, caret - 1, letter),
+      caret,
+      capitalizedLetter: letter,
+      changedIndex: caret - 1,
+    };
   }
 
   // A space or punctuation just completed a word: a lone "i" becomes "I".
@@ -171,7 +178,7 @@ export function applyAutoCapitalization(
     while (wordStart > 0 && isWordChar(value[wordStart - 1])) wordStart -= 1;
     if (wordEnd - wordStart !== 1 || value[wordStart] !== 'i') return null;
     if (masked && masked[wordStart] === ' ') return null;
-    return { value: replaceAt(value, wordStart, 'I'), caret, capitalizedLetter: 'I' };
+    return { value: replaceAt(value, wordStart, 'I'), caret, capitalizedLetter: 'I', changedIndex: wordStart };
   }
 
   return null;

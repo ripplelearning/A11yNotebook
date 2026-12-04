@@ -10420,6 +10420,9 @@ export default function App() {
                     links={links.filter((link) => link.sourcePath === currentNote.path)}
                     onChange={(content) => updateNoteContent(currentNote.id, content)}
                     announce={announceStatus}
+                    autoCapitalization={settings.autoCapitalization ?? true}
+                    autoSpellCheckWhileTyping={settings.autoSpellCheckWhileTyping ?? true}
+                    customDictionary={settings.customDictionary ?? []}
                     onPasteImage={(notePath, file, description) =>
                       insertPastedImageIntoNote(notePath, file, description)
                     }

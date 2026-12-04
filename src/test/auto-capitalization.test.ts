@@ -8,6 +8,7 @@ describe('applyAutoCapitalization', () => {
       value: 'Hello',
       caret: 1,
       capitalizedLetter: 'H',
+      changedIndex: 0,
     });
   });
 
@@ -15,6 +16,12 @@ describe('applyAutoCapitalization', () => {
     expect(applyAutoCapitalization('Hello. world', 8)?.value).toBe('Hello. World');
     expect(applyAutoCapitalization('Really? yes', 9)?.value).toBe('Really? Yes');
     expect(applyAutoCapitalization('Wow! yes', 6)?.value).toBe('Wow! Yes');
+  });
+
+  it('does not re-capitalize later letters of a word that already starts with a capital', () => {
+    expect(applyAutoCapitalization('He', 2)).toBeNull();
+    expect(applyAutoCapitalization('Hello', 5)).toBeNull();
+    expect(applyAutoCapitalization('Hello. Wo', 9)).toBeNull();
   });
 
   it('capitalizes the first letter after a line break', () => {
@@ -50,6 +57,7 @@ describe('applyAutoCapitalization', () => {
       value: 'i met I ',
       caret: 8,
       capitalizedLetter: 'I',
+      changedIndex: 6,
     });
     expect(applyAutoCapitalization('i met i.', 8)?.value).toBe('i met I.');
   });

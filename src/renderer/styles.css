@@ -953,6 +953,54 @@ a:focus-visible,
   overflow-wrap: anywhere;
 }
 
+/* While-typing spelling and grammar: a native textarea cannot underline
+   part of its text, so the check draws in a mirror behind a transparent
+   textarea, and in the rich-text editor the issue words are wrapped in
+   spans. The underline colors are per theme so they stay readable. */
+.typing-issue-spelling {
+  text-decoration: underline wavy #f87171;
+  text-decoration-skip-ink: none;
+}
+
+.typing-issue-grammar {
+  text-decoration: underline wavy #60a5fa;
+  text-decoration-skip-ink: none;
+}
+
+.typing-overlay-wrap {
+  position: relative;
+}
+
+.typing-overlay-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  padding: 0.8rem;
+  border: 1px solid transparent;
+  font-family: Consolas, 'Cascadia Code', monospace;
+}
+
+.typing-overlay-textarea {
+  position: relative;
+  background: transparent;
+  color: transparent;
+  caret-color: #f8fafc;
+}
+
+/* The textarea's own selection background would paint over the mirror
+   text, so it stays transparent and the mirror provides the highlight. */
+.typing-overlay-textarea::selection {
+  background: transparent;
+  color: transparent;
+}
+
+.typing-overlay-selection {
+  background: rgb(96 165 250 / 0.45);
+}
+
 [role='toolbar'] {
   display: flex;
   flex-wrap: wrap;
@@ -1372,6 +1420,22 @@ a:focus-visible,
     color: #0f172a;
   }
 
+  :root[data-theme='light'] .typing-issue-spelling {
+    text-decoration-color: #b91c1c;
+  }
+
+  :root[data-theme='light'] .typing-issue-grammar {
+    text-decoration-color: #1d4ed8;
+  }
+
+  :root[data-theme='light'] .typing-overlay-textarea {
+    caret-color: #0f172a;
+  }
+
+  :root[data-theme='light'] .typing-overlay-selection {
+    background: rgb(59 130 246 / 0.35);
+  }
+
   :root[data-theme='light'] .global-context-menu {
     border-color: #64748b;
     background: #fff;
@@ -1630,6 +1694,22 @@ a:focus-visible,
     border-color: #fff;
     background: #000;
     color: #fff;
+  }
+
+  :root[data-theme='high-contrast'] .typing-issue-spelling {
+    text-decoration-color: #ff6b6b;
+  }
+
+  :root[data-theme='high-contrast'] .typing-issue-grammar {
+    text-decoration-color: #00e5ff;
+  }
+
+  :root[data-theme='high-contrast'] .typing-overlay-textarea {
+    caret-color: #fff;
+  }
+
+  :root[data-theme='high-contrast'] .typing-overlay-selection {
+    background: rgb(255 255 0 / 0.45);
   }
 
   :root[data-theme='high-contrast'] .global-context-menu {
