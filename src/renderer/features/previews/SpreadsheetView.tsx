@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   applyCellEdit,
   columnLabel,
@@ -13,15 +13,18 @@ import {
   clampPosition,
   describeCell,
   describeSelection,
+  headerFlags,
   isCellInSelection,
   moveActive,
   moveBlock,
   movePage,
   moveToEdge,
+  resolveHeaders,
   resolvePosition,
   selectionCellCount,
   type GridPosition,
   type GridSelection,
+  type HeaderOverrides,
 } from '../../../shared/spreadsheet-grid';
 
 export interface SpreadsheetSheetApi {
@@ -74,6 +77,20 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
   const [saving, setSaving] = useState(false);
+  // A header re-assignment from the cell context menu, per sheet, for
+  // this session only: no per-sheet settings store exists for
+  // spreadsheets (the writers keep rows, merges, and widths), so a
+  // re-assignment does not survive closing the file — but the automatic
+  // first row and column with text are re-detected on every open.
+  const [headerOverrides, setHeaderOverrides] = useState<HeaderOverrides>({});
+  const headerOverridesRef = useRef(new Map<string, HeaderOverrides>());
+  // The cell the context menu was opened for, with its screen position.
+  const [cellMenu, setCellMenu] = useState<{ row: number; column: number; x: number; y: number } | null>(null);
+  const [cellMenuPosition, setCellMenuPosition] = useState({ x: 0, y: 0 });
+  const cellMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerDescriptionId = useId();
+  const columnHeaderId = `${headerDescriptionId}-column-header`;
+  const rowHeaderId = `${headerDescriptionId}-row-header`;
   const workbookRef = useRef<SpreadsheetWorkbook | null>(null);
   workbookRef.current = workbook;
   // The smallest grid this sheet displays: a sheet that loads empty
@@ -106,6 +123,8 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     // A different file starts with no undo history.
     undoStackRef.current = [];
     redoStackRef.current = [];
+    headerOverridesRef.current.clear();
+    setHeaderOverrides({});
     const vault = window.a11yNotebook?.vault;
     if (!vault) {
       setError('The local spreadsheet reader is unavailable.');
@@ -178,7 +197,9 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       }
     } catch (reason) {
       announce(
-        reason instanceof Error ? `Could not save the spreadsheet. ${reason.message}` : 'Could not save the spreadsheet.',
+        reason instanceof Error
+          ? `Could not save the spreadsheet. ${reason.message}`
+          : 'Could not save the spreadsheet.',
       );
     } finally {
       setSaving(false);
@@ -195,6 +216,12 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
 
   const sheet = workbook?.sheets[sheetIndex];
   const merged = useMemo(() => buildMergedCellMap(sheet?.mergedCells ?? []), [sheet?.mergedCells]);
+  // The header row and column in force: the first row and column with
+  // text, unless the context menu re-assigned one for this sheet.
+  const { headerRow, headerColumn } = useMemo(
+    () => resolveHeaders(sheet?.rows ?? [], headerOverrides),
+    [sheet, headerOverrides],
+  );
   const modelColumnCount = sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0;
   const modelRowCount = sheet ? sheet.rows.length : 0;
   // The displayed grid is the sheet's own size, raised to the
@@ -250,6 +277,12 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     editingRef.current = null;
   }, [sheetIndex]);
 
+  // A sheet remembers its own header re-assignment while the file is
+  // open; switching sheets restores each sheet's own.
+  useEffect(() => {
+    setHeaderOverrides(headerOverridesRef.current.get(`${path}:${sheetIndex}`) ?? {});
+  }, [path, sheetIndex]);
+
   // Keep DOM focus on the active cell while the grid owns focus: arrow
   // moves, commits, and sheet switches all land there. The editor input
   // manages its own focus while it is open.
@@ -277,6 +310,86 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     },
     [announce, normalizeSelectionValue],
   );
+
+  const storeHeaderOverrides = (next: HeaderOverrides) => {
+    headerOverridesRef.current.set(`${path}:${sheetIndex}`, next);
+    setHeaderOverrides(next);
+  };
+
+  const openCellMenu = (row: number, column: number, x: number, y: number) => {
+    setCellMenu({ row, column, x, y });
+    setSelection({ anchor: { row, column }, active: { row, column } });
+  };
+
+  const closeCellMenu = () => {
+    const menu = cellMenu;
+    setCellMenu(null);
+    if (menu) cellRefs.current.get(`${menu.row}:${menu.column}`)?.focus();
+  };
+
+  const setHeaderRow = (row: number) => {
+    storeHeaderOverrides({ ...headerOverrides, row });
+    announce(`Row ${row + 1} is now the header row.`);
+    closeCellMenu();
+  };
+
+  const setHeaderColumn = (column: number) => {
+    storeHeaderOverrides({ ...headerOverrides, column });
+    announce(`Column ${columnLabel(column)} is now the header column.`);
+    closeCellMenu();
+  };
+
+  const resetHeaders = () => {
+    storeHeaderOverrides({});
+    announce('Automatic headers restored.');
+    closeCellMenu();
+  };
+
+  const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // While the cell menu is open, its keys stay here: the app's global
+    // handler must not open its own menu or run a command underneath.
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const items = Array.from(cellMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? items.length - 1
+            : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      closeCellMenu();
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const activeItem = items[index];
+      if (activeItem?.getAttribute('aria-disabled') !== 'true') activeItem?.click();
+    }
+    event.stopPropagation();
+  };
+
+  // Opening the menu moves focus to its first item and clamps it into
+  // the viewport, like the app's context menu.
+  useEffect(() => {
+    if (!cellMenu) return;
+    const element = cellMenuRef.current;
+    const first = element?.querySelector<HTMLElement>('[role="menuitem"]');
+    first?.focus();
+    if (element) {
+      const bounds = element.getBoundingClientRect();
+      setCellMenuPosition({
+        x: Math.max(0, Math.min(cellMenu.x, window.innerWidth - bounds.width)),
+        y: Math.max(0, Math.min(cellMenu.y, window.innerHeight - bounds.height)),
+      });
+    }
+  }, [cellMenu]);
 
   /**
    * Apply a workbook change and record the step it replaces, so Ctrl+Z
@@ -517,6 +630,23 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const onGridKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
     // The editor input handles its own keys while it is open.
     if (editing || !sheet) return;
+    // Shift+F10 and the Applications key open the cell menu for the
+    // active cell. This stops here so the app's global handler does not
+    // open its own menu underneath.
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      event.stopPropagation();
+      // The menu acts on the cell focus is on, not just the selection:
+      // focus and selection travel together, but the focused cell is
+      // the one the user is looking at.
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+      const row = target ? Number(target.dataset.row) : selection.active.row;
+      const column = target ? Number(target.dataset.column) : selection.active.column;
+      const activeEl = cellRefs.current.get(`${row}:${column}`);
+      const bounds = activeEl?.getBoundingClientRect();
+      openCellMenu(row, column, bounds?.left ?? 0, bounds?.bottom ?? 0);
+      return;
+    }
     // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo spreadsheet changes.
     // The app leaves these keys to the grid while its cells have focus:
     // grid cells are not editable, so native undo is a no-op there, and
@@ -745,6 +875,12 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
 
   return (
     <div>
+      <span id={columnHeaderId} className="visually-hidden">
+        Column header
+      </span>
+      <span id={rowHeaderId} className="visually-hidden">
+        Row header
+      </span>
       <p>
         {workbook.sourceFormat === 'xls'
           ? 'This is an older .xls spreadsheet. Saving creates a new .xlsx file; the original is left unchanged.'
@@ -773,7 +909,11 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       ) : null}
       <p>
         <button type="button" onClick={() => void save()} disabled={!dirty || saving}>
-          {saving ? 'Saving…' : workbook.sourceFormat === 'xls' ? 'Save as .xlsx (Ctrl+S)' : 'Save spreadsheet (Ctrl+S)'}
+          {saving
+            ? 'Saving…'
+            : workbook.sourceFormat === 'xls'
+              ? 'Save as .xlsx (Ctrl+S)'
+              : 'Save spreadsheet (Ctrl+S)'}
         </button>{' '}
         <button type="button" onClick={addRow}>
           Add row
@@ -799,11 +939,38 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocusRef.current = false;
         }}
       >
-        <table role="grid" aria-label={`${sheet.name} — ${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`} onKeyDown={onGridKeyDown}>
+        <table
+          role="grid"
+          aria-label={`${sheet.name} — ${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`}
+          onKeyDown={onGridKeyDown}
+          onContextMenu={(event) => {
+            // Right-click opens the cell menu for the cell under the
+            // pointer. This stops here so the app's global handler does
+            // not open its own menu underneath.
+            if (editing) return;
+            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+            if (!target) return;
+            const row = Number(target.dataset.row);
+            const column = Number(target.dataset.column);
+            if (!Number.isInteger(row) || !Number.isInteger(column)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openCellMenu(row, column, event.clientX, event.clientY);
+          }}
+        >
           <caption>
             {sheet.name} — {rowCount} {rowCount === 1 ? 'row' : 'rows'}
           </caption>
-          <thead>
+          {/*
+            The letter header row and the row-number column are visual
+            only: they are hidden from assistive technology. Exposed as
+            column and row headers, a screen reader announced the column
+            letter and its table position after every cell — "SC ID, C1,
+            C column 4" — on top of the coordinate the cell's own label
+            already carries. The coordinate letters still show on
+            screen, and each cell's label still says its coordinate.
+          */}
+          <thead aria-hidden="true">
             <tr role="row">
               <th scope="col" role="columnheader">
                 <span className="visually-hidden">Row</span>
@@ -822,7 +989,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
               const row = sheet.rows[rowIndex];
               return (
                 <tr key={rowIndex} role="row">
-                  <th scope="row" role="rowheader">
+                  <th scope="row" role="rowheader" aria-hidden="true">
                     {rowIndex + 1}
                   </th>
                   {Array.from({ length: columnCount }, (_, columnIndex) => {
@@ -832,6 +999,21 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                     const inSelection = isCellInSelection(selection, rowIndex, columnIndex);
                     const isActive = selection.active.row === rowIndex && selection.active.column === columnIndex;
                     const label = describeCell(rowIndex, columnIndex, cell, merged);
+                    // A header cell is identified to the screen reader
+                    // through its description, not its name: the name
+                    // stays exactly "[contents], C1", and the
+                    // description adds "Column header" or "Row header"
+                    // after it. A real columnheader or rowheader role
+                    // would be announced for every cell in that column
+                    // or row instead — the same extra readout the
+                    // letter header row used to cause.
+                    const flags = headerFlags(headerRow, headerColumn, rowIndex, columnIndex);
+                    const describedBy =
+                      flags.columnHeader || flags.rowHeader
+                        ? [flags.columnHeader ? columnHeaderId : '', flags.rowHeader ? rowHeaderId : '']
+                            .filter(Boolean)
+                            .join(' ')
+                        : undefined;
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
                     return (
                       <td
@@ -840,6 +1022,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                         tabIndex={isActive ? 0 : -1}
                         aria-selected={inSelection}
                         aria-label={label}
+                        aria-describedby={describedBy}
+                        data-row={rowIndex}
+                        data-column={columnIndex}
+                        className={flags.columnHeader || flags.rowHeader ? 'spreadsheet-header-cell' : undefined}
                         colSpan={span?.columnSpan}
                         rowSpan={span?.rowSpan}
                         ref={(el) => {
@@ -853,13 +1039,14 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                           <input
                             ref={editorRef}
                             aria-label={label}
+                            aria-describedby={describedBy}
                             value={editText}
                             onChange={(event) => setEditText(event.target.value)}
                             onKeyDown={onEditorKeyDown}
                             onBlur={() => commitEdit('stay')}
                           />
                         ) : (
-                          cell?.text ?? ''
+                          (cell?.text ?? '')
                         )}
                       </td>
                     );
@@ -870,6 +1057,38 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           </tbody>
         </table>
       </div>
+      {cellMenu ? (
+        <div
+          ref={cellMenuRef}
+          role="menu"
+          aria-label="Spreadsheet cell actions"
+          className="global-context-menu"
+          style={{ left: cellMenuPosition.x, top: cellMenuPosition.y }}
+          onKeyDown={onCellMenuKeyDown}
+          onBlur={(event) => {
+            if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget))
+              closeCellMenu();
+          }}
+        >
+          <button type="button" role="menuitem" onClick={() => setHeaderRow(cellMenu.row)}>
+            <span>Set row {cellMenu.row + 1} as header row</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => setHeaderColumn(cellMenu.column)}>
+            <span>Set column {columnLabel(cellMenu.column)} as header column</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-disabled={headerOverrides.row === undefined && headerOverrides.column === undefined}
+            onClick={() => {
+              if (headerOverrides.row === undefined && headerOverrides.column === undefined) return;
+              resetHeaders();
+            }}
+          >
+            <span>Reset automatic headers</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

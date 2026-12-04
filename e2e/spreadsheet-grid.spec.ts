@@ -67,6 +67,17 @@ function cell(page: Page, name: string) {
   return page.getByRole('gridcell', { name, exact: true });
 }
 
+/** The header description announced for a cell, read through its aria-describedby ids. */
+async function cellDescription(page: Page, name: string): Promise<string> {
+  const describedBy = await cell(page, name).getAttribute('aria-describedby');
+  if (!describedBy) return '';
+  const texts: string[] = [];
+  for (const id of describedBy.split(' ')) {
+    texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
+  }
+  return texts.join(', ');
+}
+
 /**
  * Ctrl+Home/Ctrl+End are grid-local keys, not registry commands, so they
  * are pressed literally — but on macOS the app reads the Command key
@@ -232,6 +243,42 @@ test('Ctrl+Z undoes a committed spreadsheet edit, Ctrl+Shift+Z redoes it', async
     await pressShortcut(page, 'Control+Shift+Z');
     await expect(cell(page, '1300, B1')).toBeVisible();
     await expect(statusLine(page)).toContainText('Redid the spreadsheet change.');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('letter and number headers are not announced, and the header row and column are identified', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    const grid = page.getByRole('grid', { name: 'Budget — 3 rows' });
+    // The letter header row and the row-number column are visual only:
+    // no columnheader or rowheader roles inside the spreadsheet grid,
+    // so a screen reader announces only "[contents], C1" for a cell.
+    await expect(grid.getByRole('columnheader')).toHaveCount(0);
+    await expect(grid.getByRole('rowheader')).toHaveCount(0);
+    await expect(grid.locator('thead')).toContainText('B');
+    // The first row and column with text are the headers.
+    expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
+    expect(await cellDescription(page, '1200, B1')).toBe('Column header');
+    expect(await cellDescription(page, 'Food, A2')).toBe('Row header');
+    expect(await cellDescription(page, '300, B2')).toBe('');
+    // Shift+F10 opens the cell menu for the focused cell — and only
+    // that menu, not the app's own context menu underneath.
+    const b2 = cell(page, '300, B2');
+    await b2.click();
+    await page.keyboard.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'Spreadsheet cell actions' });
+    await expect(menu).toBeVisible();
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await expect(menu.getByRole('menuitem', { name: 'Set row 2 as header row' })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
+    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    expect(await cellDescription(page, '300, B2')).toBe('Column header');
+    expect(await cellDescription(page, '1200, B1')).toBe('');
+    expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
+    await expect(menu).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

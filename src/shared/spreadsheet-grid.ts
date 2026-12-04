@@ -243,6 +243,93 @@ export function cellReference(row: number, column: number): string {
   return `${columnLabel(column)}${row + 1}`;
 }
 
+/** A header re-assignment from the grid's context menu: one row, one column, or neither. */
+export interface HeaderOverrides {
+  row?: number;
+  column?: number;
+}
+
+function hasText(cell: SpreadsheetCell | undefined): boolean {
+  return Boolean(cell && cell.text.trim() !== '');
+}
+
+/**
+ * The first row holding any text: the sheet's automatic column-header
+ * row. Undefined when no cell in the sheet holds text.
+ */
+export function detectHeaderRow(rows: SpreadsheetCell[][]): number | undefined {
+  for (let row = 0; row < rows.length; row += 1) {
+    if ((rows[row] ?? []).some((cell) => hasText(cell))) return row;
+  }
+  return undefined;
+}
+
+/**
+ * The first column holding any text: the sheet's automatic row-header
+ * column. Undefined when no cell in the sheet holds text.
+ */
+export function detectHeaderColumn(rows: SpreadsheetCell[][]): number | undefined {
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  for (let column = 0; column < width; column += 1) {
+    if (rows.some((row) => hasText(row[column]))) return column;
+  }
+  return undefined;
+}
+
+/**
+ * The header row and column in force: a context-menu re-assignment wins
+ * when it still points at a row or column the sheet has; otherwise the
+ * automatic first row or column with text stands.
+ */
+export function resolveHeaders(
+  rows: SpreadsheetCell[][],
+  overrides: HeaderOverrides,
+): { headerRow: number | undefined; headerColumn: number | undefined } {
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  const rowValid =
+    overrides.row !== undefined && Number.isInteger(overrides.row) && overrides.row >= 0 && overrides.row < rows.length;
+  const columnValid =
+    overrides.column !== undefined &&
+    Number.isInteger(overrides.column) &&
+    overrides.column >= 0 &&
+    overrides.column < width;
+  return {
+    headerRow: rowValid ? overrides.row : detectHeaderRow(rows),
+    headerColumn: columnValid ? overrides.column : detectHeaderColumn(rows),
+  };
+}
+
+/** Whether this cell is in the header row, the header column, or both. */
+export function headerFlags(
+  headerRow: number | undefined,
+  headerColumn: number | undefined,
+  row: number,
+  column: number,
+): { columnHeader: boolean; rowHeader: boolean } {
+  return {
+    columnHeader: headerRow !== undefined && row === headerRow,
+    rowHeader: headerColumn !== undefined && column === headerColumn,
+  };
+}
+
+/**
+ * What a screen reader hears for a header cell, after its name: the
+ * header row's cells are column headers, the header column's cells are
+ * row headers, and the corner cell is both.
+ */
+export function headerDescription(
+  headerRow: number | undefined,
+  headerColumn: number | undefined,
+  row: number,
+  column: number,
+): string | undefined {
+  const flags = headerFlags(headerRow, headerColumn, row, column);
+  if (flags.columnHeader && flags.rowHeader) return 'Column header, Row header';
+  if (flags.columnHeader) return 'Column header';
+  if (flags.rowHeader) return 'Row header';
+  return undefined;
+}
+
 /**
  * The accessible name for a cell, value first and coordinate second:
  * "Rent, A1" or "1500, B3, formula". A merged anchor adds how far it
