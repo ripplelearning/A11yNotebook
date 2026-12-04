@@ -11,13 +11,20 @@ class FakeRecorder implements RecorderLike {
   paused = false;
   pauseCalls = 0;
   resumeCalls = 0;
+  timesliceMs: number | undefined = undefined;
 
   constructor(mimeType: string) {
     this.mimeType = mimeType;
   }
 
-  start(): void {
+  start(timesliceMs?: number): void {
     this.started = true;
+    this.timesliceMs = timesliceMs;
+  }
+
+  /** Emit one recorded slice mid-session, as a timeslice recorder would. */
+  emitChunk(data: Blob): void {
+    this.ondataavailable?.({ data });
   }
 
   stop(): void {
@@ -225,5 +232,44 @@ describe('AudioRecorder', () => {
     expect(failed).toHaveBeenCalledWith('Recorder could not be created.', 'Error');
     expect(finished).not.toHaveBeenCalled();
     expect(tracks[0].stop).toHaveBeenCalled();
+  });
+
+  it('hands each recorded slice to onChunk as it arrives, including the final slice on stop', async () => {
+    // Live dictation transcribes slices while the user is still
+    // speaking: a slice must reach the caller when it is recorded,
+    // not only when the recording stops — and the final slice, which
+    // arrives with stop(), must reach it too, or the last words
+    // would never be transcribed.
+    const onChunk = vi.fn();
+    const { recorder, finished, getFake } = makeRecorder();
+    await recorder.start({ timesliceMs: 10_000, onChunk });
+    expect(getFake()?.timesliceMs).toBe(10_000);
+    getFake()?.emitChunk(new Blob(['one'], { type: 'audio/webm' }));
+    getFake()?.emitChunk(new Blob(['two'], { type: 'audio/webm' }));
+    expect(onChunk).toHaveBeenCalledTimes(2);
+    expect(onChunk).toHaveBeenNthCalledWith(1, expect.objectContaining({ size: 3 }));
+    recorder.stop();
+    expect(onChunk).toHaveBeenCalledTimes(3);
+    expect(finished).toHaveBeenCalledTimes(1);
+    // The finished Blob still covers the whole recording.
+    expect(finished.mock.calls[0][0].blob.size).toBeGreaterThan(0);
+  });
+
+  it('records without slices when no timeslice is given', async () => {
+    const onChunk = vi.fn();
+    const { recorder, finished, getFake } = makeRecorder();
+    await recorder.start();
+    expect(getFake()?.timesliceMs).toBeUndefined();
+    recorder.stop();
+    expect(onChunk).not.toHaveBeenCalled();
+    expect(finished).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hand empty slices to onChunk', async () => {
+    const onChunk = vi.fn();
+    const { recorder, getFake } = makeRecorder();
+    await recorder.start({ timesliceMs: 10_000, onChunk });
+    getFake()?.emitChunk(new Blob([], { type: 'audio/webm' }));
+    expect(onChunk).not.toHaveBeenCalled();
   });
 });

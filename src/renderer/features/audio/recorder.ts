@@ -26,7 +26,14 @@ export interface RecorderLike {
   ondataavailable: ((event: { data: Blob }) => void) | null;
   onstop: (() => void) | null;
   onerror: ((event: { error?: { message?: string } }) => void) | null;
-  start(): void;
+  /**
+   * Start recording. A timeslice asks the recorder to emit the audio
+   * recorded so far that often, as dataavailable events, instead of
+   * delivering everything only on stop — the mechanism live
+   * dictation uses so words can be transcribed while the user is
+   * still speaking.
+   */
+  start(timesliceMs?: number): void;
   stop(): void;
   /** Pause capture without ending the recording; resume() picks it back up. */
   pause(): void;
@@ -53,6 +60,18 @@ export interface FinishedRecording {
   blob: Blob;
   extension: string;
   mimeType: string;
+}
+
+/**
+ * Options for one recording. A timeslice with an onChunk callback
+ * turns the recorder into a live source: each slice of audio is
+ * handed over as it is recorded, while the finished Blob on stop
+ * still covers the whole recording. Without them the recorder
+ * behaves as before — everything arrives only on stop.
+ */
+export interface RecorderStartOptions {
+  timesliceMs?: number;
+  onChunk?: (chunk: Blob) => void;
 }
 
 /**
@@ -98,6 +117,7 @@ export class AudioRecorder {
   private chunks: Blob[] = [];
   private mimeType = '';
   private discardOnFinish = false;
+  private onChunk: ((chunk: Blob) => void) | null = null;
   status: RecorderStatus = 'idle';
   /** True while the microphone is muted with pause() during a recording. */
   paused = false;
@@ -108,11 +128,12 @@ export class AudioRecorder {
     private readonly onError: (message: string, name?: string) => void,
   ) {}
 
-  async start(): Promise<void> {
+  async start(options?: RecorderStartOptions): Promise<void> {
     if (this.status === 'recording') return;
     this.chunks = [];
     this.paused = false;
     this.discardOnFinish = false;
+    this.onChunk = options?.onChunk ?? null;
     let stream: RecorderStream;
     try {
       stream = await this.deps.getUserMedia({ audio: this.deps.audioConstraint ?? true });
@@ -142,12 +163,19 @@ export class AudioRecorder {
     }
     this.recorder = recorder;
     recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) this.chunks.push(event.data);
+      if (event.data.size === 0) return;
+      this.chunks.push(event.data);
+      // The final slice arrives with stop(), before onstop: handing
+      // it over here, like every other slice, means the caller sees
+      // the whole recording as slices and the finished Blob is only
+      // a fallback for a recording that never produced a slice.
+      this.onChunk?.(event.data);
     };
     recorder.onstop = () => {
       this.stopTracks();
       this.status = 'stopped';
       this.paused = false;
+      this.onChunk = null;
       if (this.discardOnFinish) {
         this.discardOnFinish = false;
         return;
@@ -162,10 +190,11 @@ export class AudioRecorder {
       this.stopTracks();
       this.status = 'error';
       this.paused = false;
+      this.onChunk = null;
       this.onError(event.error?.message ?? 'Recording failed.');
     };
     try {
-      recorder.start();
+      recorder.start(options?.timesliceMs);
       this.status = 'recording';
     } catch (error) {
       this.stopTracks();

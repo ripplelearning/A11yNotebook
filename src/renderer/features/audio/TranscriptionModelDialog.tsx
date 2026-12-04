@@ -19,7 +19,8 @@ interface TranscriptionModelDialogProps {
 
 /**
  * First-use transcription choice: the smaller or the larger Whisper
- * model. Both are free, both download once and then run on the
+ * model, with the larger preselected — it is noticeably more accurate.
+ * Both are free, both download once and then run on the
  * machine, and both keep audio local. The radio group states each
  * model's size and the key difference, so the choice is made on
  * facts, not on a model name alone. Download is first and default.

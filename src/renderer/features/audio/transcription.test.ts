@@ -94,4 +94,22 @@ describe('LocalTranscriber', () => {
     await expect(engine.transcribe(new Blob(['x']), 'smaller')).rejects.toThrow('Inference failed.');
     expect(engine.status).toBe('error');
   });
+
+  it('transcribes as English, so short clips are not misdetected as another language', async () => {
+    // Whisper auto-detects the language on every call, and on a
+    // short clip — a live dictation chunk, a brief audio note — that
+    // detection is unreliable and a wrong guess produces garbage
+    // instead of words. The app's interface is English, so the call
+    // says so instead of leaving it to detection.
+    const transcribe = vi.fn<Transcriber>(async () => ({ text: 'hi' }));
+    const { engine } = makeEngine({
+      createPipeline: async () => transcribe,
+    });
+    await engine.transcribe(new Blob(['x']), 'larger');
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(transcribe).toHaveBeenCalledWith(expect.any(Float32Array), {
+      language: 'english',
+      task: 'transcribe',
+    });
+  });
 });

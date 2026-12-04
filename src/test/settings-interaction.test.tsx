@@ -30,7 +30,7 @@ describe('Settings interaction options', () => {
     );
   });
 
-  it('defaults to the smaller transcription model and saves the larger one when chosen', async () => {
+  it('defaults to the larger transcription model and saves the smaller one when chosen', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
       <SettingsDialog
@@ -42,12 +42,12 @@ describe('Settings interaction options', () => {
     );
     const smaller = screen.getByLabelText(/Smaller model/) as HTMLInputElement;
     const larger = screen.getByLabelText(/Larger model/) as HTMLInputElement;
-    expect(smaller.checked).toBe(true);
-    expect(larger.checked).toBe(false);
-    fireEvent.click(larger);
+    expect(smaller.checked).toBe(false);
+    expect(larger.checked).toBe(true);
+    fireEvent.click(smaller);
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ transcriptionModel: 'larger' })),
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ transcriptionModel: 'smaller' })),
     );
   });
 

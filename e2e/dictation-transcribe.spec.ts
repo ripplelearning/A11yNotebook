@@ -65,6 +65,29 @@ async function chooseModel(page: import('@playwright/test').Page): Promise<void>
   await modelDialog.getByRole('button', { name: 'Download model' }).click();
 }
 
+test('the model chooser preselects the larger model', async () => {
+  // 1.9.33 retest: the smaller model missed most words (about 5%
+  // accurate), so the larger model is now the preselected default.
+  const paths = seed();
+  const { app, page } = await launchApp(paths.userDataDir, [
+    '--use-fake-ui-for-media-stream',
+    '--use-fake-device-for-media-stream',
+  ]);
+  try {
+    await waitForApp(page);
+    await dismissTutorial(page);
+    await openNoteInEditMode(page);
+    await pressShortcut(page, 'Control+Alt+D');
+    const modelDialog = page.getByRole('dialog', { name: 'Choose a transcription model' });
+    await expect(modelDialog).toBeVisible();
+    await expect(modelDialog.getByRole('radio', { name: /Larger model/ })).toBeChecked();
+    await modelDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modelDialog).toHaveCount(0);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
 test('a saved model choice that never downloaded asks again after a relaunch', async () => {
   const paths = seed();
   const fakeMedia = [

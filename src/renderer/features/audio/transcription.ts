@@ -16,7 +16,10 @@ import { TRANSCRIPTION_MODELS, type TranscriptionModelOption } from '../../../sh
 export type TranscriptionEngineStatus = 'idle' | 'downloading' | 'ready' | 'transcribing' | 'error';
 
 export interface Transcriber {
-  (audio: Float32Array): Promise<{ text: string }>;
+  (
+    audio: Float32Array,
+    options?: { language?: string; task?: string },
+  ): Promise<{ text: string }>;
 }
 
 export interface PipelineOptions {
@@ -170,7 +173,15 @@ export class LocalTranscriber {
     this.status = 'transcribing';
     try {
       const audio = await this.deps.decodeAudio(blob);
-      const result = await this.transcriber(audio);
+      // English, transcribe (not translate): Whisper auto-detects the
+      // language on every call, and on a short clip — a live
+      // dictation chunk, a brief audio note — that detection is
+      // unreliable and a wrong guess produces garbage instead of
+      // words. The app's interface is English, so English is the
+      // honest default here. Known limitation: dictation in another
+      // language will be transcribed as if it were English, until a
+      // language setting exists to change it.
+      const result = await this.transcriber(audio, { language: 'english', task: 'transcribe' });
       this.status = 'ready';
       return result.text.trim();
     } catch (error) {

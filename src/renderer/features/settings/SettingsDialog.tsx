@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { COMMANDS, defaultShortcut } from '../../../shared/command-registry';
 import { DEFAULT_SETTINGS, validateSettings, type NotebookSettings } from '../../../shared/settings';
-import { TRANSCRIPTION_MODELS, audioInputDevices, microphoneDisplayLabel, type MicrophoneDevice } from '../../../shared/audio';
+import { DEFAULT_TRANSCRIPTION_MODEL_ID, TRANSCRIPTION_MODELS, audioInputDevices, microphoneDisplayLabel, type MicrophoneDevice } from '../../../shared/audio';
 import Modal from '../../components/Modal';
 import {
   refreshPdfReadingPreferences,
@@ -373,7 +373,7 @@ export default function SettingsDialog({
               <input
                 type="radio"
                 name="transcription-model"
-                checked={(draft.transcriptionModel ?? 'smaller') === option.id}
+                checked={(draft.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL_ID) === option.id}
                 onChange={() => setDraft({ ...draft, transcriptionModel: option.id })}
               />
               {option.label} ({option.size}): {option.summary}
