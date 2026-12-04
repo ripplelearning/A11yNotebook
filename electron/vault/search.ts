@@ -4,6 +4,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { VaultSearchQuery, VaultSearchResult } from '../../src/shared/search';
 import { type DocxStructure } from '../../src/shared/docx';
+import {
+  FILE_METADATA_FILENAME,
+  normalizeFileMetadata,
+} from '../../src/shared/file-metadata';
 import { formatReminderDateTime } from '../../src/shared/reminders';
 import { normalizeTaskDateTime, TASK_DATE_PATTERN, TASK_DATE_TIME_PATTERN } from '../../src/shared/task-line';
 import { extractDocText } from './doc';
@@ -15,6 +19,7 @@ const VERSION = 4;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_INDEXED_DOCUMENT_BYTES = 40 * 1024 * 1024;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_FILE_METADATA_BYTES = 1024 * 1024;
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.csv', '.html', '.htm', '.url']);
 
 interface IndexedDocument {
@@ -486,6 +491,29 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
       }
     }
     await walk('');
+    // Tags stored beside a file — for every file type that cannot
+    // carry front matter — join the tags the file itself carries, so
+    // tag search and tag suggestions see them too. A missing or
+    // malformed sidecar means no sidecar tags, never a failed rebuild.
+    // Cached documents are replaced, not mutated, so the postings
+    // update sees the change like any other re-index.
+    try {
+      const sidecar = await readSafeText(root, `.a11ynotebook/${FILE_METADATA_FILENAME}`, MAX_FILE_METADATA_BYTES);
+      if (sidecar) {
+        const parsed: unknown = JSON.parse(sidecar.content);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [relative, value] of Object.entries(parsed as Record<string, unknown>)) {
+            const record = normalizeFileMetadata(value);
+            const doc = next.get(relative);
+            if (!record || !doc || !record.tags.length) continue;
+            const tags = [...new Set([...doc.tags, ...record.tags.map((tag) => tag.toLocaleLowerCase())])].sort();
+            if (tags.length !== doc.tags.length) next.set(relative, { ...doc, tags });
+          }
+        }
+      }
+    } catch {
+      // No sidecar tags this rebuild; the file's own tags stand.
+    }
     await persist(next);
     updatePostings(next);
     documents = next;

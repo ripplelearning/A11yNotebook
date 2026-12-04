@@ -577,7 +577,7 @@ export const COMMANDS: CommandDefinition[] = [
   {
     id: 'insert-attachment',
     label: 'Insert image or attachment',
-    description: 'Insert a labelled reference to a library attachment.',
+    description: 'Attach a library file to the open note, in reading or edit mode.',
     shortcut: 'Ctrl+Shift+M',
   },
   {
@@ -902,10 +902,11 @@ export const COMMANDS: CommandDefinition[] = [
   },
   {
     id: 'edit-note-metadata',
-    label: 'Edit note metadata…',
+    label: 'Edit tags and metadata…',
     description:
-      'View and edit the active note’s YAML front matter — any field, with field-name and value suggestions from the library. Numbers, booleans, and null keep their type instead of becoming quoted text.',
+      'View and edit tags and metadata for the selected file. Markdown and text notes keep theirs as YAML front matter in the note; every other file type — captured web pages, HTML notes, PDFs, spreadsheets, images — keeps them alongside the file. Numbers, booleans, and null keep their type instead of becoming quoted text.',
     shortcut: 'Ctrl+M',
+    contexts: ['tree-note', 'attachment', 'link'],
   },
   { id: 'close-current-tab', label: 'Close current item', description: 'Close the active tab, notebook, or library.', shortcut: 'Ctrl+W' },
   {

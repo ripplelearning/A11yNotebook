@@ -24,6 +24,7 @@ export const PROTECTED_STORE_NAMES = [
   'flashcard-schedules',
   'pdf-form-values',
   'template-links',
+  'file-metadata',
 ] as const;
 
 export type ProtectedStoreName = (typeof PROTECTED_STORE_NAMES)[number];
@@ -73,4 +74,5 @@ export const EXTENDABLE_PROTECTED_STORES: readonly ProtectedStoreName[] = [
   'search-index',
   'pdf-form-values',
   'template-links',
+  'file-metadata',
 ];

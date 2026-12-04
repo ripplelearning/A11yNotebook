@@ -514,6 +514,32 @@ describe('persistent vault search', () => {
     expect(await service.readNote('Conflict copy.md')).toBe('# Unsaved draft');
   });
 
+  it('finds sidecar tags on files that cannot carry front matter', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Work'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    await writeFile(path.join(root, 'Work', 'Guide.pdf'), '%PDF-1.4 dummy');
+    await writeFile(path.join(root, 'Work', 'Page.webpage.html'), '<h1>Captured</h1><p>Text.</p>');
+    await writeFile(
+      path.join(root, '.a11ynotebook', 'file-metadata.json'),
+      JSON.stringify({
+        'Work/Guide.pdf': { tags: ['research'], fields: { author: 'Sam' } },
+        'Work/Page.webpage.html': { tags: ['captured'], fields: {} },
+        'Work/Gone.pdf': { tags: ['orphan'], fields: {} },
+      }),
+    );
+    const service = await open(root);
+    const pdfResults = await service.search({ text: '', tag: 'research' });
+    expect(pdfResults.map((result) => result.path)).toEqual(['Work/Guide.pdf']);
+    expect(pdfResults[0].tags).toContain('research');
+    const pageResults = await service.search({ text: '', tag: 'captured' });
+    expect(pageResults.map((result) => result.path)).toEqual(['Work/Page.webpage.html']);
+    const tags = await service.getTags();
+    expect(tags).toContain('research');
+    expect(tags).toContain('captured');
+    expect(tags).not.toContain('orphan');
+  });
+
   it('returns sorted unique tag facets across all indexed documents without a search result cap', async () => {
     const root = await folder();
     await Promise.all(

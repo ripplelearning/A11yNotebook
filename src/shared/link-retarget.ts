@@ -43,6 +43,20 @@ function decode(value: string): string {
   }
 }
 
+/**
+ * Decode a written link target one `/`-separated segment at a time, so a
+ * filename with spaces or `&` (written percent-encoded by the insert
+ * dialog) resolves to the same library path the link index stores, while
+ * a literal `%` or a malformed sequence in a real filename survives
+ * untouched. Query and fragment parts are the caller's to strip first.
+ */
+export function decodeHrefPath(href: string): string {
+  return href
+    .split('/')
+    .map((segment) => decode(segment))
+    .join('/');
+}
+
 function cleanPart(href: string): string {
   const split = href.search(/[?#]/);
   return split < 0 ? href : href.slice(0, split);

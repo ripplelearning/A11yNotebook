@@ -45,6 +45,11 @@ import type { NewAnnotation, AnnotationUpdate } from '../../src/shared/annotatio
 import type { NewPdfAnnotation, PdfAnnotationUpdate } from '../../src/shared/pdf-annotation';
 import type { PdfFormValues, PdfFormValuesRecord } from '../../src/shared/pdf-form';
 import { OCR_MAX_FILE_BYTES, ocrCopyFileName } from '../../src/shared/ocr';
+import {
+  FILE_METADATA_FILENAME,
+  isEmptyFileMetadata,
+  normalizeFileMetadata,
+} from '../../src/shared/file-metadata';
 import type { DocxAnnotationUpdate, NewDocxAnnotation } from '../../src/shared/docx-annotations';
 import type { EpubAnnotationUpdate, NewEpubAnnotation } from '../../src/shared/epub-annotations';
 import type { ReadingPositionInput, VaultEntry, VaultInfo } from '../../src/shared/types';
@@ -1336,6 +1341,7 @@ const PROTECTED_FILE_STORES: Record<string, ProtectedStoreName> = {
   'bookmarks.json': 'bookmarks',
   'links.json': 'links',
   'image-alts.json': 'image-alts',
+  'file-metadata.json': 'file-metadata',
   'flashcards.json': 'flashcard-schedules',
   'reminders.json': 'reminders',
   'settings.json': 'settings',
@@ -1521,6 +1527,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
   const checkpointSnapshot = currentProtected?.enabled() ? await currentProtected.read('checkpoints') : null;
   const flashcards = await store.read('flashcards.json');
   const imageAlts = await store.read('image-alts.json');
+  const fileMetadata = await store.read(FILE_METADATA_FILENAME);
   const bookmarksSnapshot = await store.read('bookmarks.json');
   let reminderSnapshot: unknown = null;
   const written: typeof repairs = [];
@@ -1536,6 +1543,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
     if (checkpointSnapshot) await currentProtected?.write('checkpoints', checkpointSnapshot).catch(() => undefined);
     await store.write('flashcards.json', flashcards).catch(() => undefined);
     await store.write('image-alts.json', imageAlts).catch(() => undefined);
+    await store.write(FILE_METADATA_FILENAME, fileMetadata).catch(() => undefined);
     await store.write('reminders.json', reminderSnapshot).catch(() => undefined);
     await store.write('bookmarks.json', bookmarksSnapshot).catch(() => undefined);
   };
@@ -1572,6 +1580,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
       for (const [filename, snapshot] of [
         ['flashcards.json', flashcards],
         ['image-alts.json', imageAlts],
+        [FILE_METADATA_FILENAME, fileMetadata],
       ] as const) {
         if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
           await store.write(
@@ -3965,6 +3974,39 @@ export function setupVaultIpc(
       ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}),
       [relative]: alt,
     });
+  });
+  /**
+   * Tags and metadata for a file that cannot carry front matter. The
+   * record is validated before anything is written, and an empty
+   * record deletes the file's entry instead of storing an empty one.
+   * Saving refreshes the search index so the new tags are findable
+   * and show up in tag suggestions at once.
+   */
+  ipcMain.handle(IPC_CHANNELS.vaultFileMetadata, async (event, relative: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relative !== 'string') throw new Error('Invalid file path.');
+    const vault = requireService();
+    await vault.resolveEntry(relative);
+    const saved = await routedMetadataFor(vault).read(FILE_METADATA_FILENAME);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null;
+    return normalizeFileMetadata((saved as Record<string, unknown>)[relative]);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultSaveFileMetadata, async (event, relative: unknown, record: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relative !== 'string') throw new Error('Invalid file path.');
+    const normalized = normalizeFileMetadata(record);
+    if (!normalized) throw new Error('Invalid file metadata.');
+    const vault = requireService();
+    await vault.resolveEntry(relative);
+    const store = routedMetadataFor(vault);
+    const saved = await store.read(FILE_METADATA_FILENAME);
+    const next = {
+      ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}),
+    } as Record<string, unknown>;
+    if (isEmptyFileMetadata(normalized)) delete next[relative];
+    else next[relative] = normalized;
+    await store.write(FILE_METADATA_FILENAME, next);
+    await vault.refreshSearchIndex().catch(() => undefined);
   });
   ipcMain.handle(IPC_CHANNELS.settingsGet, async (event) => {
     assertTrusted(event, isTrustedSender);
