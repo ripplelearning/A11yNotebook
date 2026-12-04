@@ -88,7 +88,8 @@ describe('contextual navigation names and repeated announcements', () => {
       ['2', 'Notebooks'],
       ['3', 'Notes and Files'],
       ['4', 'Tasks'],
-      ['5', 'Cognitive Tools'],
+      ['6', 'Reminders'],
+      ['7', 'Cognitive Tools'],
     ]) {
       navigate(key);
       await waitFor(() =>
@@ -96,6 +97,14 @@ describe('contextual navigation names and repeated announcements', () => {
       );
       expect(within(screen.getByRole('tabpanel', { name })).getByRole('heading', { name })).toBeInTheDocument();
     }
+    // Calendar needs a library: the shortcut explains that instead of
+    // opening an empty calendar.
+    navigate('5');
+    await waitFor(() =>
+      expect(within(screen.getByLabelText('Status bar')).getByRole('status')).toHaveTextContent(
+        'Open and unlock a library before using the calendar.',
+      ),
+    );
   });
 
   it('disables direct note creation without a selected notebook and explains contextual New', async () => {

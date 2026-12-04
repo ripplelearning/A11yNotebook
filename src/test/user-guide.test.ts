@@ -259,8 +259,9 @@ describe('the shipped guide file', () => {
     // The guide wraps lines, so compare against whitespace-normalized text.
     const text = ui?.markdown.replace(/\s+/g, ' ') ?? '';
     expect(text).toContain('Ctrl+4 for Tasks');
-    expect(text).toContain('Ctrl+5 for Cognitive Tools');
-    expect(text).toContain('Ctrl+7 for Reminders');
+    expect(text).toContain('Ctrl+5 for the Calendar');
+    expect(text).toContain('Ctrl+6 for Reminders');
+    expect(text).toContain('Ctrl+7 for Cognitive Tools');
     expect(text).toContain('Ctrl+0 for the Contents view');
   });
 

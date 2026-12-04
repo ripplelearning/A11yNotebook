@@ -65,13 +65,6 @@ const PAGES: { heading: string; body: string[]; sections?: { heading: string; it
       'The Help menu lists every keyboard shortcut, and you can reopen this tutorial from Help at any time.',
     ],
   },
-  {
-    heading: `What's new in version ${__APP_VERSION__}`,
-    body: ['These are the changes in this version.'],
-    // Only this version's entries: older versions' changes must not show
-    // here or in the What's New dialog (both render this last page).
-    sections: getReleaseNotesForVersion(__APP_VERSION__),
-  },
 ];
 
 export default function TutorialDialog({
@@ -81,13 +74,24 @@ export default function TutorialDialog({
   onClose: () => void;
   whatsNewOnly?: boolean;
 }) {
-  const lastPage = PAGES.length - 1;
+  const lastPage = PAGES.length;
+  const totalPages = PAGES.length + 1;
+  // The release-notes page is built at render time, not module import:
+  // the dialog and the tutorial's last page always show the running
+  // version's entries — only this version's "What's new" and "What
+  // changed" items, never an older version's changes and never a stale
+  // snapshot of them.
+  const releaseNotesPage: { heading: string; body: string[]; sections: { heading: string; items: string[] }[] } = {
+    heading: `What's new in version ${__APP_VERSION__}`,
+    body: ['These are the changes in this version.'],
+    sections: getReleaseNotesForVersion(__APP_VERSION__),
+  };
   const [page, setPage] = useState(whatsNewOnly ? lastPage : 0);
   const [suppressed, setSuppressed] = useState(() => readTutorialState().suppressed);
   const [announcement, setAnnouncement] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstPageRef = useRef(true);
-  const current = PAGES[page];
+  const current = page === lastPage ? releaseNotesPage : PAGES[page];
 
   // The shared Modal names the dialog in the window title, so a screen
   // reader's title-bar shortcut reads "Welcome Tutorial | A11y Notebook"
@@ -102,9 +106,9 @@ export default function TutorialDialog({
     if (firstPageRef.current) {
       firstPageRef.current = false;
     } else {
-      setAnnouncement(`Page ${page + 1} of ${PAGES.length}: ${current.heading}`);
+      setAnnouncement(`Page ${page + 1} of ${totalPages}: ${current.heading}`);
     }
-  }, [page, current.heading]);
+  }, [page, current.heading, totalPages]);
 
   return (
     <Modal titleId="tutorial-title" title={whatsNewOnly ? "What's New" : 'Welcome Tutorial'} onClose={onClose}>
@@ -126,7 +130,7 @@ export default function TutorialDialog({
       ))}
       {whatsNewOnly ? null : (
         <p>
-          Page {page + 1} of {PAGES.length}
+          Page {page + 1} of {totalPages}
         </p>
       )}
       <div aria-live="polite" className="sr-only">

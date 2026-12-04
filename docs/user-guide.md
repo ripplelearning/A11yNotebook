@@ -49,8 +49,8 @@ The app is built around a few main views: **Libraries**, **Notebooks**,
 **Notes and Files**, **Tasks**, **Cognitive Tools**, the **Calendar**,
 **Reminders**, and the **Contents view**. Jump between them with Ctrl+1
 for Libraries, Ctrl+2 for Notebooks, Ctrl+3 for Notes and Files, Ctrl+4
-for Tasks, Ctrl+5 for Cognitive Tools, Ctrl+6 for the Calendar, Ctrl+7
-for Reminders, and Ctrl+0 for the Contents view. Each shortcut also
+for Tasks, Ctrl+5 for the Calendar, Ctrl+6 for Reminders, Ctrl+7
+for Cognitive Tools, and Ctrl+0 for the Contents view. Each shortcut also
 announces where you are; pressing it again announces the view again.
 
 Across the top is a menu bar — **File**, **Edit**, **View**, **Insert**,
@@ -656,7 +656,7 @@ Automated tests do not check spoken output or the real Windows
 application chooser. With a backed-up test library, check both the
 installed and portable builds:
 
-- With NVDA, JAWS, or Narrator, repeat Ctrl+1 through Ctrl+5, with and
+- With NVDA, JAWS, or Narrator, repeat Ctrl+1 through Ctrl+7, with and
   without an open library or notebook. Check you hear one announcement
   of where you landed, with no competing focus or status speech.
 - Use Ctrl+N in each view; cancel and complete making something. Check
@@ -938,7 +938,7 @@ last window exits the app on Windows; scheduled background delivery
 still fires while the computer is awake, as described above.
 
 The **Calendar** is one calendar for the whole library. Open it with
-**Ctrl+6**, **Tools → Calendar** in the app menu, **View → Calendar**
+**Ctrl+5**, **Tools → Calendar** in the app menu, **View → Calendar**
 in the native menu, or the command palette's **Calendar** command.
 Appointments are stored in the library's `.a11ynotebook/calendar.json`
 and can stand alone or link to a note, file, or task. Links live in

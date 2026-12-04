@@ -649,7 +649,7 @@ export const COMMANDS: CommandDefinition[] = [
     id: 'show-reminders',
     label: 'Open Reminders',
     description: 'Show reminders and the grouped agenda.',
-    shortcut: 'Ctrl+7',
+    shortcut: 'Ctrl+6',
     shortcutAliases: ['Ctrl+Shift+R'],
   },
   {
@@ -672,14 +672,14 @@ export const COMMANDS: CommandDefinition[] = [
     id: 'show-calendar',
     label: 'Calendar',
     description: 'View and manage appointments in the agenda and month grid.',
-    shortcut: 'Ctrl+6',
+    shortcut: 'Ctrl+5',
   },
   {
     id: 'show-assets',
     label: 'Cognitive tools',
     aliases: ['Cognitive Assets'],
     description: 'Edit outlines, mind maps, tables, and review flashcards.',
-    shortcut: 'Ctrl+5',
+    shortcut: 'Ctrl+7',
     contexts: ['general'],
   },
   {

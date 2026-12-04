@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import TutorialDialog from '../renderer/components/TutorialDialog';
+import { getReleaseNotesForVersion, RELEASE_NOTES_BY_VERSION } from '../shared/release-notes';
 
 describe('Tutorial dialog', () => {
   it('moves focus to the new page heading and announces the page change after Next', () => {
@@ -90,5 +91,49 @@ describe('Tutorial dialog', () => {
     expect(screen.getByText(/Spreadsheet cells now announce value first/)).toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();
+  });
+
+  it("'What changed' lists exactly the current version's fixes — no older version's", () => {
+    // Tristen's 1.9.33 retest verdict: the "What Changed" section still
+    // showed old changes from previous versions, while "What's New" was
+    // fixed. Pin the section per version, not just by spot-checking two
+    // old items: the rendered list must equal this version's "What
+    // changed" items, and no item that belongs only to an older
+    // version's "What changed" section may appear.
+    render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
+    const section = screen.getByRole('heading', { name: 'What changed' }).closest('section');
+    expect(section).not.toBeNull();
+    const shown = [...(section?.querySelectorAll('li') ?? [])].map((item) => item.textContent ?? '');
+    const expected =
+      getReleaseNotesForVersion(__APP_VERSION__).find((entry) => entry.heading === 'What changed')?.items ?? [];
+    expect(shown).toEqual(expected);
+    const olderOnly = RELEASE_NOTES_BY_VERSION.filter((entry) => entry.version !== __APP_VERSION__)
+      .flatMap((entry) => entry.sections)
+      .filter((entry) => entry.heading === 'What changed')
+      .flatMap((entry) => entry.items)
+      .filter((item) => !expected.includes(item));
+    for (const item of olderOnly) {
+      expect(shown).not.toContain(item);
+    }
+  });
+
+  it("'What changed' follows the running version, not a stale snapshot", () => {
+    // The release-notes page is built at render time from the running
+    // version: with an older version running, the dialog must show that
+    // version's "What changed" only — 1.9.30's single Mac-build item,
+    // none of the current version's fixes.
+    vi.stubGlobal('__APP_VERSION__', '1.9.30');
+    try {
+      render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
+      const section = screen.getByRole('heading', { name: 'What changed' }).closest('section');
+      expect(section).not.toBeNull();
+      const shown = [...(section?.querySelectorAll('li') ?? [])].map((item) => item.textContent ?? '');
+      expect(shown).toEqual([
+        'The Mac build ships again: 1.9.29 was Windows-only because its Mac release build failed on an end-to-end test that pressed the Quick Task shortcut, which has no Mac binding by design — the test now opens Quick Task from the command palette.',
+      ]);
+      expect(screen.queryByText(/Dictation transcribes in the installed app again/)).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
