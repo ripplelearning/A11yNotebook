@@ -41,6 +41,44 @@ describe('Markdown links', () => {
     ).toEqual([{ target: './Target.md', isWiki: false }]);
   });
 
+  it('resolves a percent-encoded attachment link to the file with spaces and & in its name', () => {
+    const entries: VaultEntry[] = [
+      {
+        name: 'Folder',
+        path: 'Folder',
+        kind: 'notebook',
+        children: [
+          { name: 'Start.md', path: 'Folder/Start.md', kind: 'note' },
+          {
+            name: 'BettyRubbleCertificate Of CompletionCert&456.pdf',
+            path: 'Folder/BettyRubbleCertificate Of CompletionCert&456.pdf',
+            kind: 'attachment',
+          },
+        ],
+      },
+    ];
+    expect(
+      buildVaultLinkIndex(
+        [
+          {
+            path: 'Folder/Start.md',
+            content:
+              '[Certificate](BettyRubbleCertificate%20Of%20CompletionCert%26456.pdf)',
+          },
+        ],
+        entries,
+      ).links,
+    ).toEqual([
+      {
+        sourcePath: 'Folder/Start.md',
+        targetPath: 'Folder/BettyRubbleCertificate Of CompletionCert&456.pdf',
+        targetTitle: 'BettyRubbleCertificate Of CompletionCert&456.pdf',
+        resolved: true,
+        attachment: true,
+      },
+    ]);
+  });
+
   it('builds resolved backlinks and marks missing notes', () => {
     const entries: VaultEntry[] = [
       {

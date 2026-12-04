@@ -34,6 +34,7 @@ import type { PdfReadingPreferences } from './pdf-reading-preferences';
 import type { DocxStructure } from './docx';
 import type { SpreadsheetWorkbook } from './spreadsheet';
 import type { SlideDeck } from './slides';
+import type { FileMetadataRecord } from './file-metadata';
 
 /** Explicit local-vault operations exposed by the sandboxed preload bridge. */
 export interface VaultBridge {
@@ -191,6 +192,9 @@ export interface VaultBridge {
   saveSpreadsheetAsXlsx(path: string, workbook: SpreadsheetWorkbook): Promise<string>;
   getImageAlt(path: string): Promise<string>;
   saveImageAlt(path: string, alt: string): Promise<void>;
+  /** Tags and metadata for a file that cannot carry front matter; null when the file has none stored. */
+  getFileMetadata(path: string): Promise<FileMetadataRecord | null>;
+  saveFileMetadata(path: string, record: FileMetadataRecord): Promise<void>;
   getSettings(): Promise<NotebookSettings>;
   saveSettings(settings: NotebookSettings): Promise<void>;
   getReminders(): Promise<Reminder[]>;

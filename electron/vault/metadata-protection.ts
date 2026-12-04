@@ -33,6 +33,7 @@ export const PROTECTED_LEGACY_FILENAMES: Partial<Record<ProtectedStoreName, stri
   links: 'links.json',
   'task-links': 'task-links.json',
   'image-alts': 'image-alts.json',
+  'file-metadata': 'file-metadata.json',
   'flashcard-schedules': 'flashcards.json',
   reminders: 'reminders.json',
   settings: 'settings.json',

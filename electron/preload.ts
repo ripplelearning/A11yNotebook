@@ -150,6 +150,8 @@ const CHANNELS: typeof SharedChannels = {
   vaultSaveSpreadsheetAsXlsx: 'vault:save-spreadsheet-as-xlsx',
   vaultImageAlt: 'vault:image-alt',
   vaultSaveImageAlt: 'vault:save-image-alt',
+  vaultFileMetadata: 'vault:file-metadata',
+  vaultSaveFileMetadata: 'vault:save-file-metadata',
   settingsGet: 'settings:get',
   settingsSave: 'settings:save',
   vaultReminders: 'vault:reminders',
@@ -336,6 +338,9 @@ const bridge: NotebookBridge = {
       ipcRenderer.invoke(CHANNELS.vaultSaveSpreadsheetAsXlsx, relativePath, workbook),
     getImageAlt: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultImageAlt, relativePath),
     saveImageAlt: (relativePath, alt) => ipcRenderer.invoke(CHANNELS.vaultSaveImageAlt, relativePath, alt),
+    getFileMetadata: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultFileMetadata, relativePath),
+    saveFileMetadata: (relativePath, record) =>
+      ipcRenderer.invoke(CHANNELS.vaultSaveFileMetadata, relativePath, record),
     getSettings: () => ipcRenderer.invoke(CHANNELS.settingsGet),
     saveSettings: (settings) => ipcRenderer.invoke(CHANNELS.settingsSave, settings),
     getReminders: () => ipcRenderer.invoke(CHANNELS.vaultReminders),

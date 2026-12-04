@@ -6,17 +6,28 @@ import {
   suggestKeys,
   suggestTags,
   suggestValues,
+  type FrontMatterDocument,
   type FrontMatterEntry,
   type ScalarType,
 } from '../../shared/front-matter';
 
 interface NoteMetadataDialogProps {
   noteTitle: string;
-  content: string;
+  /** Front-matter source; required unless initialEntries is set. */
+  content?: string;
+  /**
+   * Rows to edit instead of front matter, for files that cannot carry
+   * it (captured web pages, HTML notes, attachments): the record is
+   * applied through onApplyRecord instead of rewritten into content.
+   */
+  initialEntries?: FrontMatterEntry[];
+  /** Overrides the default `Note metadata — ${noteTitle}` title. */
+  title?: string;
   libraryTags: string[];
   /** Library field names with their values; suggestions are hidden when absent. */
   libraryFields?: Record<string, string[]>;
-  onApply: (content: string) => void;
+  onApply?: (content: string) => void;
+  onApplyRecord?: (entries: FrontMatterEntry[]) => void;
   onClose: () => void;
 }
 
@@ -71,14 +82,25 @@ function toEntries(rows: Row[]): FrontMatterEntry[] {
 export default function NoteMetadataDialog({
   noteTitle,
   content,
+  initialEntries,
+  title,
   libraryTags,
   libraryFields = {},
   onApply,
+  onApplyRecord,
   onClose,
 }: NoteMetadataDialogProps) {
   const titleId = useId();
   const listHintId = useId();
-  const document = useMemo(() => parseFrontMatter(content), [content]);
+  // A sidecar record has no front-matter block to parse or to fail
+  // parsing: its rows are the record, always editable.
+  const document = useMemo(
+    (): FrontMatterDocument =>
+      initialEntries
+        ? { supported: true, entries: initialEntries, body: '', hadFrontMatter: false }
+        : parseFrontMatter(content ?? ''),
+    [content, initialEntries],
+  );
   const [rows, setRows] = useState<Row[]>(() => toRows(document.entries));
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
@@ -145,7 +167,7 @@ export default function NoteMetadataDialog({
   };
 
   return (
-    <Modal titleId={titleId} title={`Note metadata — ${noteTitle}`} onClose={onClose}>
+    <Modal titleId={titleId} title={title ?? `Note metadata — ${noteTitle}`} onClose={onClose}>
       {error ? <p role="alert">{error}</p> : null}
       {!document.supported ? (
         <>
@@ -159,7 +181,13 @@ export default function NoteMetadataDialog({
         </>
       ) : (
         <>
-          {rows.length === 0 ? <p>This note has no front-matter fields yet. Add one below.</p> : null}
+          {rows.length === 0 ? (
+            <p>
+              {initialEntries
+                ? 'This file has no tags or metadata fields yet. Add one below.'
+                : 'This note has no front-matter fields yet. Add one below.'}
+            </p>
+          ) : null}
           {rows.map((row, index) => {
             const isTags = row.key.toLowerCase() === 'tags';
             const rowValues =
@@ -236,7 +264,10 @@ export default function NoteMetadataDialog({
           <div>
             <button
               type="button"
-              onClick={() => onApply(serializeFrontMatter(toEntries(rows), document.body))}
+              onClick={() => {
+                if (onApplyRecord) onApplyRecord(toEntries(rows));
+                else onApply?.(serializeFrontMatter(toEntries(rows), document.body));
+              }}
             >
               Apply metadata
             </button>{' '}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { retargetLinkContent } from '../shared/link-retarget';
+import { decodeHrefPath, retargetLinkContent } from '../shared/link-retarget';
 
 describe('retargetLinkContent', () => {
   it('rewrites an inline Markdown link to the new note, relative to the source', () => {
@@ -48,5 +48,31 @@ describe('retargetLinkContent', () => {
     ).toBe('<p><a href="New.md">Guide</a> <a href="./Kept.md">Kept</a></p>');
     expect(retargetLinkContent('No links here.', 'Start.md', './Old.md', 'New.md')).toBeNull();
     expect(retargetLinkContent('See [Guide](./Kept.md).', 'Start.md', './Old.md', 'New.md')).toBeNull();
+  });
+});
+
+describe('decodeHrefPath', () => {
+  it('decodes the percent-encoded filename the insert dialog writes, including spaces and &', () => {
+    // Tristen's 1.9.33 retest file: activating its link reported
+    // "Missing note: BettyRubbleCertificate%20Of%20CompletionCert%26456.pdf"
+    // because activation compared the encoded href against the decoded
+    // library path the link index stores.
+    expect(decodeHrefPath('BettyRubbleCertificate%20Of%20CompletionCert%26456.pdf')).toBe(
+      'BettyRubbleCertificate Of CompletionCert&456.pdf',
+    );
+    expect(decodeHrefPath('Photos/My%20image%20%26%20notes.png')).toBe('Photos/My image & notes.png');
+  });
+
+  it('decodes each segment so a % in one folder does not block the rest', () => {
+    expect(decodeHrefPath('100%25%20done/Report.pdf')).toBe('100% done/Report.pdf');
+  });
+
+  it('leaves a literal % and a malformed sequence in a real filename untouched', () => {
+    expect(decodeHrefPath('100%.pdf')).toBe('100%.pdf');
+    expect(decodeHrefPath('Files/100%zz.pdf')).toBe('Files/100%zz.pdf');
+  });
+
+  it('leaves an already-decoded path unchanged', () => {
+    expect(decodeHrefPath('Notes/Plain name.pdf')).toBe('Notes/Plain name.pdf');
   });
 });

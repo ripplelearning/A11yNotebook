@@ -141,7 +141,7 @@ import SettingsDialog from './features/settings/SettingsDialog';
 import SpellingDialog from './features/vault/SpellingDialog';
 import ThesaurusDialog from './features/vault/ThesaurusDialog';
 import { BrokenLinksDialog } from './features/vault/BrokenLinksDialog';
-import { retargetLinkContent } from '../shared/link-retarget';
+import { retargetLinkContent, decodeHrefPath } from '../shared/link-retarget';
 import { notePositionFromHeadings } from '../shared/note-reading-position';
 import LockedReminderAlerts from './features/reminders/LockedReminderAlerts';
 import ReminderAlerts from './features/reminders/ReminderAlerts';
@@ -182,6 +182,11 @@ import {
 import { isAllowedLinkUrl, parseLinkUrl } from '../shared/links';
 import { isAliusPath, type ImportPending } from '../shared/alius';
 import { isWebpagePath } from '../shared/webpage';
+import {
+  entriesToFileMetadata,
+  fileMetadataToEntries,
+  type FileMetadataRecord,
+} from '../shared/file-metadata';
 import EditorTools, { type EditorToolsHandle } from './features/editor/EditorTools';
 import NewFromTemplateDialog from './features/templates/NewFromTemplateDialog';
 import SaveAsTemplateDialog, { type SaveAsTemplateResult } from './features/templates/SaveAsTemplateDialog';
@@ -232,6 +237,7 @@ import PasteContentDialog, {
   type PasteContentChoice,
   type PasteContentSource,
 } from './features/vault/PasteContentDialog';
+import ImageAltDialog from './features/vault/ImageAltDialog';
 import { htmlPlainText, htmlToMarkdown } from './features/vault/html-to-markdown';
 import {
   PASTE_IMAGE_LIMIT_BYTES,
@@ -276,6 +282,7 @@ type DialogId =
   | 'attachment-insert'
   | 'web-capture'
   | 'note-metadata'
+  | 'file-metadata'
   | 'broken-links';
 type TreeAction = 'new-note' | 'new-template' | 'rename' | 'move' | 'delete' | 'reveal' | 'external' | 'bookmark';
 
@@ -550,6 +557,19 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [focusAnnouncement]);
   const [activeDialog, setActiveDialog] = useState<DialogId | null>(null);
+  /** Front-matter target for the metadata dialog: an open note edits in place, a closed one saves on apply. */
+  const [metadataTarget, setMetadataTarget] = useState<{
+    path: string;
+    title: string;
+    content: string;
+    noteId?: string;
+  } | null>(null);
+  /** Sidecar target for the metadata dialog: a file that cannot carry front matter. */
+  const [fileMetadataTarget, setFileMetadataTarget] = useState<{
+    path: string;
+    name: string;
+    record: FileMetadataRecord;
+  } | null>(null);
   // Source template path per filled note, from the template-links
   // sidecar: null once loaded means the note has no source template.
   const [templateLinksByPath, setTemplateLinksByPath] = useState<Record<string, string | null>>({});
@@ -1004,6 +1024,18 @@ export default function App() {
       noteSnapshotsRef.current.set(id, after);
     }
     setOpenNotes((items) => items.map((note) => (note.id === id ? { ...note, content } : note)));
+  };
+
+  /**
+   * Append an attachment reference to the end of a note, for the
+   * reading-mode attach flow (no editor caret to insert at). The note
+   * becomes unsaved, like any other edit, so autosave persists it.
+   */
+  const appendAttachmentToNote = (id: string, reference: string) => {
+    const note = openNotes.find((item) => item.id === id);
+    if (!note || switchingRef.current) return;
+    const separator = note.content === '' ? '' : note.content.endsWith('\n') ? '\n' : '\n\n';
+    updateNoteContent(id, `${note.content}${separator}${reference}\n`, 'edit');
   };
 
   /** Apply one recorded undo/redo step to the given note. Returns false when it has none. */
@@ -2340,7 +2372,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    if (activeDialog !== 'note-metadata') return;
+    if (activeDialog !== 'note-metadata' && activeDialog !== 'file-metadata') return;
     // Suggestions are an enhancement: without the index the dialog still edits.
     void window.a11yNotebook?.vault
       .getFrontMatterIndex?.()
@@ -3839,6 +3871,20 @@ export default function App() {
   } | null>(null);
   const pasteContentResolver = useRef<((choice: PasteContentChoice | null) => void) | null>(null);
 
+  const [imageAltPrompt, setImageAltPrompt] = useState<{ initialAlt: string; fileName: string } | null>(null);
+  const imageAltResolver = useRef<((alt: string | null) => void) | null>(null);
+
+  /**
+   * Ask for a pasted picture's description before it is stored into a
+   * note: the source's description when it has one, shown for editing,
+   * or a fresh ask when it has none. Resolves null when cancelled.
+   */
+  const askImageAlt = (initialAlt: string, fileName: string): Promise<string | null> =>
+    new Promise((resolve) => {
+      imageAltResolver.current = resolve;
+      setImageAltPrompt({ initialAlt, fileName });
+    });
+
   /** Ask which notebook a paste goes into (Q9); resolves null when the dialog is dismissed. */
   const askPasteNotebook = (notebooks: string[], current?: string): Promise<string | null> =>
     new Promise((resolve) => {
@@ -4074,7 +4120,20 @@ export default function App() {
       return null;
     }
     const stem = defaultPasteImageName(file.name);
-    const alt = description?.trim() || stem;
+    // A pasted picture needs a description. When the source already
+    // carries one (a web-copied picture, for example), use it as-is
+    // so the paste completes without interruption. Only when the
+    // source provides none does the paste ask, with the file-name
+    // stem as the starting value so accepting it keeps the picture
+    // described; cancelling aborts the paste.
+    const sourceAlt = description?.trim();
+    const alt = sourceAlt
+      ? sourceAlt
+      : await askImageAlt(stem, file.name || `${stem}${extension}`);
+    if (alt === null) {
+      setStatusMessage('Image paste cancelled.');
+      return null;
+    }
     try {
       const created = await bridge.pasteContent({
         notebookPath,
@@ -4357,7 +4416,13 @@ export default function App() {
           link.resolved,
       )?.targetPath;
     } else {
-      const cleanHref = href.split('#')[0].split('?')[0];
+      // Written targets are percent-encoded by the insert dialog
+      // (spaces become %20, & becomes %26), while the link index
+      // stores the decoded library path: decode each segment before
+      // comparing, or an attached file with a space or & in its name
+      // reads as missing. A literal % or malformed sequence in a real
+      // filename survives the decode untouched, segment by segment.
+      const cleanHref = decodeHrefPath(href.split('#')[0].split('?')[0]);
       const base = currentNote.path.includes('/')
         ? currentNote.path.slice(0, currentNote.path.lastIndexOf('/') + 1)
         : '';
@@ -4368,6 +4433,7 @@ export default function App() {
         else normalizedParts.push(part);
       }
       const candidate = normalizedParts.join('/');
+      targetTitle = candidate.split('/').at(-1) ?? candidate;
       const withExtension = /\.[^/]+$/.test(candidate) ? candidate : `${candidate}.md`;
       targetPath = links.find(
         (link) =>
@@ -6367,6 +6433,12 @@ export default function App() {
       return;
     }
     const entry = request.path ? findEntry(vault?.entries ?? [], request.path) : undefined;
+    if (commandId === 'edit-note-metadata' && request.path) {
+      // The grid entry, not the open note: a file that is not open
+      // edits its tags and metadata without opening it first.
+      await openFileMetadataEditor(request.path);
+      return;
+    }
     if (commandId === 'import-file' && entry && isInternallySupportedPath(entry.path)) {
       const importer = window.a11yNotebook?.vault;
       if (!importer?.importEntry) {
@@ -8180,6 +8252,53 @@ export default function App() {
     }
   };
 
+  /**
+   * Open the tags-and-metadata editor for one library file. Markdown
+   * and text notes edit their YAML front matter (in place when the
+   * note is open, saved on apply when it is not); every other file
+   * type — captured web pages, HTML notes, PDFs, spreadsheets,
+   * images, links — edits its sidecar record instead. A protected
+   * note that is not open cannot be read here, so it asks to be
+   * opened first.
+   */
+  const openFileMetadataEditor = async (targetPath: string): Promise<void> => {
+    const bridge = window.a11yNotebook?.vault;
+    const entry = findEntry(vault?.entries ?? [], targetPath);
+    if (!entry || !bridge) {
+      setStatusMessage('Select a file before editing its tags and metadata.');
+      return;
+    }
+    if (entry.kind === 'note' && /\.(?:md|txt)$/i.test(targetPath)) {
+      const open = openNotes.find((note) => note.id === targetPath);
+      let content: string;
+      if (open) {
+        content = open.content;
+      } else if (entry.protected) {
+        setStatusMessage('Open the note first to edit its metadata.');
+        return;
+      } else {
+        try {
+          content = await bridge.readNote(targetPath);
+        } catch {
+          setStatusMessage('Open the note first to edit its metadata.');
+          return;
+        }
+      }
+      setMetadataTarget({ path: targetPath, title: entry.name, content, noteId: open?.id });
+      setFileMetadataTarget(null);
+      setActiveDialog('note-metadata');
+      return;
+    }
+    try {
+      const record = (await bridge.getFileMetadata?.(targetPath)) ?? { tags: [], fields: {} };
+      setFileMetadataTarget({ path: targetPath, name: entry.name, record });
+      setMetadataTarget(null);
+      setActiveDialog('file-metadata');
+    } catch {
+      setStatusMessage('Could not load this file’s tags and metadata.');
+    }
+  };
+
   const handleCommand = (commandId: CommandId) => {
     if (switchingRef.current || securityLockedRef.current) return;
     announceStatus.cancel();
@@ -8316,8 +8435,16 @@ export default function App() {
       return;
     }
     if (commandId === 'insert-attachment') {
-      if (!currentNote || mode !== 'edit') {
-        setStatusMessage('Open a note in edit mode first.');
+      // Reading mode attaches too: the dialog appends the reference to
+      // the end of the note. A captured web page is a file, not an
+      // editable note, and a protected or edit-locked note cannot take
+      // the write, so those stay out.
+      if (!currentNote || currentNoteEditLocked || currentNoteProtected || currentNoteIsWebpage) {
+        setStatusMessage(
+          currentNoteIsWebpage
+            ? 'Attachments cannot be added to a captured web page.'
+            : 'Open a note first.',
+        );
         return;
       }
       setActiveDialog('attachment-insert');
@@ -8655,15 +8782,12 @@ export default function App() {
       return;
     }
     if (commandId === 'edit-note-metadata') {
-      if (!currentNote) {
-        setStatusMessage('Open a note to edit its metadata.');
+      const targetPath = currentNote?.path ?? (selectedTab === 'attachment' ? attachment?.path : undefined);
+      if (!targetPath) {
+        setStatusMessage('Open a file to edit its tags and metadata.');
         return;
       }
-      if (/\.html?$/i.test(currentNote.path)) {
-        setStatusMessage('Front-matter editing is for Markdown and text notes, not HTML notes.');
-        return;
-      }
-      setActiveDialog('note-metadata');
+      void openFileMetadataEditor(targetPath);
       return;
     }
     if (commandId === 'refresh-links') {
@@ -9150,7 +9274,8 @@ export default function App() {
     )
       return !currentNote && !(selectedTab === 'attachment' && attachment && /\.pdf$/i.test(attachment.path));
     if (id === 'toggle-focus-mode') return !currentNote;
-    if (id === 'edit-note-metadata') return !currentNote || /\.html?$/i.test(currentNote.path);
+    if (id === 'edit-note-metadata')
+      return !currentNote && !(selectedTab === 'attachment' && attachment);
     if (id === 'save-current-note')
       return !currentNote || (currentNote.content === currentNote.saved && !currentNoteEditLocked);
     if (id === 'close-current-tab')
@@ -9185,10 +9310,14 @@ export default function App() {
       id.startsWith('format-') ||
       id === 'insert-link' ||
       id === 'insert-table' ||
-      id === 'insert-math' ||
-      id === 'insert-attachment'
+      id === 'insert-math'
     )
       return !currentNote || mode !== 'edit' || currentNoteEditLocked;
+    // Insert Attachment works in reading mode too (the reference is
+    // appended to the end of the note), but not into a captured web
+    // page, a protected note, or an edit-locked note.
+    if (id === 'insert-attachment')
+      return !currentNote || currentNoteEditLocked || currentNoteProtected || currentNoteIsWebpage;
     if (id === 'check-spelling-grammar') return !currentNote || mode !== 'edit' || currentNoteEditLocked;
     if (id === 'open-thesaurus') return !currentNote;
     if (id === 'open-citation-generator')
@@ -9565,6 +9694,22 @@ export default function App() {
             setPasteOrphanPrompt(null);
             pasteOrphanResolver.current?.(result);
             pasteOrphanResolver.current = null;
+          }}
+        />
+      ) : null}
+      {imageAltPrompt ? (
+        <ImageAltDialog
+          initialAlt={imageAltPrompt.initialAlt}
+          fileName={imageAltPrompt.fileName}
+          onSubmit={(alt) => {
+            setImageAltPrompt(null);
+            imageAltResolver.current?.(alt);
+            imageAltResolver.current = null;
+          }}
+          onClose={() => {
+            setImageAltPrompt(null);
+            imageAltResolver.current?.(null);
+            imageAltResolver.current = null;
           }}
         />
       ) : null}
@@ -10729,17 +10874,60 @@ export default function App() {
           }}
         />
       ) : null}
-      {activeDialog === 'note-metadata' && currentNote ? (
+      {activeDialog === 'note-metadata' && metadataTarget ? (
         <NoteMetadataDialog
-          noteTitle={currentNote.title}
-          content={currentNote.content}
+          noteTitle={metadataTarget.title}
+          content={metadataTarget.content}
           libraryTags={tags}
           libraryFields={metadataIndex}
           onClose={() => setActiveDialog(null)}
-          onApply={(nextContent) => {
-            updateNoteContent(currentNote.id, nextContent);
+          onApply={async (nextContent) => {
+            if (metadataTarget.noteId) {
+              updateNoteContent(metadataTarget.noteId, nextContent);
+            } else if (window.a11yNotebook?.vault.saveNote) {
+              try {
+                await window.a11yNotebook.vault.saveNote(
+                  metadataTarget.path,
+                  nextContent,
+                  metadataTarget.content,
+                );
+                await refreshVault();
+              } catch {
+                setStatusMessage('Could not save the note metadata.');
+                return;
+              }
+            }
+            setMetadataTarget(null);
             setActiveDialog(null);
             setStatusMessage('Note metadata updated.');
+          }}
+        />
+      ) : null}
+      {activeDialog === 'file-metadata' && fileMetadataTarget ? (
+        <NoteMetadataDialog
+          noteTitle={fileMetadataTarget.name}
+          title={`Tags and metadata — ${fileMetadataTarget.name}`}
+          initialEntries={fileMetadataToEntries(fileMetadataTarget.record)}
+          libraryTags={tags}
+          libraryFields={metadataIndex}
+          onClose={() => setActiveDialog(null)}
+          onApplyRecord={async (entries) => {
+            const bridge = window.a11yNotebook?.vault;
+            if (!bridge?.saveFileMetadata) {
+              setStatusMessage('Saving file metadata is unavailable in this build.');
+              return;
+            }
+            try {
+              await bridge.saveFileMetadata(fileMetadataTarget.path, entriesToFileMetadata(entries));
+              const nextTags = await bridge.getTags();
+              setTags(nextTags);
+            } catch {
+              setStatusMessage('Could not save the file metadata.');
+              return;
+            }
+            setFileMetadataTarget(null);
+            setActiveDialog(null);
+            setStatusMessage('File metadata updated.');
           }}
         />
       ) : null}
@@ -10751,6 +10939,14 @@ export default function App() {
           announce={setStatusMessage}
           onClose={closeDialog}
           onChange={(content) => updateNoteContent(currentNote.id, content)}
+          readingMode={mode === 'read-only'}
+          onAppend={(reference) => appendAttachmentToNote(currentNote.id, reference)}
+          getStoredAlt={(attachmentPath) =>
+            window.a11yNotebook?.vault.getImageAlt?.(attachmentPath) ?? Promise.resolve('')
+          }
+          onSaveAlt={(attachmentPath, alt) =>
+            window.a11yNotebook?.vault.saveImageAlt?.(attachmentPath, alt) ?? Promise.resolve()
+          }
         />
       ) : null}
       {activeDialog === 'web-capture' && vault ? (
