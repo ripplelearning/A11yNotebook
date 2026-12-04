@@ -4081,7 +4081,13 @@ export default function App() {
       setStatusMessage('Could not read the pasted file paths.');
       return;
     }
-    if (!paths.length && !pastedImage && !html.trim() && !text.trim()) return;
+    if (!paths.length && !pastedImage && !html.trim() && !text.trim()) {
+      // Reaching here means Ctrl+V found nothing to paste: the entry
+      // clipboard is empty (the grids only let the key through then) and
+      // the system clipboard holds no file, picture, or text.
+      announceStatus('Nothing to paste. Cut or copy an item first.');
+      return;
+    }
     event.preventDefault();
     setPasteBusy(true);
     try {
@@ -5774,14 +5780,35 @@ export default function App() {
     return '';
   };
 
+  /**
+   * Place a cut or copied library item on the system clipboard as a real
+   * file, so it can be pasted into a file manager folder, a Drive folder,
+   * or an email client. The in-app entry clipboard is set first and is
+   * never touched here: if the system copy fails, in-app paste still
+   * works and the failure is announced instead of failing silently.
+   * The Organize Library dialog does not call this: its cut/copy only
+   * stages, and the item is not actually cut or copied until OK.
+   */
+  const placeEntryOnSystemClipboard = (entry: VaultEntry, mode: 'cut' | 'copy') => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.copyEntryToSystemClipboard) return;
+    void bridge.copyEntryToSystemClipboard(entry.path).catch(() => {
+      announceStatus(
+        `${mode === 'cut' ? 'Cut' : 'Copied'} ${entry.name} in the app, but the file could not be placed on the system clipboard.`,
+      );
+    });
+  };
+
   const cutLibraryEntry = (entry: VaultEntry) => {
     setEntryClipboard({ mode: 'cut', path: entry.path, libraryPath: vault?.path ?? '' });
-    setStatusMessage(`Cut ${entry.name}. Paste into a notebook to move it.`);
+    announceStatus(`Cut ${entry.name}. Paste into a notebook to move it.`);
+    placeEntryOnSystemClipboard(entry, 'cut');
   };
 
   const copyLibraryEntry = (entry: VaultEntry) => {
     setEntryClipboard({ mode: 'copy', path: entry.path, libraryPath: vault?.path ?? '' });
-    setStatusMessage(`Copied ${entry.name}. Paste into a notebook to duplicate it.`);
+    announceStatus(`Copied ${entry.name}. Paste into a notebook to duplicate it.`);
+    placeEntryOnSystemClipboard(entry, 'copy');
   };
 
   /** Strip the Electron IPC wrapper from a bridge error, as the import flow does. */
@@ -5808,17 +5835,17 @@ export default function App() {
     if (!bridge || !vault) return;
     const clipboard = entryClipboardRef.current;
     if (!clipboard || clipboard.path !== sourcePath) {
-      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      announceStatus('Nothing to paste. Cut or copy an item first.');
       return;
     }
     if (!bridge.pasteEntryFromLibrary) {
-      setStatusMessage('Pasting into another library is unavailable in this build.');
+      announceStatus('Pasting into another library is unavailable in this build.');
       return;
     }
     const entries = vault.entries;
     const check = validateCrossLibraryPaste(entries, destinationNotebook);
     if (check.kind === 'error') {
-      setStatusMessage(check.message);
+      announceStatus(check.message);
       return;
     }
     const name =
@@ -5844,18 +5871,18 @@ export default function App() {
       if (focusPasted) setPendingGridFocusPath(destination);
       if (clipboard.mode === 'cut') {
         setEntryClipboard(null);
-        setStatusMessage(`Moved ${baseName(sourcePath)} into ${destinationName}.`);
+        announceStatus(`Moved ${baseName(sourcePath)} into ${destinationName}.`);
       } else {
-        setStatusMessage(`Copied ${baseName(sourcePath)} as ${name} into ${destinationName}.`);
+        announceStatus(`Copied ${baseName(sourcePath)} as ${name} into ${destinationName}.`);
       }
     } catch (failure) {
       const message = cleanBridgeError(failure);
       if (message === 'The cut or copied item is no longer in the library.') {
         setEntryClipboard(null);
-        setStatusMessage(message);
+        announceStatus(message);
         return;
       }
-      setStatusMessage(
+      announceStatus(
         message ? `Could not paste ${baseName(sourcePath)}. ${message}` : `Could not paste ${baseName(sourcePath)}.`,
       );
     }
@@ -5874,7 +5901,7 @@ export default function App() {
     if (!bridge || !vault) return;
     const clipboard = entryClipboardRef.current;
     if (!clipboard || clipboard.path !== sourcePath) {
-      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      announceStatus('Nothing to paste. Cut or copy an item first.');
       return;
     }
     const entries = vault.entries;
@@ -5885,12 +5912,12 @@ export default function App() {
     const source = findEntry(entries, sourcePath);
     if (!source) {
       setEntryClipboard(null);
-      setStatusMessage('The cut or copied item is no longer in the library.');
+      announceStatus('The cut or copied item is no longer in the library.');
       return;
     }
     const check = validateLivePaste(entries, sourcePath, destinationNotebook, clipboard.mode);
     if (check.kind === 'error') {
-      setStatusMessage(check.message);
+      announceStatus(check.message);
       return;
     }
     if (check.kind === 'protected') {
@@ -5910,7 +5937,7 @@ export default function App() {
     try {
       if (clipboard.mode === 'cut') {
         if (openNotes.some((note) => note.content !== note.saved)) {
-          setStatusMessage('Save or resolve all unsaved notes before moving.');
+          announceStatus('Save or resolve all unsaved notes before moving.');
           return;
         }
         const destination = [destinationNotebook, source.name].filter(Boolean).join('/');
@@ -5924,13 +5951,13 @@ export default function App() {
           await remapOpenStateAfterMove(sourcePath, destination);
           if (focusPasted) setPendingGridFocusPath(destination);
           lastEntryPasteRef.current = { mode: 'cut', sourcePath, destinationPath: destination, name: source.name };
-          setStatusMessage(`Moved ${source.name} into ${destinationName}.`);
+          announceStatus(`Moved ${source.name} into ${destinationName}.`);
         } finally {
           setRelocatingPath(undefined);
         }
       } else {
         if (!bridge.copyEntry) {
-          setStatusMessage('Copying is unavailable.');
+          announceStatus('Copying is unavailable.');
           return;
         }
         const name = nonCollidingCopyName(entries, destinationNotebook, source.name);
@@ -5941,18 +5968,18 @@ export default function App() {
         setTreeSelection(destination);
         if (focusPasted) setPendingGridFocusPath(destination);
         lastEntryPasteRef.current = { mode: 'copy', sourcePath, destinationPath: destination, name: source.name };
-        setStatusMessage(`Copied ${source.name} as ${name} into ${destinationName}.`);
+        announceStatus(`Copied ${source.name} as ${name} into ${destinationName}.`);
       }
     } catch (failure) {
       const message = cleanBridgeError(failure);
-      setStatusMessage(message ? `Could not paste ${source.name}. ${message}` : `Could not paste ${source.name}.`);
+      announceStatus(message ? `Could not paste ${source.name}. ${message}` : `Could not paste ${source.name}.`);
     }
   };
 
   const pasteLibraryEntry = (focusedPath?: string) => {
     const clipboard = entryClipboardRef.current;
     if (!clipboard) {
-      setStatusMessage('Nothing to paste. Cut or copy an item first.');
+      announceStatus('Nothing to paste. Cut or copy an item first.');
       return;
     }
     void runLibraryPaste(clipboard.path, pasteTargetNotebook(focusedPath));
@@ -5973,18 +6000,18 @@ export default function App() {
     const entries = vault.entries;
     if (!findEntry(entries, record.destinationPath)) {
       lastEntryPasteRef.current = null;
-      setStatusMessage('That paste can no longer be undone. The pasted item is gone.');
+      announceStatus('That paste can no longer be undone. The pasted item is gone.');
       return;
     }
     if (record.mode === 'cut') {
       if (openNotes.some((note) => note.content !== note.saved)) {
-        setStatusMessage('Save or resolve all unsaved notes before undoing the move.');
+        announceStatus('Save or resolve all unsaved notes before undoing the move.');
         return;
       }
       const originalParent = parentPath(record.sourcePath);
       if (originalParent && !findEntry(entries, originalParent)) {
         lastEntryPasteRef.current = null;
-        setStatusMessage('That paste can no longer be undone. The notebook it came from is gone.');
+        announceStatus('That paste can no longer be undone. The notebook it came from is gone.');
         return;
       }
       setRelocatingPath(record.destinationPath);
@@ -5996,12 +6023,12 @@ export default function App() {
         lastEntryPasteRef.current = null;
         await remapOpenStateAfterMove(record.destinationPath, record.sourcePath);
         setEntryClipboard({ mode: 'cut', path: record.sourcePath, libraryPath: vault.path });
-        setStatusMessage(
+        announceStatus(
           `Moved ${record.name} back to ${originalParent ? baseName(originalParent) : 'the library root'}.`,
         );
       } catch (failure) {
         const message = cleanBridgeError(failure);
-        setStatusMessage(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
+        announceStatus(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
       } finally {
         setRelocatingPath(undefined);
       }
@@ -6016,7 +6043,7 @@ export default function App() {
           note.content !== note.saved,
       )
     ) {
-      setStatusMessage('Save or resolve the unsaved changes in the copied item before undoing the paste.');
+      announceStatus('Save or resolve the unsaved changes in the copied item before undoing the paste.');
       return;
     }
     try {
@@ -6030,10 +6057,10 @@ export default function App() {
           (item) => item.path !== record.destinationPath && !item.path.startsWith(`${record.destinationPath}/`),
         ),
       );
-      setStatusMessage(`Undid the paste: removed the copy of ${record.name}.`);
+      announceStatus(`Undid the paste: removed the copy of ${record.name}.`);
     } catch (failure) {
       const message = cleanBridgeError(failure);
-      setStatusMessage(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
+      announceStatus(message ? `Could not undo the paste. ${message}` : 'Could not undo the paste.');
     }
   };
   undoLastEntryPasteRef.current = undoLastEntryPaste;
@@ -6347,9 +6374,9 @@ export default function App() {
     } else if (commandId === 'context-copy-link' && request.href) {
       try {
         await navigator.clipboard.writeText(request.href);
-        setStatusMessage('Link copied.');
+        announceStatus('Link copied.');
       } catch {
-        setStatusMessage('Could not copy the link.');
+        announceStatus('Could not copy the link.');
       }
     } else if (commandId === 'context-reveal' && request.context === 'tab' && request.tabId) {
       const note = openNotes.find((item) => item.id === request.tabId);
@@ -9482,7 +9509,7 @@ export default function App() {
               onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
               onCut={(entry) => cutLibraryEntry(entry)}
               onCopy={(entry) => copyLibraryEntry(entry)}
-              onPaste={(entry) => pasteLibraryEntry(entry?.path)}
+              onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
               onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
             />
           ) : null}
@@ -9631,7 +9658,7 @@ export default function App() {
                 onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
                 onCut={(entry) => cutLibraryEntry(entry)}
                 onCopy={(entry) => copyLibraryEntry(entry)}
-                onPaste={(entry) => pasteLibraryEntry(entry?.path)}
+                onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
               />
             ) : selectedTab === 'notes-files' ? (
@@ -9652,7 +9679,7 @@ export default function App() {
                 onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
                 onCut={(entry) => cutLibraryEntry(entry)}
                 onCopy={(entry) => copyLibraryEntry(entry)}
-                onPaste={(entry) => pasteLibraryEntry(entry?.path)}
+                onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
               />
             ) : selectedTab === 'calendar' ? (
@@ -9718,7 +9745,13 @@ export default function App() {
                   key={attachment.path}
                   preview={attachment}
                   alt={imageAlt}
-                  announce={setStatusMessage}
+                  // The shared announcer, not a plain status write: the
+                  // spreadsheet's cut/copy/paste confirmations (Area B)
+                  // announce through this prop, and a plain write in the
+                  // same tick as a focus move is announced only
+                  // sometimes. The same prop also carries the
+                  // spreadsheet save and image-description messages.
+                  announce={announceStatus}
                   onExternal={() =>
                     void window.a11yNotebook?.vault
                       .openExternal(attachment.path)

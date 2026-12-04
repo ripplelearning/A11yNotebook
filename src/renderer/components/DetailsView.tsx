@@ -45,7 +45,10 @@ export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
   /** Library entry clipboard: Ctrl+X cuts, Ctrl+C copies, Ctrl+V pastes. */
   onCut?: (entry: T) => void;
   onCopy?: (entry: T) => void;
-  /** Paste target is the focused item when there is one; without a focused row the paste goes to the view's current notebook. */
+  /** Paste target is the focused item when there is one; without a focused row the paste goes to the view's current notebook.
+   * When no paste handler is passed, Ctrl+V is left to the browser, so a
+   * file copied in the file manager reaches the panel paste handler
+   * instead of being swallowed by the grid. */
   onPaste?: (entry: T | undefined) => void;
   onContextMenu?: (entry: T, invoker: HTMLElement, pointer?: { x: number; y: number }) => void;
   emptyMessage?: string;

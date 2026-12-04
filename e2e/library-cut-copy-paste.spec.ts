@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   closeApp,
+  copyFileToClipboard,
   dismissTutorial,
   launchApp,
   openNotebook,
@@ -174,6 +175,11 @@ test('pasting with an empty clipboard says nothing to paste', async () => {
     await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
     await openNotebook(page, 'Research');
     await focusCell(page, 'Idea.md');
+    // The grid now lets Ctrl+V through to the panel paste handler when
+    // the entry clipboard is empty, so the answer depends on the system
+    // clipboard: clear it right before pasting, or a file left there by
+    // a test in another worker would paste instead of saying nothing.
+    await app.evaluate(({ clipboard }) => clipboard.clear());
     await pressShortcut(page, 'Control+V');
     await expect(statusLine(page)).toContainText('Nothing to paste. Cut or copy an item first.');
   } finally {
@@ -230,6 +236,91 @@ test('Ctrl+Z after a copy paste removes the duplicate', async () => {
     });
     expect(existsSync(path.join(paths.libraryDir, 'Archive', 'Idea copy.md'))).toBe(false);
     expect(existsSync(path.join(paths.libraryDir, 'Research', 'Idea.md'))).toBe(true);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+/**
+ * Read the system clipboard back through the main process and return the
+ * file payload the app wrote there. The platform format is FileNameW on
+ * Windows, NSFilenamesPboardType on macOS, and text/uri-list on Linux;
+ * the read side surfaces raw platform formats under the osclipboard
+ * form, so the match is on the format name inside the type string
+ * rather than on the exact type. FileNameW is UTF-16LE; the plist and
+ * uri-list are UTF-8 text.
+ */
+async function readSystemClipboardFiles(app: ElectronApplication): Promise<string> {
+  const formats = await app.evaluate(async ({ clipboard }) => {
+    const found: Record<string, string> = {};
+    const items = await clipboard.read();
+    for (const item of items) {
+      for (const type of item.types) {
+        const blob = await item.getType(type);
+        if (!blob) continue;
+        const buffer = Buffer.from(await blob.arrayBuffer());
+        found[type] = type.includes('FileNameW') ? buffer.toString('utf16le') : buffer.toString('utf8');
+      }
+    }
+    return found;
+  });
+  const wanted =
+    process.platform === 'win32'
+      ? 'FileNameW'
+      : process.platform === 'darwin'
+        ? 'NSFilenamesPboardType'
+        : 'text/uri-list';
+  const entry = Object.entries(formats).find(([type]) => type.includes(wanted));
+  expect(entry, `system clipboard should carry ${wanted}; got: ${Object.keys(formats).join(', ')}`).toBeDefined();
+  return entry![1];
+}
+
+test('copying and cutting a note places the file on the system clipboard', async () => {
+  const { app, page, paths } = await launchClipboardApp();
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+C');
+    await expect(statusLine(page)).toContainText('Copied Idea.md. Paste into a notebook to duplicate it.');
+    const copied = await readSystemClipboardFiles(app);
+    expect(copied).toContain('Research');
+    expect(copied).toContain('Idea.md');
+
+    await focusCell(page, 'Report.txt');
+    await pressShortcut(page, 'Control+X');
+    await expect(statusLine(page)).toContainText('Cut Report.txt. Paste into a notebook to move it.');
+    const cut = await readSystemClipboardFiles(app);
+    expect(cut).toContain('Research');
+    expect(cut).toContain('Report.txt');
+    expect(cut).not.toContain('Idea.md');
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('pasting a file copied in the file manager from grid focus imports it', async () => {
+  const { app, page, paths } = await launchClipboardApp();
+  try {
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Outside.txt');
+    writeFileSync(fixturePath, 'Quarterly report contents.\n', 'utf8');
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Research' }).count());
+    await openNotebook(page, 'Research');
+    await copyFileToClipboard(app, fixturePath);
+    // Focus is on a grid row, not the panel: the grid used to swallow
+    // Ctrl+V with an empty entry clipboard, so the file never reached
+    // the panel paste handler.
+    await focusCell(page, 'Idea.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Outside.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Outside.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Outside.txt into Research.');
   } finally {
     await closeApp(app, paths);
   }

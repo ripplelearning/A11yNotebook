@@ -63,6 +63,11 @@ function renderLibrary() {
       rename: vi.fn(),
       delete: vi.fn(),
       open: vi.fn(),
+      // Panel paste reads OS-copied files through these; the empty
+      // clipboard test stages an empty paste event, so they stay unused.
+      getPathForFile: vi.fn(() => ''),
+      pasteInspect: vi.fn(async () => ({ kind: 'file', name: '', folders: [], files: [] })),
+      copyEntryToSystemClipboard: vi.fn(async () => ({ path: 'C:/Study/Research/Idea.md' })),
       onSecurityLocked: vi.fn(() => () => undefined),
       unlockVault: vi.fn(async () => vault),
     },
@@ -312,8 +317,66 @@ describe('library entry clipboard', () => {
     renderLibrary();
     await screen.findByRole('heading', { name: 'Study', level: 2 });
     openNotebook('Research');
-    pressGridKey(focusCell('Idea.md'), 'v');
+    // With no entry clipboard the grid lets Ctrl+V through to the panel
+    // paste handler, so the "nothing to paste" message arrives on a real
+    // paste event with an empty clipboard, not on the key itself.
+    fireEvent.paste(focusCell('Idea.md'), {
+      clipboardData: { files: [], getData: () => '' },
+    });
     expect(await screen.findAllByText(/Nothing to paste\. Cut or copy an item first\./)).not.toHaveLength(0);
+  });
+
+  it('places cut and copied items on the system clipboard as files', async () => {
+    const { bridge } = renderLibrary();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    openNotebook('Research');
+    pressGridKey(focusCell('Idea.md'), 'c');
+    await waitFor(() =>
+      expect(bridge.vault.copyEntryToSystemClipboard).toHaveBeenCalledWith('Research/Idea.md'),
+    );
+    pressGridKey(focusCell('Report.txt'), 'x');
+    await waitFor(() =>
+      expect(bridge.vault.copyEntryToSystemClipboard).toHaveBeenCalledWith('Research/Report.txt'),
+    );
+  });
+
+  it('a failed system copy announces the failure and keeps the in-app copy', async () => {
+    const { vault, bridge } = renderLibrary();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    vi.mocked(bridge.vault.copyEntryToSystemClipboard!).mockRejectedValue(
+      new Error('Clipboard unavailable.'),
+    );
+    const copiedVault: VaultInfo = {
+      ...vault,
+      entries: [
+        researchEntry(),
+        {
+          name: 'Archive',
+          path: 'Archive',
+          kind: 'notebook',
+          children: [
+            { name: 'Archived.md', path: 'Archive/Archived.md', kind: 'note', provenance: 'created' },
+            { name: 'Idea copy.md', path: 'Archive/Idea copy.md', kind: 'note', provenance: 'created' },
+          ],
+        },
+        { name: 'Root.md', path: 'Root.md', kind: 'note', provenance: 'created' },
+      ],
+    };
+    vi.mocked(bridge.vault.copyEntry!).mockResolvedValue(copiedVault);
+
+    openNotebook('Research');
+    pressGridKey(focusCell('Idea.md'), 'c');
+    expect(
+      await screen.findAllByText(
+        /Copied Idea\.md in the app, but the file could not be placed on the system clipboard\./,
+      ),
+    ).not.toHaveLength(0);
+    openNotebook('Archive');
+    pressGridKey(focusCell('Archived.md'), 'v');
+    await waitFor(() =>
+      expect(bridge.vault.copyEntry).toHaveBeenCalledWith('Research/Idea.md', 'Archive/Idea copy.md'),
+    );
+    expect(await screen.findAllByText(/Copied Idea\.md as Idea copy\.md into Archive\./)).not.toHaveLength(0);
   });
 
   it('refuses to paste a cut item back into its own notebook', async () => {
