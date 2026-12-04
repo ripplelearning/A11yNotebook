@@ -137,7 +137,7 @@ export function moveActive(
   };
 }
 
-/** Home/End jump within the row; Ctrl+Home/Ctrl+End jump to the first/last used cell. */
+/** Home/End jump within the row; Ctrl+Home/Ctrl+End jump to the first/last cell of the given bounds. */
 export function moveToEdge(
   selection: GridSelection,
   edge: 'home' | 'end' | 'first-cell' | 'last-cell',
@@ -363,4 +363,38 @@ export function describeSelection(selection: GridSelection): string {
   const columns = range.endColumn - range.startColumn + 1;
   if (rows === 1 && columns === 1) return cellReference(range.startRow, range.startColumn);
   return `${cellReference(range.startRow, range.startColumn)} to ${cellReference(range.endRow, range.endColumn)}, ${rows} ${rows === 1 ? 'row' : 'rows'} by ${columns} ${columns === 1 ? 'column' : 'columns'}`;
+}
+
+/**
+ * Serialize a selection as tab-separated values, the format Excel and
+ * Google Sheets put on the clipboard: columns separated by tabs, rows
+ * by newlines. Empty cells serialize as empty fields so the shape
+ * round-trips.
+ */
+export function serializeRange(
+  selection: GridSelection,
+  getText: (row: number, column: number) => string,
+): string {
+  const range = normalizeSelection(selection);
+  const lines: string[] = [];
+  for (let row = range.startRow; row <= range.endRow; row += 1) {
+    const fields: string[] = [];
+    for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+      fields.push(getText(row, column));
+    }
+    lines.push(fields.join('\t'));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Parse tab-separated clipboard text back into rows: lines split on
+ * any newline form, fields on tabs. One trailing empty line — the
+ * terminator a spreadsheet copy leaves behind — is dropped; empty
+ * rows anywhere else are kept, so gaps in the pasted block survive.
+ */
+export function parseTabSeparated(text: string): string[][] {
+  const lines = text.split(/\r\n|\n|\r/);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines.map((line) => line.split('\t'));
 }

@@ -10,6 +10,7 @@ import {
 } from '../../../shared/spreadsheet';
 import {
   buildMergedCellMap,
+  cellReference,
   clampPosition,
   describeCell,
   describeSelection,
@@ -19,9 +20,12 @@ import {
   moveBlock,
   movePage,
   moveToEdge,
+  normalizeSelection,
+  parseTabSeparated,
   resolveHeaders,
   resolvePosition,
   selectionCellCount,
+  serializeRange,
   type GridPosition,
   type GridSelection,
   type HeaderOverrides,
@@ -76,6 +80,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
+  // How the open edit started: typing a character commits on an arrow
+  // key (the arrow leaves the cell), while F2 or double-click keeps
+  // the cell in edit mode and the arrows move the caret inside it.
+  const [editOrigin, setEditOrigin] = useState<'type' | 'f2' | null>(null);
   const [saving, setSaving] = useState(false);
   // A header re-assignment from the cell context menu, per sheet, for
   // this session only: no per-sheet settings store exists for
@@ -112,6 +120,56 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const gridHasFocusRef = useRef(false);
   const pendingFocusRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
+  // In-app copy when the system clipboard is unavailable (the bridge
+  // and the renderer API can both be denied): copy stores the
+  // tab-separated text here too, and paste falls back to it when
+  // reading the system clipboard fails. The system clipboard always
+  // wins when it can be read, so text copied in from another app
+  // pastes as expected.
+  const internalClipboardRef = useRef<string | null>(null);
+
+  /**
+   * Write text to the system clipboard: the main-process bridge first
+   * (the renderer's own clipboard API is denied by the permission
+   * handler), then the renderer API for environments without the
+   * bridge. False when neither is available.
+   */
+  const writeSystemClipboard = async (value: string): Promise<boolean> => {
+    const bridge = window.a11yNotebook?.clipboard;
+    if (bridge) {
+      try {
+        await bridge.writeText(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      if (!navigator.clipboard) return false;
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Read text from the system clipboard, or null when it cannot be read. */
+  const readSystemClipboard = async (): Promise<string | null> => {
+    const bridge = window.a11yNotebook?.clipboard;
+    if (bridge) {
+      try {
+        return await bridge.readText();
+      } catch {
+        return null;
+      }
+    }
+    try {
+      if (!navigator.clipboard) return null;
+      return await navigator.clipboard.readText();
+    } catch {
+      return null;
+    }
+  };
 
   /** One undo step: the workbook and sheet as they were before the change. */
   const UNDO_STACK_LIMIT = 50;
@@ -139,6 +197,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         setSelection(FIRST_CELL);
         setEditing(null);
         editingRef.current = null;
+        setEditOrigin(null);
         setDirty(false);
         setError('');
       })
@@ -229,13 +288,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   // the empty cells on save.
   const columnCount = Math.max(modelColumnCount, minDisplay.columns);
   const rowCount = Math.max(modelRowCount, minDisplay.rows);
-  // Ctrl+Home/Ctrl+End jump to the first/last used cell, not the last
-  // displayed one: a new sheet displays 50 by 50, but its used cells
-  // are only the ones with content.
-  const usedBounds = {
-    rowCount: Math.max(modelRowCount, 1),
-    columnCount: Math.max(modelColumnCount, 1),
-  };
+  // Ctrl+Home/Ctrl+End jump to the first/last displayed cell: on a
+  // blank sheet the displayed grid is 50 by 50, so the end of the
+  // sheet is its bottom-right cell, not the only used cell (A1) —
+  // jumping to the last used cell made both keys look dead there.
   const canGrowRow =
     rowCount < SPREADSHEET_MAX_ROWS && (rowCount + 1) * columnCount <= SPREADSHEET_MAX_CELLS;
   const canGrowColumn =
@@ -275,6 +331,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     setSelection(FIRST_CELL);
     setEditing(null);
     editingRef.current = null;
+    setEditOrigin(null);
   }, [sheetIndex]);
 
   // A sheet remembers its own header re-assignment while the file is
@@ -441,11 +498,151 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     announce('Redid the spreadsheet change.');
   };
 
-  const beginEdit = (row: number, column: number, initialText?: string) => {
+  const beginEdit = (row: number, column: number, initialText?: string, origin: 'type' | 'f2' = 'f2') => {
     const cell = sheet?.rows[row]?.[column];
     editingRef.current = { row, column };
     setEditing({ row, column });
+    setEditOrigin(origin);
     setEditText(initialText ?? cell?.text ?? '');
+  };
+
+  /** "B2", or "B2 to D4" for a range — the short form used in copy, cut, paste, and clear announcements. */
+  const describeRange = (range: { startRow: number; endRow: number; startColumn: number; endColumn: number }): string => {
+    if (range.startRow === range.endRow && range.startColumn === range.endColumn)
+      return cellReference(range.startRow, range.startColumn);
+    return `${cellReference(range.startRow, range.startColumn)} to ${cellReference(range.endRow, range.endColumn)}`;
+  };
+
+  const cellText = (row: number, column: number): string => sheet?.rows[row]?.[column]?.text ?? '';
+
+  /**
+   * Copy the selection as tab-separated values; a cut copies and then
+   * clears the cells. Both go through the undo stack for the clear,
+   * and the copy is announced so a screen reader user hears it worked.
+   */
+  const copySelection = async (cut: boolean) => {
+    if (!sheet) return;
+    const range = normalizeSelection(selection);
+    const text = serializeRange(selection, cellText);
+    internalClipboardRef.current = text;
+    const wrote = await writeSystemClipboard(text);
+    if (cut) {
+      const cleared = updateWorkbook((next) => {
+        const targetSheet = next.sheets[sheetIndex];
+        if (!targetSheet) return false;
+        let changed = false;
+        for (let row = range.startRow; row <= range.endRow; row += 1) {
+          for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+            const targetRow = targetSheet.rows[row];
+            const current = targetRow?.[column];
+            if (current && current.text !== '') {
+              targetRow[column] = applyCellEdit(current, '');
+              changed = true;
+            }
+          }
+        }
+        return changed;
+      });
+      if (!cleared) {
+        announce(`${describeRange(range)} is already empty.`);
+        return;
+      }
+      announce(
+        wrote
+          ? `Cut ${describeRange(range)}.`
+          : `Cut ${describeRange(range)}. The system clipboard is unavailable, so this cut can only be pasted inside this spreadsheet.`,
+      );
+      return;
+    }
+    announce(
+      wrote
+        ? `Copied ${describeRange(range)}.`
+        : `Copied ${describeRange(range)}. The system clipboard is unavailable, so this copy can only be pasted inside this spreadsheet.`,
+    );
+  };
+
+  /** Paste tab-separated clipboard text at the active cell, growing the sheet to fit. */
+  const pasteClipboard = async () => {
+    if (!sheet) return;
+    let text: string | null = await readSystemClipboard();
+    if (text === null) text = internalClipboardRef.current;
+    if (text === null || text === '') {
+      announce('Nothing to paste.');
+      return;
+    }
+    const rows = parseTabSeparated(text);
+    const pastedRows = rows.length;
+    const pastedColumns = Math.max(0, ...rows.map((row) => row.length));
+    const startRow = selection.active.row;
+    const startColumn = selection.active.column;
+    const endRow = Math.min(startRow + pastedRows - 1, SPREADSHEET_MAX_ROWS - 1);
+    const endColumn = Math.min(startColumn + pastedColumns - 1, SPREADSHEET_MAX_COLUMNS - 1);
+    const truncated = endRow < startRow + pastedRows - 1 || endColumn < startColumn + pastedColumns - 1;
+    if (endRow + 1 > rowCount || endColumn + 1 > columnCount) {
+      const next = {
+        rows: Math.max(minDisplay.rows, endRow + 1),
+        columns: Math.max(minDisplay.columns, endColumn + 1),
+      };
+      minDisplayRef.current.set(`${path}:${sheetIndex}`, next);
+      setMinDisplay(next);
+    }
+    updateWorkbook((next) => {
+      const targetSheet = next.sheets[sheetIndex];
+      if (!targetSheet) return false;
+      while (targetSheet.rows.length <= endRow) targetSheet.rows.push([]);
+      for (let offset = 0; offset <= endRow - startRow; offset += 1) {
+        const targetRow = targetSheet.rows[startRow + offset];
+        if (!targetRow) return false;
+        while (targetRow.length <= endColumn) targetRow.push({ text: '' });
+        const sourceRow = rows[offset];
+        if (!sourceRow) continue;
+        for (let columnOffset = 0; columnOffset <= endColumn - startColumn; columnOffset += 1) {
+          const value = sourceRow[columnOffset];
+          if (value === undefined) continue;
+          targetRow[startColumn + columnOffset] = applyCellEdit(
+            targetRow[startColumn + columnOffset] ?? { text: '' },
+            value,
+          );
+        }
+      }
+      return true;
+    });
+    const pastedRange = {
+      startRow,
+      endRow,
+      startColumn,
+      endColumn,
+    };
+    pendingFocusRef.current = true;
+    setSelection({ anchor: { row: startRow, column: startColumn }, active: { row: endRow, column: endColumn } });
+    announce(
+      truncated
+        ? `Pasted ${describeRange(pastedRange)}, truncated at the sheet size limit.`
+        : `Pasted ${describeRange(pastedRange)}.`,
+    );
+  };
+
+  /** Clear the selection's contents (Delete/Backspace in navigation mode), undoable via Ctrl+Z. */
+  const clearSelection = () => {
+    if (!sheet) return;
+    const range = normalizeSelection(selection);
+    const cleared = updateWorkbook((next) => {
+      const targetSheet = next.sheets[sheetIndex];
+      if (!targetSheet) return false;
+      let changed = false;
+      for (let row = range.startRow; row <= range.endRow; row += 1) {
+        for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+          const targetRow = targetSheet.rows[row];
+          const current = targetRow?.[column];
+          if (current && current.text !== '') {
+            targetRow[column] = applyCellEdit(current, '');
+            changed = true;
+          }
+        }
+      }
+      return changed;
+    });
+    announce(cleared ? `Cleared ${describeRange(range)}.` : `${describeRange(range)} is already empty.`);
   };
 
   // Tab past the last column and Enter past the last row grow the
@@ -497,6 +694,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     if (!target || !sheet) return;
     editingRef.current = null;
     setEditing(null);
+    setEditOrigin(null);
     const { row, column } = target;
     const text = editText;
     const previous = sheet.rows[row]?.[column];
@@ -563,9 +761,11 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     applySelection({ anchor: next, active: next }, false);
   };
 
-  // Tab wraps to the next row's first cell (or the previous row's last
-  // cell going backward); the callers let Tab leave the grid at the
-  // very last and first cells instead.
+  // Tab moves to the next cell in the row (or the previous one going
+  // backward, wrapping to the previous row's last cell); Tab in the
+  // last column grows a column instead of wrapping, so this is only
+  // reached for in-row moves. The callers let Tab leave the grid at
+  // the very first cell going backward instead.
   const tabTarget = (row: number, column: number, forward: boolean): GridPosition => {
     if (forward) {
       if (column < columnCount - 1) return { row, column: column + 1 };
@@ -581,6 +781,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     if (!editingRef.current) return;
     editingRef.current = null;
     setEditing(null);
+    setEditOrigin(null);
     pendingFocusRef.current = true;
   };
 
@@ -664,6 +865,37 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       redoSpreadsheet();
       return;
     }
+    // Cut, copy, paste, and select-all are grid-local: no registry
+    // shortcut owns these keys, and the grid's preventDefault keeps
+    // the app-level handler from treating them as library commands.
+    // While the editor input is open this handler returns early
+    // above, so the input keeps its native text clipboard behavior.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === 'c') {
+        event.preventDefault();
+        void copySelection(false);
+        return;
+      }
+      if (key === 'x') {
+        event.preventDefault();
+        void copySelection(true);
+        return;
+      }
+      if (key === 'v') {
+        event.preventDefault();
+        void pasteClipboard();
+        return;
+      }
+      if (key === 'a') {
+        event.preventDefault();
+        applySelection(
+          { anchor: { row: 0, column: 0 }, active: { row: rowCount - 1, column: columnCount - 1 } },
+          true,
+        );
+        return;
+      }
+    }
     const bounds = { rowCount, columnCount };
     const extend = event.shiftKey;
     switch (event.key) {
@@ -690,7 +922,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       case 'End': {
         event.preventDefault();
         // Plain Home/End reach the displayed row's ends; Ctrl+Home and
-        // Ctrl+End reach the first/last used cell instead.
+        // Ctrl+End reach the first/last displayed cell of the sheet.
         const control = event.ctrlKey || event.metaKey;
         const edge =
           control
@@ -700,7 +932,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
             : event.key === 'Home'
               ? 'home'
               : 'end';
-        applySelection(moveToEdge(selection, edge, control ? usedBounds : bounds, merged, extend), extend);
+        applySelection(moveToEdge(selection, edge, bounds, merged, extend), extend);
         break;
       }
       case 'PageUp':
@@ -713,9 +945,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         break;
       }
       case 'Enter': {
-        // Enter moves down, committing first when an edit is open; the
-        // editor input handles the committing case itself. Enter in the
-        // last row adds a row and moves down into it.
+        // Enter moves to the first column of the next row. Enter in
+        // the last row adds a row and moves down into its first cell.
+        // (Enter from the cell editor is different: it saves and moves
+        // to the cell directly beneath — see onEditorKeyDown.)
         event.preventDefault();
         if (selection.active.row === rowCount - 1) {
           if (!canGrowRow) {
@@ -726,12 +959,29 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           announce(`Row ${rowCount + 1} added.`);
           pendingFocusRef.current = true;
           setSelection({
-            anchor: { row: rowCount, column: selection.active.column },
-            active: { row: rowCount, column: selection.active.column },
+            anchor: { row: rowCount, column: 0 },
+            active: { row: rowCount, column: 0 },
           });
           break;
         }
-        applySelection(moveActive(selection, 'down', bounds, merged, false), false);
+        applySelection(
+          {
+            anchor: { row: selection.active.row + 1, column: 0 },
+            active: { row: selection.active.row + 1, column: 0 },
+          },
+          false,
+        );
+        break;
+      }
+      case 'Delete':
+      case 'Backspace': {
+        // Shift+Delete is permanent delete (an app-level key): leave
+        // it alone. A plain Delete or Backspace clears the focused
+        // cell — or every cell in a selected range — and Ctrl+Z
+        // restores it.
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        clearSelection();
         break;
       }
       case 'F2': {
@@ -743,36 +993,40 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         // Ctrl+Tab cycles tabs (a registry command): let it reach the app
         // handler instead of moving within the grid.
         if (event.ctrlKey || event.metaKey) return;
-        // Tab moves within the grid, except at the edges, where it leaves
-        // the grid the way Tab normally does: forward from the last cell,
-        // backward from the first. Forward Tab from the very last cell
-        // adds a column and moves into it instead, unless the sheet is
-        // already at its size limit.
-        const last = selection.active.row === rowCount - 1 && selection.active.column === columnCount - 1;
-        const first = selection.active.row === 0 && selection.active.column === 0;
-        if (!event.shiftKey && last) {
-          if (!canGrowColumn) return;
+        // Tab in the last column adds a column and moves into it, in
+        // any row — not just the last one — so Tab never wraps to the
+        // next row's first cell. Backward Tab from the first cell
+        // leaves the grid the way Tab normally does.
+        const { row, column } = selection.active;
+        if (!event.shiftKey && column === columnCount - 1) {
+          if (!canGrowColumn) {
+            event.preventDefault();
+            announce('The sheet has reached its size limit.');
+            return;
+          }
           event.preventDefault();
           growColumn();
           announce(`Column ${columnLabel(columnCount)} added.`);
           pendingFocusRef.current = true;
           setSelection({
-            anchor: { row: selection.active.row, column: columnCount },
-            active: { row: selection.active.row, column: columnCount },
+            anchor: { row, column: columnCount },
+            active: { row, column: columnCount },
           });
           return;
         }
-        if (event.shiftKey && first) return;
+        if (event.shiftKey && row === 0 && column === 0) return;
         event.preventDefault();
-        const next = tabTarget(selection.active.row, selection.active.column, !event.shiftKey);
+        const next = tabTarget(row, column, !event.shiftKey);
         applySelection({ anchor: next, active: next }, false);
         break;
       }
       default: {
-        // Typing a character starts editing with that character.
+        // Typing a character starts editing with that character; an
+        // arrow key from such an edit commits and leaves the cell,
+        // while an F2 edit keeps the arrows for the caret.
         if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
           event.preventDefault();
-          beginEdit(selection.active.row, selection.active.column, event.key);
+          beginEdit(selection.active.row, selection.active.column, event.key, 'type');
         }
         break;
       }
@@ -784,19 +1038,44 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     if (event.key === 'Enter') {
       event.preventDefault();
       commitEdit(event.shiftKey ? 'up' : 'down');
+    } else if (
+      (event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight') &&
+      editOrigin === 'type' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      // An edit started by typing commits on an arrow key and moves
+      // focus out of the cell in that direction. An F2 (or
+      // double-click) edit keeps the arrows: they move the caret
+      // inside the editing area and the cell stays in edit mode.
+      event.preventDefault();
+      const direction =
+        event.key === 'ArrowUp' ? 'up' : event.key === 'ArrowDown' ? 'down' : event.key === 'ArrowLeft' ? 'left' : 'right';
+      const next = moveActive(
+        { anchor: editing, active: editing },
+        direction,
+        { rowCount, columnCount },
+        merged,
+        false,
+      ).active;
+      commitEdit(next);
     } else if (event.key === 'Tab') {
       // Ctrl+Tab cycles tabs: let it reach the app handler.
       if (event.ctrlKey || event.metaKey) return;
-      const last = editing.row === rowCount - 1 && editing.column === columnCount - 1;
       const first = editing.row === 0 && editing.column === 0;
       // At the edges Tab leaves the editor and the blur commits the edit —
-      // except forward Tab from the very last cell, which grows a column:
-      // commitEdit grows when the target is past the last column.
+      // except forward Tab from the last column, which grows a column:
+      // commitEdit grows when the target is past the last column, and
+      // announces the size limit when the sheet cannot grow further.
       if (event.shiftKey && first) return;
-      if (!event.shiftKey && last && !canGrowColumn) return;
       event.preventDefault();
       commitEdit(
-        !event.shiftKey && last
+        !event.shiftKey && editing.column === columnCount - 1
           ? { row: editing.row, column: columnCount }
           : tabTarget(editing.row, editing.column, !event.shiftKey),
       );

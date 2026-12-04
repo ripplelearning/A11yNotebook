@@ -361,6 +361,21 @@ export interface UpdaterBridge {
   onStatus: (callback: (status: UpdaterStatus) => void) => () => void;
 }
 
+/**
+ * System clipboard access through the main process. The renderer's
+ * own clipboard API is denied by the main-process permission handler
+ * (only audio-only microphone capture is granted), so spreadsheet
+ * copy and paste reach the real system clipboard through here
+ * instead — pasting into Excel or another app, and pasting from one,
+ * both work.
+ */
+export interface ClipboardBridge {
+  /** Plain text currently on the system clipboard; '' when it holds no text. */
+  readText: () => Promise<string>;
+  /** Replace the system clipboard's text. */
+  writeText: (text: string) => Promise<void>;
+}
+
 /** Everything the preload script exposes on `window.a11yNotebook`. */
 export interface NotebookBridge {
   /** Suspend native menu shortcuts while a shortcut field captures keyboard input. */
@@ -368,6 +383,7 @@ export interface NotebookBridge {
   setZoomFactor?(factor: number): void;
   updater: UpdaterBridge;
   vault: VaultBridge;
+  clipboard?: ClipboardBridge;
   getPdfReadingPreferences?(): Promise<PdfReadingPreferences>;
   setPdfReadingPreferences?(preferences: PdfReadingPreferences): Promise<PdfReadingPreferences>;
   onPdfReadingPreferencesChanged?(callback: (preferences: PdfReadingPreferences) => void): () => void;
