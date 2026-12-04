@@ -243,14 +243,15 @@ test('Ctrl+Z after a copy paste removes the duplicate', async () => {
 
 /**
  * Read the system clipboard back through the main process and return the
- * file payload the app wrote there. The platform format is FileNameW on
+ * file payload the app wrote there, or undefined when the clipboard
+ * carries no file payload yet. The platform format is FileNameW on
  * Windows, NSFilenamesPboardType on macOS, and text/uri-list on Linux;
  * the read side surfaces raw platform formats under the osclipboard
  * form, so the match is on the format name inside the type string
  * rather than on the exact type. FileNameW is UTF-16LE; the plist and
  * uri-list are UTF-8 text.
  */
-async function readSystemClipboardFiles(app: ElectronApplication): Promise<string> {
+async function readSystemClipboardFiles(app: ElectronApplication): Promise<string | undefined> {
   const formats = await app.evaluate(async ({ clipboard }) => {
     const found: Record<string, string> = {};
     const items = await clipboard.read();
@@ -270,9 +271,7 @@ async function readSystemClipboardFiles(app: ElectronApplication): Promise<strin
       : process.platform === 'darwin'
         ? 'NSFilenamesPboardType'
         : 'text/uri-list';
-  const entry = Object.entries(formats).find(([type]) => type.includes(wanted));
-  expect(entry, `system clipboard should carry ${wanted}; got: ${Object.keys(formats).join(', ')}`).toBeDefined();
-  return entry![1];
+  return Object.entries(formats).find(([type]) => type.includes(wanted))?.[1];
 }
 
 test('copying and cutting a note places the file on the system clipboard', async () => {
@@ -283,14 +282,23 @@ test('copying and cutting a note places the file on the system clipboard', async
     await focusCell(page, 'Idea.md');
     await pressShortcut(page, 'Control+C');
     await expect(statusLine(page)).toContainText('Copied Idea.md. Paste into a notebook to duplicate it.');
-    const copied = await readSystemClipboardFiles(app);
+    // The copy writes the system clipboard through a fire-and-forget
+    // IPC call, so the payload lands after the announcement: poll until
+    // it is there instead of reading once and racing the write.
+    await expect
+      .poll(async () => (await readSystemClipboardFiles(app)) ?? '', { timeout: 30000 })
+      .toContain('Idea.md');
+    const copied = (await readSystemClipboardFiles(app)) ?? '';
     expect(copied).toContain('Research');
     expect(copied).toContain('Idea.md');
 
     await focusCell(page, 'Report.txt');
     await pressShortcut(page, 'Control+X');
     await expect(statusLine(page)).toContainText('Cut Report.txt. Paste into a notebook to move it.');
-    const cut = await readSystemClipboardFiles(app);
+    await expect
+      .poll(async () => (await readSystemClipboardFiles(app)) ?? '', { timeout: 30000 })
+      .toContain('Report.txt');
+    const cut = (await readSystemClipboardFiles(app)) ?? '';
     expect(cut).toContain('Research');
     expect(cut).toContain('Report.txt');
     expect(cut).not.toContain('Idea.md');
