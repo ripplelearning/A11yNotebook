@@ -146,26 +146,28 @@ test('a sub-section pasted into another notebook nests one level deeper and stil
     await expect(statusLine(page)).toContainText('Copied Archive as Archive copy into Research.');
 
     // Copy the sub-section itself and paste it into Target: it stays a
-    // sub-section there, one level deeper, with its contents intact.
+    // sub-section there, one level deeper, with its contents intact. A
+    // copy always gains " copy" (nonCollidingCopyName), so the pasted
+    // sub-section is "Archive copy copy".
     await focusCell(page, 'Archive copy');
     await pressShortcut(page, 'Control+C');
     await expect(statusLine(page)).toContainText('Copied Archive copy. Paste into a notebook to duplicate it.');
     await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Target' }).count());
     await openNotebook(page, 'Target');
     await pasteIntoOpenNotebook(page);
-    await expect(statusLine(page)).toContainText('Copied Archive copy as Archive copy into Target.');
-    expect(existsSync(path.join(paths.libraryDir, 'Target', 'Archive copy', 'Archived.md'))).toBe(true);
-    await expect(subSectionRow(page, 'Archive copy')).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Copied Archive copy as Archive copy copy into Target.');
+    expect(existsSync(path.join(paths.libraryDir, 'Target', 'Archive copy copy', 'Archived.md'))).toBe(true);
+    await expect(subSectionRow(page, 'Archive copy copy')).toBeVisible({ timeout: 30000 });
 
-    await focusCell(page, 'Archive copy');
+    await focusCell(page, 'Archive copy copy');
     await page.keyboard.press('Enter');
-    await expectRootGrid(page, 'Target/Archive copy');
+    await expectRootGrid(page, 'Target/Archive copy copy');
     await expect(page.getByRole('gridcell', { name: 'Archived.md', exact: true })).toBeVisible();
 
     await page.keyboard.press('Alt+ArrowLeft');
     await expectRootGrid(page, 'Target');
-    await expect(page.getByRole('gridcell', { name: 'Archive copy', exact: true })).toBeFocused();
-    await expect(statusLine(page)).toContainText('Closed Archive copy, back in Target.');
+    await expect(page.getByRole('gridcell', { name: 'Archive copy copy', exact: true })).toBeFocused();
+    await expect(statusLine(page)).toContainText('Closed Archive copy copy, back in Target.');
   } finally {
     await closeApp(app, paths);
   }

@@ -264,7 +264,11 @@ export async function copyFileToClipboard(app: ElectronApplication, filePath: st
  * holds the wrong notebook's files, not the notebook list.
  */
 export async function openNotebook(page: Page, name: string, notebookPath: string = name): Promise<void> {
-  const row = page.getByRole('row', { name: new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+notebook`) });
+  // A nested notebook shows Type "Sub-section" in the Notes & Files grid
+  // and "Notebook" in the Notebooks grid, so the row matches either.
+  const row = page.getByRole('row', {
+    name: new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(notebook|Sub-section)`),
+  });
   const items = page.getByText(`Items in ${notebookPath}`, { exact: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     await expect(row).toBeVisible({ timeout: 30000 });
