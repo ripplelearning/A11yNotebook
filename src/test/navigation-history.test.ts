@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canGoBack,
   canGoForward,
+  closeSubSectionLocation,
   currentLocation,
   emptyNavigationHistory,
   goBack,
@@ -79,5 +80,48 @@ describe('navigation history', () => {
     for (let i = 0; i < 150; i += 1) state = recordLocation(state, loc(`tab-${i}`));
     expect(state.entries.length).toBeLessThanOrEqual(100);
     expect(currentLocation(state)).toEqual(loc('tab-149'));
+  });
+
+  describe('closeSubSectionLocation', () => {
+    it('steps back when the previous entry is the parent notebook', () => {
+      let state = emptyNavigationHistory();
+      state = recordLocation(state, loc('notebooks'));
+      state = recordLocation(state, loc('notes-files', 'Research'));
+      state = recordLocation(state, loc('notes-files', 'Research/Archive copy'));
+      const closed = closeSubSectionLocation(state, 'Research/Archive copy', 'Research');
+      expect(currentLocation(closed)).toEqual(loc('notes-files', 'Research'));
+      expect(closed.entries).toHaveLength(3);
+      // A second back goes to wherever the parent was opened from, never
+      // back into the sub-section just closed.
+      expect(goBack(closed).location).toEqual(loc('notebooks'));
+      expect(canGoForward(closed)).toBe(true);
+      expect(goForward(closed).location).toEqual(loc('notes-files', 'Research/Archive copy'));
+    });
+
+    it('retargets the current entry when the parent was not the previous step', () => {
+      let state = emptyNavigationHistory();
+      state = recordLocation(state, loc('tasks'));
+      state = recordLocation(state, loc('notes-files', 'Research/Archive copy'));
+      const closed = closeSubSectionLocation(state, 'Research/Archive copy', 'Research');
+      expect(currentLocation(closed)).toEqual(loc('notes-files', 'Research'));
+      expect(closed.entries).toHaveLength(2);
+      // Recording the applied parent location afterwards is a no-op, so
+      // no duplicate forward step appears.
+      expect(recordLocation(closed, loc('notes-files', 'Research'))).toBe(closed);
+      expect(canGoForward(closed)).toBe(false);
+    });
+
+    it('leaves the stack alone when the current location is not the sub-section grid', () => {
+      let state = emptyNavigationHistory();
+      state = recordLocation(state, loc('notes-files', 'Research'));
+      state = recordLocation(state, loc('Research/Idea.md', 'Research/Archive copy'));
+      expect(closeSubSectionLocation(state, 'Research/Archive copy', 'Research')).toBe(state);
+    });
+
+    it('leaves the stack alone for a top-level notebook with no parent step', () => {
+      let state = emptyNavigationHistory();
+      state = recordLocation(state, loc('notes-files', 'Research'));
+      expect(closeSubSectionLocation(state, 'Research', '')).toBe(state);
+    });
   });
 });

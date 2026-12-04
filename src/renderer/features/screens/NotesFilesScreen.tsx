@@ -16,6 +16,16 @@ function flatten(entries: readonly VaultEntry[]): VaultEntry[] {
   return entries.flatMap((entry) => [entry, ...flatten(entry.children ?? [])]);
 }
 
+/**
+ * In the Notes and Files grid every notebook row is a notebook nested
+ * inside the displayed notebook, so its Type is "Sub-section", not
+ * "Notebook": the pasted notebook is a sub-folder of the root notebook,
+ * and the label says so where the user meets it. Notes, files, links,
+ * and spreadsheets keep their own Type.
+ */
+const subSectionTypeLabel = (item: VaultEntry): string | undefined =>
+  item.kind === 'notebook' ? 'Sub-section' : undefined;
+
 export default function NotesFilesScreen({
   entries,
   hasLibrary,
@@ -72,6 +82,7 @@ export default function NotesFilesScreen({
         label="Notes and files"
         items={notesAndFiles}
         columns={['name', 'kind', 'created']}
+        typeLabelOverride={subSectionTypeLabel}
         emptyMessage={
           !hasLibrary
             ? 'Open a library to view notes and files.'

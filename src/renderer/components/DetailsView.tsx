@@ -47,6 +47,20 @@ export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
   onCopy?: (entry: T) => void;
   /** Paste target is the focused item when there is one; without a focused row the paste goes to the view's current notebook. */
   onPaste?: (entry: T | undefined) => void;
+  /**
+   * Override the Type label for an item; return undefined to use the
+   * default. The Notes and Files grid shows a notebook nested inside
+   * the displayed notebook as "Sub-section".
+   */
+  typeLabelOverride?: (item: T) => string | undefined;
+  /**
+   * Close the sub-section the grid is showing, for Alt+LeftArrow in the
+   * Notes and Files grid. Return true when a sub-section was closed;
+   * returning false lets the key reach the global Back in history
+   * command instead. Without this handler Alt+LeftArrow keeps its
+   * grid meaning (previous column), as in the Notebooks grid.
+   */
+  onCloseSubSection?: () => boolean;
   onContextMenu?: (entry: T, invoker: HTMLElement, pointer?: { x: number; y: number }) => void;
   emptyMessage?: string;
   /** Columns to display; defaults to Name and Type, the notebooks and notes grids. */
@@ -71,9 +85,14 @@ const cellKey = (path: string, column: Column) => `${path}\0${column}`;
  * shows its kind. A captured webpage file shows Type "Webpage". An
  * attachment shows its real file type ("PDF", "Word document") instead of
  * the generic "Attachment". An Alius record shows Type "Alius", with
- * "(broken)" when its original cannot be found. */
-const typeLabel = (item: DetailsViewItem) =>
-  item.kind === 'note' && item.provenance === 'task'
+ * "(broken)" when its original cannot be found. A typeLabelOverride, when
+ * it names a label, wins over all of these. */
+const typeLabel = <T extends DetailsViewItem>(
+  item: T,
+  override?: (item: T) => string | undefined,
+) =>
+  override?.(item) ??
+  (item.kind === 'note' && item.provenance === 'task'
     ? 'Task'
     : item.kind === 'webpage'
       ? 'Webpage'
@@ -83,7 +102,7 @@ const typeLabel = (item: DetailsViewItem) =>
         : 'Alius'
       : item.kind === 'attachment'
         ? attachmentTypeLabel(item.path)
-        : item.kind;
+        : item.kind);
 
 export default function DetailsView<T extends DetailsViewItem>({
   label,
@@ -97,6 +116,8 @@ export default function DetailsView<T extends DetailsViewItem>({
   onCut,
   onCopy,
   onPaste,
+  typeLabelOverride,
+  onCloseSubSection,
   onContextMenu,
   emptyMessage = 'No items to display.',
   columns = DEFAULT_COLUMNS,
@@ -119,7 +140,7 @@ export default function DetailsView<T extends DetailsViewItem>({
           ? item.path
           : column === 'created'
             ? formatCreatedDate(item.createdMs)
-            : typeLabel(item);
+            : typeLabel(item, typeLabelOverride);
     return [...items].sort((left, right) => {
       if (sort.column === 'created') {
         // Dates sort by time, not by their MM/DD/YYYY text: a missing
@@ -136,7 +157,7 @@ export default function DetailsView<T extends DetailsViewItem>({
         left.path.localeCompare(right.path)
       );
     });
-  }, [items, sort]);
+  }, [items, sort, typeLabelOverride]);
 
   const foundIndex = focusedPath ? sortedItems.findIndex((item) => item.path === focusedPath) : -1;
   const activeIndex =
@@ -191,6 +212,16 @@ export default function DetailsView<T extends DetailsViewItem>({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, item: T, index: number) => {
+    // Alt+LeftArrow closes the sub-section the grid is showing, when this
+    // grid has a closer (the Notes and Files grid). A close that reports
+    // false — a top-level notebook has no parent to close into — leaves
+    // the key un-prevented, so it reaches the global Back in history
+    // command. Without a closer, Alt+LeftArrow keeps its plain grid
+    // meaning below (previous column).
+    if (event.altKey && event.key === 'ArrowLeft' && onCloseSubSection) {
+      if (onCloseSubSection()) event.preventDefault();
+      return;
+    }
     const columnIndex = columns.indexOf(focusedColumn);
     switch (event.key) {
       case 'ArrowDown':
@@ -269,6 +300,13 @@ export default function DetailsView<T extends DetailsViewItem>({
   };
 
   const handleHeaderKeyDown = (event: KeyboardEvent<HTMLDivElement>, column: Column) => {
+    // Alt+LeftArrow on a column header closes the sub-section too, like
+    // on a body cell; a refused close still falls through to Back in
+    // history rather than moving to the previous header.
+    if (event.altKey && event.key === 'ArrowLeft' && onCloseSubSection) {
+      if (onCloseSubSection()) event.preventDefault();
+      return;
+    }
     const columnIndex = columns.indexOf(column);
     switch (event.key) {
       case 'ArrowLeft':
@@ -430,7 +468,7 @@ export default function DetailsView<T extends DetailsViewItem>({
                     ? item.path
                     : column === 'created'
                       ? formatCreatedDate(item.createdMs)
-                      : typeLabel(item)}
+                      : typeLabel(item, typeLabelOverride)}
               </div>
             ))}
           </div>

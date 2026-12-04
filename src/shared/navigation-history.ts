@@ -96,3 +96,37 @@ export function goForward(state: NavigationHistoryState): {
   const index = state.index + 1;
   return { state: { entries: state.entries, index }, location: state.entries[index] };
 }
+
+/**
+ * Close a sub-section (a notebook nested inside another) from the Notes
+ * and Files grid: the parent notebook becomes the current location.
+ * Closing is a step back, never a new forward step, so a second
+ * Alt+LeftArrow keeps going back instead of re-entering the sub-section
+ * just closed:
+ * - when the previous entry already is the parent notebook, step back
+ *   to it (no duplicate consecutive entries);
+ * - otherwise retarget the current entry in place to the parent, so
+ *   recording the applied location afterwards is a no-op;
+ * - when the current entry is not the sub-section at all (the grid is
+ *   showing in the navigation pane under an open document), leave the
+ *   stack alone — the navigation itself records the parent as a new
+ *   step, which is the honest record of that jump.
+ * Returns the state to store, or the input state unchanged when the
+ * current location is not the sub-section in the Notes and Files grid.
+ */
+export function closeSubSectionLocation(
+  state: NavigationHistoryState,
+  childNotebook: string,
+  parentNotebook: string,
+): NavigationHistoryState {
+  // A top-level notebook has no parent notebook to close into.
+  if (!parentNotebook) return state;
+  const parent: NavigationLocation = { tab: 'notes-files', notebookPath: parentNotebook };
+  const current = currentLocation(state);
+  if (!current || current.tab !== 'notes-files' || current.notebookPath !== childNotebook) return state;
+  const previous = state.index > 0 ? state.entries[state.index - 1] : undefined;
+  if (previous && sameLocation(previous, parent)) return goBack(state).state;
+  const entries = [...state.entries];
+  entries[state.index] = parent;
+  return { entries, index: state.index };
+}
