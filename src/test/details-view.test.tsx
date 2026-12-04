@@ -177,6 +177,53 @@ describe('accessible details view', () => {
     expect(reportType).toHaveFocus();
   });
 
+  it('closes the sub-section on Alt+LeftArrow instead of moving to the previous column', () => {
+    const onCloseSubSection = vi.fn(() => true);
+    renderDetails({ onCloseSubSection });
+    const betaType = within(screen.getByRole('row', { name: /Beta\.md/ })).getByRole('gridcell', { name: 'note' });
+
+    betaType.focus();
+    // preventDefault means the key was consumed by the closer.
+    expect(fireEvent.keyDown(betaType, { key: 'ArrowLeft', altKey: true })).toBe(false);
+    expect(onCloseSubSection).toHaveBeenCalledTimes(1);
+    expect(betaType).toHaveFocus();
+  });
+
+  it('closes the sub-section on Alt+LeftArrow from a column header', () => {
+    const onCloseSubSection = vi.fn(() => true);
+    renderDetails({ onCloseSubSection });
+    const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    const type = within(grid).getByRole('columnheader', { name: 'Type' });
+
+    type.focus();
+    expect(fireEvent.keyDown(type, { key: 'ArrowLeft', altKey: true })).toBe(false);
+    expect(onCloseSubSection).toHaveBeenCalledTimes(1);
+    expect(type).toHaveFocus();
+  });
+
+  it('leaves Alt+LeftArrow for Back in history when the closer reports no sub-section to close', () => {
+    const onCloseSubSection = vi.fn(() => false);
+    renderDetails({ onCloseSubSection });
+    const betaType = within(screen.getByRole('row', { name: /Beta\.md/ })).getByRole('gridcell', { name: 'note' });
+
+    betaType.focus();
+    // Not prevented: the key bubbles to the global Back in history command.
+    expect(fireEvent.keyDown(betaType, { key: 'ArrowLeft', altKey: true })).toBe(true);
+    expect(onCloseSubSection).toHaveBeenCalledTimes(1);
+    expect(betaType).toHaveFocus();
+  });
+
+  it('moves to the previous column on Alt+LeftArrow without a sub-section closer', () => {
+    renderDetails();
+    const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    const beta = within(grid).getByRole('gridcell', { name: 'Beta.md' });
+    const betaType = within(screen.getByRole('row', { name: /Beta\.md/ })).getByRole('gridcell', { name: 'note' });
+
+    betaType.focus();
+    fireEvent.keyDown(betaType, { key: 'ArrowLeft', altKey: true });
+    expect(beta).toHaveFocus();
+  });
+
   it('jumps to the next item whose name starts with a typed letter, wrapping and cycling', () => {
     renderDetails();
     const grid = screen.getByRole('grid', { name: 'Notebook items' });
@@ -603,6 +650,47 @@ describe('accessible details view', () => {
     expect(screen.getByRole('gridcell', { name: 'Guide.md' })).toBeInTheDocument();
     expect(screen.queryByRole('gridcell', { name: 'Old.md' })).not.toBeInTheDocument();
     expect(screen.queryByRole('gridcell', { name: 'Interview Instructions' })).not.toBeInTheDocument();
+  });
+
+  it('labels a pasted notebook "Sub-section" in the root notebook grid, never "Notebook"', () => {
+    // A notebook pasted into another lands as a nested notebook folder
+    // on disk; the root grid lists it as a sub-folder of the root
+    // notebook with Type "Sub-section", while the root note keeps its
+    // own Type and the sub-section's notes stay hidden until it opens.
+    const entries: VaultEntry[] = [
+      {
+        name: 'Research',
+        path: 'Research',
+        kind: 'notebook',
+        children: [
+          { name: 'Idea.md', path: 'Research/Idea.md', kind: 'note' },
+          {
+            name: 'Archive copy',
+            path: 'Research/Archive copy',
+            kind: 'notebook',
+            children: [{ name: 'Archived.md', path: 'Research/Archive copy/Archived.md', kind: 'note' }],
+          },
+        ],
+      },
+    ];
+    const screenProps = {
+      entries,
+      hasLibrary: true,
+      selectedPath: null,
+      onSelect: vi.fn(),
+      onOpen: vi.fn(),
+    };
+    render(<NotesFilesScreen {...screenProps} notebookPath="Research" />);
+    const grid = screen.getByRole('grid', { name: 'Notes and files' });
+    expect(within(grid).getByRole('gridcell', { name: 'Sub-section' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: 'note' })).toBeInTheDocument();
+    expect(screen.queryByRole('gridcell', { name: 'Archived.md' })).not.toBeInTheDocument();
+    // The Notebooks view has no displayed parent, so the same nested
+    // notebook still reads "Notebook" there.
+    render(<NotebooksScreen entries={entries} hasLibrary selectedPath={null} onSelect={vi.fn()} onOpen={vi.fn()} />);
+    const notebooksGrid = screen.getByRole('grid', { name: 'Notebooks' });
+    expect(within(notebooksGrid).getByRole('gridcell', { name: 'Archive copy' })).toBeInTheDocument();
+    expect(within(notebooksGrid).queryByRole('gridcell', { name: 'Sub-section' })).not.toBeInTheDocument();
   });
 
   it('moves focus into the notebooks grid when opening a library', async () => {

@@ -24,6 +24,7 @@ import {
   type MenuContext,
 } from '../shared/command-registry';
 import {
+  closeSubSectionLocation,
   emptyNavigationHistory,
   goBack as historyGoBack,
   goForward as historyGoForward,
@@ -1365,6 +1366,34 @@ export default function App() {
     }
     navigationHistoryRef.current = state;
     applyHistoryLocation(location);
+  };
+
+  /**
+   * Close the sub-section the Notes and Files grid is showing
+   * (Alt+LeftArrow): return to the parent notebook's grid with the
+   * sub-section row focused. A top-level notebook has no parent to
+   * close into, so this reports false and the key falls through to
+   * Back in history. The history entry is closed like a step back
+   * (see closeSubSectionLocation), so a second Alt+LeftArrow keeps
+   * going back instead of re-entering the sub-section just closed.
+   * The announcement goes through the existing status live region,
+   * the same path other grid actions use.
+   */
+  const closeSubSection = (): boolean => {
+    const child = selectedNotebookPath;
+    if (!child || !vault) return false;
+    const parent = parentPath(child);
+    if (!parent) return false;
+    const parentEntry = findEntry(vault.entries, parent);
+    if (!parentEntry || parentEntry.kind !== 'notebook') return false;
+    const childEntry = findEntry(vault.entries, child);
+    navigationHistoryRef.current = closeSubSectionLocation(navigationHistoryRef.current, child, parent);
+    setSelectedNotebookPath(parent);
+    setSelectedTab('notes-files');
+    setTreeSelection(child);
+    setPendingGridFocusPath(child);
+    setStatusMessage(`Closed ${childEntry?.name ?? baseName(child)}, back in ${parentEntry.name}.`);
+    return true;
   };
 
   // Record browsing locations for Alt+ArrowLeft / Alt+ArrowRight. A
@@ -2757,6 +2786,18 @@ export default function App() {
   const selectEntry = (entry: VaultEntry) => {
     setTreeSelection(entry.path);
     if (entry.kind === 'notebook') setSelectedNotebookPath(entry.path);
+  };
+
+  /**
+   * Selecting a row in the Notes and Files grid only marks the tree
+   * selection: arrowing onto a sub-section row must NOT enter it — that
+   * was the 1.9.33 retest trap, where the grid swapped to the pasted
+   * notebook with no way back. A sub-section opens only on Enter,
+   * through openDetailsEntry. The Notebooks view keeps selectEntry,
+   * where picking a notebook is the point.
+   */
+  const selectNotesGridEntry = (entry: VaultEntry) => {
+    setTreeSelection(entry.path);
   };
 
   /** Open a standalone link in the default browser (never inside a note). */
@@ -9475,8 +9516,9 @@ export default function App() {
               notebookPath={selectedNotebookPath}
               creationDisabled={securityLocked || switchingVault || !!relocatingPath}
               selectedPath={treeSelection}
-              onSelect={selectEntry}
+              onSelect={selectNotesGridEntry}
               onOpen={openDetailsEntry}
+              onCloseSubSection={closeSubSection}
               onRename={(entry) => renameEntry(entry.path)}
               onDelete={(entry) => void deleteEntry(entry.path)}
               onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
@@ -9645,8 +9687,9 @@ export default function App() {
                 notebookPath={selectedNotebookPath}
                 creationDisabled={securityLocked || switchingVault || !!relocatingPath}
                 selectedPath={treeSelection}
-                onSelect={selectEntry}
+                onSelect={selectNotesGridEntry}
                 onOpen={openDetailsEntry}
+                onCloseSubSection={closeSubSection}
                 onRename={(entry) => renameEntry(entry.path)}
                 onDelete={(entry) => void deleteEntry(entry.path)}
                 onDeletePermanent={(entry) => void deleteEntryPermanently(entry.path)}
