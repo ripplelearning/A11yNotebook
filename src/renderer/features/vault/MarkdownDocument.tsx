@@ -2,11 +2,13 @@
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEventHandler, type KeyboardEventHandler, type RefObject } from 'react';
 import type { VaultLink } from '../../../shared/types';
 import type { VaultTask } from '../../../shared/types';
 import { attachmentPathFromUrl, imageUrl } from '../../../shared/attachments';
+import { applyAutoCapitalization } from '../../../shared/auto-capitalization';
 import { extractPastedImageDescription } from '../../../shared/paste-content';
+import { findTypingIssues, maskMarkdownCode, type SpellingIssue } from '../../../shared/spelling';
 import {
   isTemplateNotePath,
   KNOWN_TEMPLATE_PLACEHOLDERS,
@@ -16,6 +18,7 @@ import {
 import { knownPlaceholderValues, type TemplateContext } from '../../../shared/templates';
 import PlainTextDocument from './PlainTextDocument';
 import RichTextEditor from './RichTextEditor';
+import TypingOverlay from './typing-overlay';
 import { expandMathSpans, htmlToMarkdown, markdownImageReference, markdownToHtml } from './format-conversion';
 import { sanitizeNoteHtml } from './sanitize-html';
 import { continueMarkdownList } from './smart-formatting';
@@ -464,6 +467,12 @@ interface MarkdownDocumentProps {
   onTemplateFieldChange?: (index: number, value: string) => void;
   /** Status announcements for automatic edits, such as list continuation. */
   announce?: (message: string) => void;
+  /** Capitalize sentence starts and a lone "i" while typing. On by default. */
+  autoCapitalization?: boolean;
+  /** Underline spelling and grammar issues while typing. On by default. */
+  autoSpellCheckWhileTyping?: boolean;
+  /** Words the user added to the custom dictionary; never flagged. */
+  customDictionary?: string[];
   /**
    * Store a picture pasted into a note beside the note and return its
    * inline reference; wired for HTML and Markdown notes alike. In a
@@ -498,10 +507,135 @@ export default function MarkdownDocument({
   templateFieldValues = [],
   onTemplateFieldChange,
   announce,
+  autoCapitalization,
+  autoSpellCheckWhileTyping,
+  customDictionary,
   onPasteImage,
   hideModeToggle = false,
 }: MarkdownDocumentProps) {
   const [richText, setRichText] = useState(false);
+  const autoCapitalizationEnabled = autoCapitalization !== false;
+  const typingCheckEnabled = autoSpellCheckWhileTyping !== false;
+  // A native textarea cannot underline part of its text, so the
+  // while-typing check draws its underlines in a mirror behind a
+  // transparent textarea. HTML source is excluded: its tags are not
+  // prose, and flagging them would be noise.
+  const typingOverlayEnabled =
+    typingCheckEnabled && (format === 'markdown' || format === 'text');
+  const [typingIssues, setTypingIssues] = useState<SpellingIssue[]>([]);
+  const [typingSelection, setTypingSelection] = useState<{ start: number; end: number } | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  // A caret position an auto-capitalization is waiting to restore. The
+  // restore runs in a layout effect, synchronously after the parent's
+  // re-render: a setTimeout restore races with the next keystroke, and
+  // a stale restore puts the following letter before the capitalized
+  // one.
+  const pendingCaretRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (pendingCaretRef.current === null) return;
+    const caret = pendingCaretRef.current;
+    pendingCaretRef.current = null;
+    const area = editorRef?.current ?? null;
+    if (area && document.contains(area)) area.setSelectionRange(caret, caret);
+  });
+
+  useEffect(() => {
+    if (!typingOverlayEnabled) {
+      setTypingIssues([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void findTypingIssues(content, customDictionary ?? [], format === 'markdown').then((found) => {
+        if (!cancelled) setTypingIssues(found);
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [content, typingOverlayEnabled, format, customDictionary]);
+
+  /**
+   * Typed text in a source textarea: apply smart capitalization to the
+   * word at the caret, announce the capitalized letter, and keep the
+   * caret where it was. HTML source is left alone — a capital letter
+   * inside a tag would corrupt the markup.
+   */
+  const handleSourceTyping = (area: HTMLTextAreaElement, value: string) => {
+    if (!autoCapitalizationEnabled || format === 'html') {
+      onChange(value);
+      return;
+    }
+    const caret = area.selectionStart ?? value.length;
+    const fixed = applyAutoCapitalization(
+      value,
+      caret,
+      format === 'markdown' ? maskMarkdownCode(value) : undefined,
+    );
+    if (!fixed) {
+      onChange(value);
+      return;
+    }
+    onChange(fixed.value);
+    announce?.(fixed.capitalizedLetter);
+    // The parent re-renders the controlled textarea with the new value;
+    // the layout effect above restores the caret after that render
+    // lands. The replacement is the same length, so the position is
+    // unchanged.
+    pendingCaretRef.current = fixed.caret;
+  };
+
+  const syncMirrorScroll = (area: HTMLTextAreaElement) => {
+    const mirror = mirrorRef.current;
+    if (!mirror) return;
+    mirror.scrollTop = area.scrollTop;
+    mirror.scrollLeft = area.scrollLeft;
+  };
+
+  const trackTypingSelection = (area: HTMLTextAreaElement) => {
+    const start = area.selectionStart ?? 0;
+    const end = area.selectionEnd ?? start;
+    setTypingSelection(start === end ? null : { start, end });
+  };
+
+  const renderSourceTextarea = (
+    ariaLabel: string,
+    onTyping: (area: HTMLTextAreaElement, rawValue: string) => void,
+    extra?: {
+      onPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
+      onKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
+    },
+  ) => {
+    const textarea = (
+      <textarea
+        ref={editorRef}
+        disabled={disabled}
+        data-context="editor-selection"
+        data-path={notePath}
+        aria-label={ariaLabel}
+        className={typingOverlayEnabled ? 'markdown-editor typing-overlay-textarea' : 'markdown-editor'}
+        spellCheck={false}
+        value={content}
+        onChange={(event) => {
+          setTypingSelection(null);
+          onTyping(event.currentTarget, event.target.value);
+        }}
+        onScroll={(event) => syncMirrorScroll(event.currentTarget)}
+        onSelect={(event) => trackTypingSelection(event.currentTarget)}
+        onPaste={extra?.onPaste}
+        onKeyDown={extra?.onKeyDown}
+      />
+    );
+    if (!typingOverlayEnabled) return textarea;
+    return (
+      <div className="typing-overlay-wrap">
+        <TypingOverlay mirrorRef={mirrorRef} text={content} issues={typingIssues} selection={typingSelection} />
+        {textarea}
+      </div>
+    );
+  };
   // Template field inputs live inside dangerouslySetInnerHTML, so
   // React's synthetic onChange never fires for them (its value tracker
   // only knows elements React created). A native 'input' listener on
@@ -532,16 +666,7 @@ export default function MarkdownDocument({
     return (
       <label className="editor-label">
         Plain text source
-        <textarea
-          ref={editorRef}
-          disabled={disabled}
-          data-context="editor-selection"
-          data-path={notePath}
-          aria-label="Plain text source"
-          className="markdown-editor"
-          value={content}
-          onChange={(event) => onChange(event.target.value)}
-        />
+        {renderSourceTextarea('Plain text source', (area, rawValue) => handleSourceTyping(area, rawValue))}
       </label>
     );
   }
@@ -574,22 +699,23 @@ export default function MarkdownDocument({
             onChange={(value) =>
               onChange(format === 'html' ? sanitizeNoteHtml(value, notePath) : htmlToMarkdown(value, notePath))
             }
+            autoCapitalization={autoCapitalization}
+            autoSpellCheckWhileTyping={autoSpellCheckWhileTyping}
+            customDictionary={customDictionary}
+            announce={announce}
           />
         ) : (
           <label className="editor-label">
             {format === 'html' ? 'HTML source' : 'Markdown source'}
-            <textarea
-              ref={editorRef}
-              disabled={disabled}
-              data-context="editor-selection"
-              data-path={notePath}
-              aria-label={format === 'html' ? 'HTML source' : 'Markdown source'}
-              className="markdown-editor"
-              value={content}
-              onChange={(event) =>
-                onChange(format === 'html' ? sanitizeNoteHtml(event.target.value, notePath) : event.target.value)
-              }
-              onPaste={async (event) => {
+            {renderSourceTextarea(
+              format === 'html' ? 'HTML source' : 'Markdown source',
+              (area, rawValue) =>
+                handleSourceTyping(
+                  area,
+                  format === 'html' ? sanitizeNoteHtml(rawValue, notePath) : rawValue,
+                ),
+              {
+                onPaste: async (event) => {
                 // A picture pasted into Markdown or HTML source has no
                 // editor to catch it: store it beside the note and insert
                 // the inline reference at the caret, keeping the
@@ -638,8 +764,8 @@ export default function MarkdownDocument({
                 window.setTimeout(() => {
                   if (document.contains(area)) area.setSelectionRange(caret, caret);
                 }, 0);
-              }}
-              onKeyDown={(event) => {
+                },
+                onKeyDown: (event) => {
                 if (
                   format !== 'markdown' ||
                   event.key !== 'Enter' ||
@@ -660,8 +786,9 @@ export default function MarkdownDocument({
                 window.setTimeout(() => {
                   if (document.contains(area)) area.setSelectionRange(continued.caret, continued.caret);
                 }, 0);
-              }}
-            />
+                },
+              },
+            )}
           </label>
         )}
       </>

@@ -264,6 +264,32 @@ export default function SettingsDialog({
           />
         </label>
         <p>Words added from the spelling check appear here. Words listed here are never flagged.</p>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.autoCapitalization ?? true}
+            onChange={(event) => setDraft({ ...draft, autoCapitalization: event.target.checked })}
+          />
+          Auto-capitalization while typing
+        </label>
+        <p>
+          Capitalize the first letter of a new sentence and a lone “i” as you type, and announce the
+          capitalized letter. How the letter sounds depends on your screen reader’s setting for
+          indicating capital letters.
+        </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.autoSpellCheckWhileTyping ?? true}
+            onChange={(event) => setDraft({ ...draft, autoSpellCheckWhileTyping: event.target.checked })}
+          />
+          Auto-spell-check while typing
+        </label>
+        <p>
+          Underline misspelled words and grammar issues with a squiggly line while you type. Screen
+          readers report them using their own spelling and grammar settings. The check runs on your
+          device; nothing is sent anywhere.
+        </p>
         <h3>Appearance and interface</h3>
         <label>
           Theme

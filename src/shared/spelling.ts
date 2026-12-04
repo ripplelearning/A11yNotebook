@@ -272,6 +272,42 @@ export async function findIssues(
   return [...issues, ...grammar].sort((a, b) => a.start - b.start);
 }
 
+/**
+ * The while-typing check: the same issues as findIssues, but without
+ * suggestions. Generating suggestions is the slow part (every
+ * single-edit variant of every misspelled word), and an underline does
+ * not need them — the Spelling dialog still offers them on demand.
+ * Fast enough to run debounced over a whole note after each pause.
+ */
+export async function findTypingIssues(
+  text: string,
+  customWords: Iterable<string> = [],
+  maskCode = false,
+): Promise<SpellingIssue[]> {
+  const spell = await loadSpellChecker();
+  const custom = new Set([...customWords].map((word) => word.toLowerCase()));
+  const searchable = maskCode ? maskMarkdownCode(text) : text;
+  const tokens = tokenize(searchable);
+  const grammar = grammarIssues(text, tokens);
+  const grammarRanges = new Set(grammar.map((issue) => `${issue.start}:${issue.end}`));
+  const issues: SpellingIssue[] = [];
+  for (const token of tokens) {
+    if (isAcronym(token.text)) continue;
+    if (custom.has(token.text.toLowerCase())) continue;
+    if (grammarRanges.has(`${token.start}:${token.end}`)) continue;
+    if (!spell.correct(token.text)) {
+      issues.push({
+        type: 'spelling',
+        start: token.start,
+        end: token.end,
+        text: token.text,
+        suggestions: [],
+      });
+    }
+  }
+  return [...issues, ...grammar].sort((a, b) => a.start - b.start);
+}
+
 /** The sentence containing an offset, for context display. */
 export function sentenceAround(text: string, start: number, end: number): string {
   const before = text.slice(0, start);

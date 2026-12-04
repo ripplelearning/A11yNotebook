@@ -95,6 +95,28 @@ describe('settings and shortcut validation', () => {
       'Invalid settings values.',
     );
   });
+  it('defaults smart typing on and persists them when off', () => {
+    expect(DEFAULT_SETTINGS.autoCapitalization).toBe(true);
+    expect(DEFAULT_SETTINGS.autoSpellCheckWhileTyping).toBe(true);
+    const validated = validateSettings({ autosaveDelay: 900, theme: 'dark', fontSize: 16, shortcuts: {} });
+    expect(validated.autoCapitalization).toBe(true);
+    expect(validated.autoSpellCheckWhileTyping).toBe(true);
+    const disabled = validateSettings({
+      ...DEFAULT_SETTINGS,
+      autoCapitalization: false,
+      autoSpellCheckWhileTyping: false,
+    });
+    expect(disabled.autoCapitalization).toBe(false);
+    expect(disabled.autoSpellCheckWhileTyping).toBe(false);
+  });
+  it.each([null, 0, 1, 'true', {}, []])('rejects non-boolean smart typing preference %j', (value) => {
+    expect(() => validateSettings({ ...DEFAULT_SETTINGS, autoCapitalization: value })).toThrow(
+      'Invalid settings values.',
+    );
+    expect(() => validateSettings({ ...DEFAULT_SETTINGS, autoSpellCheckWhileTyping: value })).toThrow(
+      'Invalid settings values.',
+    );
+  });
   it('defaults interaction settings off and persists them when on', () => {
     expect(DEFAULT_SETTINGS.immersiveFocusMode).toBe(false);
     expect(DEFAULT_SETTINGS.autoFocusGridsOnViewSwitch).toBe(false);

@@ -455,6 +455,24 @@ spelling check live in the custom dictionary, which you can edit in
 grammar, and thesaurus work runs on your device; nothing is sent
 anywhere.
 
+**While you type.** Two settings in **Settings → General editing and
+autosave** are on by default. **Auto-capitalization while typing**
+capitalizes the first letter of a new sentence and a lone "i" as you
+type, and announces the capitalized letter. How the letter sounds
+depends on your screen reader's setting for indicating capital
+letters: the app announces the letter, and a screen reader set to
+indicate capitals by pitch speaks it higher. The app cannot set the
+pitch itself. Auto-capitalization does not change abbreviations such
+as "e.g." or "Mr.", and it does not run inside code or in HTML source.
+**Auto-spell-check while typing** underlines misspelled words and
+grammar issues with a squiggly line as you type, in both plain source
+and rich text. In rich text, screen readers report the underlined
+words using their own spelling and grammar settings. In plain source
+(a text box), a screen reader cannot report individual underlined
+words, so use **Tools → Spelling and Grammar Check** (F7) to review
+the issues in a note. Turn either setting off to disable that feature
+completely.
+
 ### Search
 
 Choose **Search** in the header, or press Alt+Q, to open the search
