@@ -80,20 +80,19 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.33 re-ships 1.9.31's fixes
-    // (1.9.31's and 1.9.32's release builds both failed before publishing,
-    // so no 1.9.31 or 1.9.32 build ever reached users).
-    await expect(whatsNew.getByText(/Dictation asks which microphone/)).toBeVisible();
-    await expect(whatsNew.getByText(/Cut, copy, and paste now work across libraries and drives/)).toBeVisible();
-    await expect(whatsNew.getByText(/Spreadsheet notes now use a generic/)).toBeVisible();
-    await expect(whatsNew.getByText(/Date Created column, to the right of Type/)).toBeVisible();
-    await expect(whatsNew.getByText(/Spreadsheet cells now announce value first/)).toBeVisible();
-    await expect(whatsNew.getByText(/Undo \(Ctrl\+Z\) works in spreadsheets again/)).toBeVisible();
-    await expect(whatsNew.getByText(/Dictation transcribes in the installed app again/)).toBeVisible();
-    await expect(whatsNew.getByText(/Dialog-created tasks no longer create a Tasks notebook/)).toBeVisible();
-    await expect(whatsNew.getByText(/Activating a bookmark from the Bookmarks list/)).toBeVisible();
-    await expect(whatsNew.getByText(/only the current version’s changes/)).toBeVisible();
-    await expect(whatsNew.getByText(/Opening a spreadsheet note with Enter/)).toBeVisible();
+    // Only the running version's entries: 1.9.34 fixes the 1.9.33
+    // retest findings.
+    await expect(whatsNew.getByText(/Dictation transcribes live now/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet keys work like Excel/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet cells now announce exactly/)).toBeVisible();
+    await expect(whatsNew.getByText(/Cut and copy now place the real file/)).toBeVisible();
+    await expect(whatsNew.getByText(/appears as Type "Sub-section"/)).toBeVisible();
+    await expect(whatsNew.getByText(/Cognitive Tools is now Ctrl\+7/)).toBeVisible();
+    await expect(whatsNew.getByText(/typing then an arrow key commits/)).toBeVisible();
+    await expect(whatsNew.getByText(/Calendar announces when opened/)).toBeVisible();
+    await expect(whatsNew.getByText(/Insert Attachment now works from reading mode/)).toBeVisible();
+    await expect(whatsNew.getByText(/attached-PDF "Missing note" error/)).toBeVisible();
+    await expect(whatsNew.getByText(/rendering is hardened/)).toBeVisible();
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
     await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);

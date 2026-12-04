@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.34')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.35')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -93,6 +93,21 @@ describe('release notes by version', () => {
     expect(allItems(sections)).toEqual(allItems(getReleaseNotesForVersion('1.9.31')));
   });
 
+  it("1.9.34 fixes the 1.9.33 retest findings: six new items and five fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.34');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(11);
+    expect(allItems(sections)).toContain(
+      'Dictation transcribes live now: words appear in ~10-second chunks while you dictate, instead of only after stopping. The larger model is now the default, and the language is pinned to English.',
+    );
+    expect(allItems(sections)).toContain(
+      'Spreadsheet cells now announce exactly "[contents], C1" — the extra "C column 4" is gone. The first row and first column containing text become the header row and column, re-assignable from the context menu.',
+    );
+    expect(allItems(sections)).toContain(
+      'A notebook pasted into another now appears as Type "Sub-section" in the root grid; arrowing never enters it on its own — Enter opens it, and Alt+LeftArrow closes it and returns focus to the sub-section.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -112,11 +127,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(87);
+    expect(items).toHaveLength(98);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'Opening a spreadsheet note with Enter now moves keyboard focus to the beginning of the spreadsheet, like any other note type.',
+      'What’s New: the "What Changed" rendering is hardened to show only the current version’s changes.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

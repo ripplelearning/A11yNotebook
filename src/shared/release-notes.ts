@@ -362,6 +362,37 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.34 fixes the 1.9.33 retest findings. Items that revisit 1.9.33
+  // topics are worded as new work on those topics, not repeats: 1.9.33
+  // re-shipped the 1.9.31/1.9.32 fixes verbatim after those tags burned,
+  // which is why its "What Changed" section read as old changes — there
+  // was no rendering defect in 1.9.33.
+  {
+    version: '1.9.34',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Dictation transcribes live now: words appear in ~10-second chunks while you dictate, instead of only after stopping. The larger model is now the default, and the language is pinned to English.',
+          'Spreadsheet keys work like Excel and Google Sheets: Tab in the last column grows a column; Ctrl+Home and Ctrl+End jump to the start and end of the sheet; Delete or Backspace clears the focused cell or range; Ctrl+A selects the whole sheet; Enter in navigation mode moves to the first column of the next row; cut, copy, and paste work inside spreadsheets.',
+          'Spreadsheet cells now announce exactly "[contents], C1" — the extra "C column 4" is gone. The first row and first column containing text become the header row and column, re-assignable from the context menu.',
+          'Cut and copy now place the real file on the system clipboard: it pastes into File Explorer folders and Drive folders, attaches when pasted into an email message, and pasting from Explorer into the app works. Screen readers announce "Copied [item name]", "Cut [item name]", or "Pasted [item name]".',
+          'A notebook pasted into another now appears as Type "Sub-section" in the root grid; arrowing never enters it on its own — Enter opens it, and Alt+LeftArrow closes it and returns focus to the sub-section.',
+          'Cognitive Tools is now Ctrl+7, with Calendar on Ctrl+5 and Reminders on Ctrl+6.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'In spreadsheets, typing then an arrow key commits the edit and moves; with F2 editing, arrow keys move the caret and stay editing; Enter saves and moves down; Tab and Shift+Tab save and move across the row.',
+          'Calendar announces when opened from its shortcut (Ctrl+5).',
+          'Insert Attachment now works from reading mode, not just editing mode.',
+          'The attached-PDF "Missing note" error for filenames with spaces or & is fixed; attaching an image asks for alt text; tags and metadata are editable for all file types.',
+          'What’s New: the "What Changed" rendering is hardened to show only the current version’s changes.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**
