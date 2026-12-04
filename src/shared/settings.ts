@@ -49,6 +49,17 @@ export interface NotebookSettings {
   /** Put keyboard focus in the grid when switching to a grid view. Off by default. */
   autoFocusGridsOnViewSwitch?: boolean;
   /**
+   * Capitalize the first letter of a new sentence and a lone "i" as it
+   * is typed, announcing the capitalized letter. On by default.
+   */
+  autoCapitalization?: boolean;
+  /**
+   * Underline misspelled words and grammar issues with a squiggly line
+   * while typing, using the local spelling and grammar engine. On by
+   * default.
+   */
+  autoSpellCheckWhileTyping?: boolean;
+  /**
    * Transcription model chosen in the first-use dialog ('smaller' =
    * Whisper Base, about 150 MB; 'larger' = Whisper Small, about
    * 500 MB). Undefined until the user chooses; the dialog asks.
@@ -112,6 +123,8 @@ export const DEFAULT_SETTINGS: NotebookSettings = {
   calendarOffline: false,
   immersiveFocusMode: false,
   autoFocusGridsOnViewSwitch: false,
+  autoCapitalization: true,
+  autoSpellCheckWhileTyping: true,
 };
 
 /**
@@ -381,6 +394,10 @@ export function validateSettings(
   const immersiveFocusMode = settings.immersiveFocusMode === undefined ? false : settings.immersiveFocusMode;
   const autoFocusGridsOnViewSwitch =
     settings.autoFocusGridsOnViewSwitch === undefined ? false : settings.autoFocusGridsOnViewSwitch;
+  const autoCapitalization =
+    settings.autoCapitalization === undefined ? true : settings.autoCapitalization;
+  const autoSpellCheckWhileTyping =
+    settings.autoSpellCheckWhileTyping === undefined ? true : settings.autoSpellCheckWhileTyping;
   const transcriptionModel =
     settings.transcriptionModel === undefined ? undefined : settings.transcriptionModel;
   const transcriptionModelsDownloaded =
@@ -436,6 +453,8 @@ export function validateSettings(
     typeof calendarOffline !== 'boolean' ||
     typeof immersiveFocusMode !== 'boolean' ||
     typeof autoFocusGridsOnViewSwitch !== 'boolean' ||
+    typeof autoCapitalization !== 'boolean' ||
+    typeof autoSpellCheckWhileTyping !== 'boolean' ||
     (transcriptionModel !== undefined && transcriptionModel !== 'smaller' && transcriptionModel !== 'larger') ||
     (transcriptionModelsDownloaded !== undefined &&
       (!Array.isArray(transcriptionModelsDownloaded) ||
@@ -511,6 +530,8 @@ export function validateSettings(
     calendarOffline,
     immersiveFocusMode,
     autoFocusGridsOnViewSwitch,
+    autoCapitalization,
+    autoSpellCheckWhileTyping,
     transcriptionModel,
     transcriptionModelsDownloaded,
     microphoneDeviceId,
