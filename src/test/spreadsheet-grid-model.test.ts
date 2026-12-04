@@ -4,12 +4,17 @@ import {
   clampPosition,
   describeCell,
   describeSelection,
+  detectHeaderColumn,
+  detectHeaderRow,
+  headerDescription,
+  headerFlags,
   isCellInSelection,
   moveActive,
   moveBlock,
   movePage,
   moveToEdge,
   normalizeSelection,
+  resolveHeaders,
   resolvePosition,
   selectionCellCount,
   type GridSelection,
@@ -165,5 +170,51 @@ describe('accessible names', () => {
     expect(describeSelection({ anchor: { row: 0, column: 0 }, active: { row: 0, column: 2 } })).toBe(
       'A1 to C1, 1 row by 3 columns',
     );
+  });
+});
+
+describe('header detection', () => {
+  // A sheet like Tristen's: row 1 labels the columns, column A labels
+  // the rows, and the data starts below and beside them.
+  const rows = [
+    [{ text: 'SC ID' }, { text: 'Conformance Level' }, { text: 'Note' }],
+    [{ text: '1.1.1 Non-text Content' }, { text: 'Pass' }, { text: '' }],
+    [{ text: '1.2.1 Audio-only' }, { text: '' }, { text: '' }],
+  ];
+
+  it('detects the first row and column holding any text', () => {
+    expect(detectHeaderRow(rows)).toBe(0);
+    expect(detectHeaderColumn(rows)).toBe(0);
+  });
+
+  it('skips leading empty rows and columns, and whitespace-only cells do not count', () => {
+    const sparse = [
+      [{ text: '' }, { text: '  ' }],
+      [{ text: '' }, { text: 'Head' }],
+      [{ text: 'Side' }, { text: '' }],
+    ];
+    expect(detectHeaderRow(sparse)).toBe(1);
+    expect(detectHeaderColumn(sparse)).toBe(0);
+    expect(detectHeaderRow([])).toBeUndefined();
+    expect(detectHeaderColumn([[{ text: '' }, { text: ' ' }]])).toBeUndefined();
+  });
+
+  it('prefers a re-assigned header row and column, and falls back to automatic when one no longer exists', () => {
+    expect(resolveHeaders(rows, { row: 2, column: 1 })).toEqual({ headerRow: 2, headerColumn: 1 });
+    expect(resolveHeaders(rows, { row: 9, column: 9 })).toEqual({ headerRow: 0, headerColumn: 0 });
+    expect(resolveHeaders(rows, {})).toEqual({ headerRow: 0, headerColumn: 0 });
+    expect(resolveHeaders([], { row: 0, column: 0 })).toEqual({ headerRow: undefined, headerColumn: undefined });
+  });
+
+  it('identifies header-row cells as column headers, header-column cells as row headers, and the corner as both', () => {
+    expect(headerFlags(0, 0, 0, 1)).toEqual({ columnHeader: true, rowHeader: false });
+    expect(headerFlags(0, 0, 1, 0)).toEqual({ columnHeader: false, rowHeader: true });
+    expect(headerFlags(0, 0, 0, 0)).toEqual({ columnHeader: true, rowHeader: true });
+    expect(headerFlags(0, 0, 1, 1)).toEqual({ columnHeader: false, rowHeader: false });
+    expect(headerDescription(0, 0, 0, 1)).toBe('Column header');
+    expect(headerDescription(0, 0, 1, 0)).toBe('Row header');
+    expect(headerDescription(0, 0, 0, 0)).toBe('Column header, Row header');
+    expect(headerDescription(0, 0, 1, 1)).toBeUndefined();
+    expect(headerDescription(undefined, undefined, 0, 0)).toBeUndefined();
   });
 });

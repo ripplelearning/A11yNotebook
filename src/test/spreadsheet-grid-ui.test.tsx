@@ -311,6 +311,135 @@ describe('spreadsheet grid', () => {
   });
 });
 
+describe('spreadsheet headers', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The header description a screen reader announces for a cell, or undefined when it has none. */
+  function cellDescription(name: string): string | undefined {
+    const cell = screen.getByLabelText(name);
+    const ids = cell.getAttribute('aria-describedby');
+    if (!ids) return undefined;
+    return ids
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(', ');
+  }
+
+  it('hides the letter header row and row-number column from assistive technology, so a cell announces only its name', async () => {
+    stubVault();
+    renderSheet();
+    const grid = await screen.findByRole('grid', { name: 'Budget — 3 rows' });
+    expect(within(grid).queryByRole('columnheader')).not.toBeInTheDocument();
+    expect(within(grid).queryByRole('rowheader')).not.toBeInTheDocument();
+    // The letters and numbers still show on screen.
+    expect(within(grid).getByText('C')).toBeInTheDocument();
+    expect(within(grid).getByText('1')).toBeInTheDocument();
+    // A body cell carries no header description: its announcement is
+    // exactly "[contents], C1".
+    expect(cellDescription('300, B2')).toBeUndefined();
+    expect(screen.getByLabelText('300, B2')).toHaveAttribute('aria-label', '300, B2');
+  });
+
+  it('detects the first text row and column as headers and identifies them to the screen reader', async () => {
+    stubVault();
+    renderSheet();
+    await screen.findByLabelText('Rent, A1');
+    // Header row 1, header column A: the corner cell is both.
+    expect(cellDescription('Rent, A1')).toBe('Column header, Row header');
+    expect(cellDescription('1200, B1')).toBe('Column header');
+    expect(cellDescription('Note, C1')).toBe('Column header');
+    expect(cellDescription('Food, A2')).toBe('Row header');
+    expect(cellDescription('Total, A3')).toBe('Row header');
+    expect(cellDescription('300, B2')).toBeUndefined();
+    expect(cellDescription('1500, B3, formula')).toBeUndefined();
+    // Header cells are bold as well as announced.
+    expect(screen.getByLabelText('Rent, A1')).toHaveClass('spreadsheet-header-cell');
+    expect(screen.getByLabelText('300, B2')).not.toHaveClass('spreadsheet-header-cell');
+  });
+
+  it('re-assigns the header row from the keyboard context menu', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const b2 = await screen.findByLabelText('300, B2');
+    b2.focus();
+    fireEvent.keyDown(b2, { key: 'F10', shiftKey: true });
+    const menu = screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Set column B as header column' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Reset automatic headers' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    // The first item has focus; activate it with Enter.
+    expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' }));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Enter' });
+    expect(screen.queryByRole('menu', { name: 'Spreadsheet cell actions' })).not.toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+    // Row 2 is the header row now; column A is still the automatic header column.
+    expect(cellDescription('Food, A2')).toBe('Column header, Row header');
+    expect(cellDescription('300, B2')).toBe('Column header');
+    expect(cellDescription('Rent, A1')).toBe('Row header');
+    expect(cellDescription('1200, B1')).toBeUndefined();
+    // Focus returns to the cell the menu was opened for.
+    expect(activeCell()).toHaveAttribute('aria-label', '300, B2');
+  });
+
+  it('re-assigns the header column from the right-click menu and resets to automatic', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const c1 = await screen.findByLabelText('Note, C1');
+    fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
+    const menu = screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Set column C as header column' }));
+    expect(announce).toHaveBeenCalledWith('Column C is now the header column.');
+    expect(cellDescription('Note, C1')).toBe('Column header, Row header');
+    expect(cellDescription('empty, C2')).toBe('Row header');
+    expect(cellDescription('Food, A2')).toBeUndefined();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Note, C1');
+    // Reset restores the automatic first row and column with text.
+    fireEvent.click(screen.getByLabelText('empty, C2'));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'F10', shiftKey: true });
+    const second = screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
+    const reset = within(second).getByRole('menuitem', { name: 'Reset automatic headers' });
+    expect(reset).toHaveAttribute('aria-disabled', 'false');
+    fireEvent.click(reset);
+    expect(announce).toHaveBeenCalledWith('Automatic headers restored.');
+    expect(cellDescription('Note, C1')).toBe('Column header');
+    expect(cellDescription('empty, C2')).toBeUndefined();
+    expect(cellDescription('Food, A2')).toBe('Row header');
+  });
+
+  it('Escape closes the cell menu and returns focus to the cell', async () => {
+    stubVault();
+    renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'F10', shiftKey: true });
+    expect(screen.getByRole('menu', { name: 'Spreadsheet cell actions' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Spreadsheet cell actions' })).not.toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
+  });
+
+  it('keeps each sheet’s header re-assignment when switching sheets', async () => {
+    stubVault();
+    renderSheet();
+    await screen.findByLabelText('Rent, A1');
+    const b2 = screen.getByLabelText('300, B2');
+    fireEvent.click(b2);
+    fireEvent.keyDown(b2, { key: 'F10', shiftKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Set row 2 as header row' }));
+    expect(cellDescription('300, B2')).toBe('Column header');
+    fireEvent.change(screen.getByLabelText('Sheet'), { target: { value: '1' } });
+    await screen.findByLabelText('Title, A1, merged across 2 columns');
+    expect(cellDescription('Title, A1, merged across 2 columns')).toBe('Column header, Row header');
+    fireEvent.change(screen.getByLabelText('Sheet'), { target: { value: '0' } });
+    await screen.findByLabelText('Rent, A1');
+    expect(cellDescription('300, B2')).toBe('Column header');
+    expect(cellDescription('1200, B1')).toBeUndefined();
+  });
+});
+
 describe('spreadsheet sheet API with one sheet', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -417,7 +546,9 @@ describe('blank spreadsheet note', () => {
   it('opens a blank sheet as 50 rows by 50 columns with focus on the first cell', async () => {
     renderBlank();
     const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });
-    expect(within(grid).getByRole('columnheader', { name: 'AX' })).toBeInTheDocument();
+    // The column letters still show on screen, but they are hidden from
+    // assistive technology (see the headers tests below).
+    expect(within(grid).getByText('AX')).toBeInTheDocument();
     expect(screen.getByLabelText('empty, AX50')).toBeInTheDocument();
     expect(screen.getByLabelText('empty, A1')).toHaveFocus();
   });
@@ -428,7 +559,7 @@ describe('blank spreadsheet note', () => {
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Tab' });
     expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY50');
-    expect(screen.getByRole('columnheader', { name: 'AY' })).toBeInTheDocument();
+    expect(screen.getByText('AY')).toBeInTheDocument();
   });
 
   it('Enter in the last row adds a row and moves down into it', async () => {
