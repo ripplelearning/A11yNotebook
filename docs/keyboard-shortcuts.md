@@ -69,7 +69,7 @@ On macOS, use Command (⌘) in place of Ctrl and Option in place of Alt.
 | Ctrl+PageDown  | Next spreadsheet sheet                    |
 | Ctrl+PageUp    | Previous spreadsheet sheet                |
 | F11            | Toggle Focus Mode                         |
-| Ctrl+M         | Edit note metadata…                       |
+| Ctrl+M         | Edit tags and metadata…                   |
 | Ctrl+W         | Close current item                        |
 | Ctrl+E         | Toggle read-only/edit mode                |
 | Ctrl+R         | Enable reading mode                       |
