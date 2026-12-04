@@ -170,6 +170,7 @@ import { saveRecording } from './features/audio/save-recording';
 import {
   audioInputDevices,
   audioMimeType,
+  DICTATION_LIVE_CHUNK_MS,
   isAudioPath,
   TRANSCRIPTION_MODELS,
   transcriptNoteContent,
@@ -919,6 +920,31 @@ export default function App() {
   const dictationRecorderRef = useRef<AudioRecorder | null>(null);
   const dictationTranscriberRef = useRef<LocalTranscriber | null>(null);
   const dictationStartPendingRef = useRef(false);
+  /**
+   * One live dictation session's chunk state. The recorder hands over
+   * a slice of audio every DICTATION_LIVE_CHUNK_MS while dictating,
+   * and each slice is transcribed in order through `chain` and its
+   * words inserted at the caret as they arrive — so dictation is
+   * live instead of waiting for the stop. `discarded` is set when
+   * the session ends by leaving the note: slices already inserted
+   * stay in the note (they are already visible text), but anything
+   * still transcribing must not land afterwards, and the untranscribed
+   * tail is dropped, as before. `modelFailed` records that the model
+   * could not be downloaded in this session, so later slices do not
+   * each re-attempt a download that just failed.
+   */
+  interface DictationLiveSession {
+    modelId: TranscriptionModelOption['id'];
+    noteId: string | null;
+    chain: Promise<void>;
+    chunksSeen: number;
+    chunksInserted: number;
+    chunksFailed: number;
+    modelFailed: boolean;
+    modelError: unknown;
+    discarded: boolean;
+  }
+  const dictationLiveSessionRef = useRef<DictationLiveSession | null>(null);
   // The note the active dictation session belongs to: leaving it (note
   // closed, another note or view, reading mode, focus out of the text
   // field) ends the session, so the session can only ever write into
@@ -7438,11 +7464,15 @@ export default function App() {
     }
   };
 
-  const transcribeRecording = async (
-    recording: FinishedRecording,
+  /**
+   * Download (once) and load the chosen model, announcing progress.
+   * The caller handles a failure: the live-chunk path must not open
+   * the failure dialog once per slice, and the whole-recording path
+   * keeps the recording and opens it once.
+   */
+  const ensureDictationModel = async (
     modelId: TranscriptionModelOption['id'],
-    noteId: string | null,
-  ) => {
+  ): Promise<LocalTranscriber> => {
     const transcriber = dictationTranscriberRef.current ?? new LocalTranscriber();
     dictationTranscriberRef.current = transcriber;
     // loadedModelId is the Hugging Face model id ('onnx-community/
@@ -7453,21 +7483,124 @@ export default function App() {
     if (transcriber.loadedModelId !== model?.modelId) {
       setStatusMessage('Downloading the transcription model. This happens once.');
       downloadProgressAnnouncedRef.current = 0;
-      try {
-        await transcriber.ensureModel(modelId, announceDownloadProgress);
-      } catch (error) {
-        // The download failed, but the words are not lost: keep the
-        // recording, and the dialog offers Retry transcription, which
-        // re-runs the download without speaking again. The in-session
-        // confirmation is revoked too: a choice whose model failed to
-        // download must ask again on the next dictation, with the
-        // notice, instead of trusting a model that is not there.
-        transcriptionModelConfirmedRef.current = null;
-        dictationFailedRecordingRef.current = { recording, modelId, noteId };
-        setDictationTranscribeFailed({ kind: 'download', detail: errorDetail(error) });
+      await transcriber.ensureModel(modelId, announceDownloadProgress);
+      markTranscriptionModelDownloaded(modelId);
+    }
+    return transcriber;
+  };
+
+  /**
+   * The model could not be downloaded: keep the recording, revoke
+   * the in-session confirmation so the next dictation asks again
+   * with the notice, and open the announced dialog, which offers
+   * Retry transcription (re-running the download without speaking
+   * again) or Discard recording.
+   */
+  const handleDictationDownloadFailure = (
+    recording: FinishedRecording,
+    modelId: TranscriptionModelOption['id'],
+    noteId: string | null,
+    error: unknown,
+  ) => {
+    transcriptionModelConfirmedRef.current = null;
+    dictationFailedRecordingRef.current = { recording, modelId, noteId };
+    setDictationTranscribeFailed({ kind: 'download', detail: errorDetail(error) });
+  };
+
+  /**
+   * Transcribe one live slice of a dictation while the user is still
+   * speaking, and insert its words at the caret. Slices run strictly
+   * in order through the session's chain, so words never land out of
+   * order when a slice is slow to transcribe. A slice that fails —
+   * or a model that failed to download — is counted, not retried
+   * here: the stop-time finish either re-runs the whole recording
+   * when nothing was inserted at all, or reports the partial result.
+   * A slice is skipped when its session was discarded (the note was
+   * closed, or the user left it) while it was transcribing.
+   */
+  const transcribeDictationChunk = async (
+    chunk: Blob,
+    session: DictationLiveSession,
+  ): Promise<void> => {
+    if (session.discarded) return;
+    if (session.modelFailed) {
+      session.chunksFailed += 1;
+      return;
+    }
+    let transcriber: LocalTranscriber;
+    try {
+      transcriber = await ensureDictationModel(session.modelId);
+    } catch (error) {
+      session.modelFailed = true;
+      session.modelError = error;
+      session.chunksFailed += 1;
+      return;
+    }
+    let text: string;
+    try {
+      text = await transcriber.transcribe(chunk, session.modelId);
+    } catch {
+      session.chunksFailed += 1;
+      return;
+    }
+    if (session.discarded || !text) return;
+    if (session.noteId && insertTextAtCaret(text, session.noteId)) {
+      session.chunksInserted += 1;
+    }
+  };
+
+  /**
+   * Finish a dictation recording stopped with Ctrl+Alt+D. The final
+   * slice arrives before the stop event, so by the time this runs the
+   * live slices already cover the whole recording: wait for them to
+   * drain, then report the result. When no slice ever arrived — a
+   * very short dictation, or a recorder that never emitted one — or
+   * when every slice failed, transcribe the whole recording instead,
+   * as dictation did before live chunks: that path still keeps the
+   * recording and offers Retry on failure.
+   */
+  const finishDictationRecording = async (
+    recording: FinishedRecording,
+    session: DictationLiveSession,
+  ) => {
+    await session.chain;
+    if (session.discarded) return;
+    if (session.chunksSeen === 0) {
+      await transcribeRecording(recording, session.modelId, session.noteId);
+      return;
+    }
+    if (session.chunksInserted === 0) {
+      if (session.modelFailed) {
+        // The download already failed once in this session: re-running
+        // it would only fail the same way, so report that failure
+        // directly instead of downloading again.
+        handleDictationDownloadFailure(recording, session.modelId, session.noteId, session.modelError);
         return;
       }
-      markTranscriptionModelDownloaded(modelId);
+      await transcribeRecording(recording, session.modelId, session.noteId);
+      return;
+    }
+    if (session.chunksFailed > 0) {
+      setStatusMessage('Dictation inserted, but part of it could not be transcribed.');
+    } else {
+      setStatusMessage('Dictation inserted.');
+    }
+  };
+
+  const transcribeRecording = async (
+    recording: FinishedRecording,
+    modelId: TranscriptionModelOption['id'],
+    noteId: string | null,
+  ) => {
+    let transcriber: LocalTranscriber;
+    try {
+      transcriber = await ensureDictationModel(modelId);
+    } catch (error) {
+      // The download failed, but the words are not lost: keep the
+      // recording, and the dialog offers Retry transcription, which
+      // re-runs the download without speaking again.
+      handleDictationDownloadFailure(recording, modelId, noteId, error);
+      return;
     }
     setStatusMessage('Transcribing your dictation. This runs on your machine.');
     try {
@@ -7524,7 +7657,7 @@ export default function App() {
             ondataavailable: null,
             onstop: null,
             onerror: null,
-            start: () => mediaRecorder.start(),
+            start: (timesliceMs?: number) => mediaRecorder.start(timesliceMs),
             stop: () => mediaRecorder.stop(),
             pause: () => mediaRecorder.pause(),
             resume: () => mediaRecorder.resume(),
@@ -7611,9 +7744,25 @@ export default function App() {
     // started before the first recording finishes would overwrite the
     // ref, and the first words would land in the second note.
     const noteId = dictationNoteIdRef.current;
+    // The live session: each recorded slice is transcribed in order
+    // through its chain while dictating, instead of waiting for the
+    // stop. The session object is captured here, not read from the
+    // ref at stop time, for the same reason as the note id.
+    const session: DictationLiveSession = {
+      modelId,
+      noteId,
+      chain: Promise.resolve(),
+      chunksSeen: 0,
+      chunksInserted: 0,
+      chunksFailed: 0,
+      modelFailed: false,
+      modelError: null,
+      discarded: false,
+    };
+    dictationLiveSessionRef.current = session;
     const recorder = createRealRecorder(
       (recording) => {
-        void transcribeRecording(recording, modelId, noteId);
+        void finishDictationRecording(recording, session);
       },
       (message, errorName) => {
         setDictationActive(false);
@@ -7631,7 +7780,17 @@ export default function App() {
       deviceId,
     );
     dictationRecorderRef.current = recorder;
-    await recorder.start();
+    await recorder.start({
+      timesliceMs: DICTATION_LIVE_CHUNK_MS,
+      onChunk: (chunk) => {
+        session.chunksSeen += 1;
+        // Strictly in order: a slow slice must not let a later one
+        // overtake it and scramble the words in the note.
+        session.chain = session.chain
+          .then(() => transcribeDictationChunk(chunk, session))
+          .catch(() => undefined);
+      },
+    });
     if (recorder.status === 'recording') {
       setDictationActive(true);
       setDictationMuted(false);
@@ -7651,6 +7810,13 @@ export default function App() {
   const endDictationOnTransition = useCallback(
     (reason: 'closed' | 'left') => {
       if (!dictationActive) return;
+      // Words already transcribed live stay in the note — they are
+      // already visible text the user has seen — but anything still
+      // transcribing must not land after the session ends, and the
+      // untranscribed tail is dropped, not transcribed.
+      if (dictationLiveSessionRef.current) {
+        dictationLiveSessionRef.current.discarded = true;
+      }
       dictationRecorderRef.current?.stop({ discardFinishedRecording: true });
       dictationRecorderRef.current = null;
       setDictationActive(false);

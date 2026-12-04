@@ -1322,18 +1322,24 @@ in the attachment preview, where you can play it back.
 **Dictate into a note.** With a note open in edit mode, press
 **Ctrl+Alt+D** (Edit menu, then **Dictate**, or the Dictate button among
 the editor command buttons) to start, and the same shortcut again to
-stop. The recorded part is transcribed and the text goes in where the
-cursor is. Dictation works in chunks — speak, stop, and the text appears
-— rather than word-by-word as you speak.
+stop. While you speak, the words are transcribed in chunks about every
+ten seconds and appear in the note where the cursor is, so you can see
+them as you go — you do not have to stop to see anything. Dictation is
+not word-by-word live: each chunk is transcribed once it is recorded,
+so there is a short delay. If part of a dictation could not be
+transcribed, the status says so when you stop.
 
 **Choose a transcription model.** The first time you dictate or
 transcribe, a dialog asks which model to download: the **Smaller model**
-(Whisper Base, about 150 MB; faster to download and transcribe, good
-accuracy for clear speech) or the **Larger model** (Whisper Small, about
-500 MB; slower, noticeably more accurate, especially with accents,
-background noise, or quiet speech). The download happens once. You can
-change the model later in Settings, under **Transcription model**; the
-new model downloads the next time you transcribe.
+(Whisper Base, about 150 MB; faster to download and transcribe, but it
+may miss words, especially with accents, background noise, or quiet
+speech) or the **Larger model** (Whisper Small, about 500 MB; slower,
+noticeably more accurate, especially with accents, background noise, or
+quiet speech). The larger model is preselected, because it is the more
+accurate one. The download happens once. You can change the model later
+in Settings, under **Transcription model**; the new model downloads the
+next time you transcribe. Dictation is in English: words spoken in
+another language are transcribed as if they were English.
 
 **Transcribe an audio file.** Open the audio file and press
 **Transcribe**. The transcript is saved as a note next to the audio file

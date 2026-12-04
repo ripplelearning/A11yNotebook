@@ -5,6 +5,7 @@ import type { NotebookBridge } from '../shared/bridge';
 import type { MenuCommand } from '../shared/ipc';
 import type { VaultInfo } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/settings';
+import { DICTATION_LIVE_CHUNK_MS } from '../shared/audio';
 import type { NotebookSettings } from '../shared/settings';
 import { vaultExtensions } from './vault-extensions';
 
@@ -70,6 +71,7 @@ class FakeMediaRecorder {
   static isTypeSupported = () => true;
   readonly mimeType = 'audio/webm';
   state: 'inactive' | 'recording' | 'paused' = 'inactive';
+  timesliceMs: number | undefined = undefined;
   ondataavailable: ((event: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   onerror: ((event: { error?: { message?: string } }) => void) | null = null;
@@ -78,8 +80,14 @@ class FakeMediaRecorder {
     FakeMediaRecorder.instances.push(this);
   }
 
-  start() {
+  start(timesliceMs?: number) {
     this.state = 'recording';
+    this.timesliceMs = timesliceMs;
+  }
+
+  /** Emit one recorded slice mid-session, as a timeslice recorder would. */
+  emitChunk(data: Blob) {
+    this.ondataavailable?.({ data });
   }
 
   stop() {
@@ -252,12 +260,14 @@ describe('dictation transcription', () => {
     await expectStatus('Dictation inserted.');
     const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
     expect(textbox.value).toContain('Hello world.');
-    expect(transcriberMocks.ensureModel).toHaveBeenCalledWith('smaller');
+    // The chooser preselects the larger model: the smaller one missed
+    // most words in Tristen's 1.9.33 retest.
+    expect(transcriberMocks.ensureModel).toHaveBeenCalledWith('larger');
     expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(1);
     // The download is recorded, so the next dictation trusts the choice.
     await vi.waitFor(() =>
       expect(saveSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ transcriptionModelsDownloaded: ['smaller'] }),
+        expect.objectContaining({ transcriptionModelsDownloaded: ['larger'] }),
       ),
     );
     expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -343,12 +353,18 @@ describe('dictation transcription', () => {
   });
 
   it('keeps the recording when transcription fails after the model loads, and Retry inserts it', async () => {
+    // With live chunks, one failed slice is not the end of the
+    // dictation: stopping re-runs the whole recording once, so the
+    // failure dialog appears only when that second attempt fails
+    // too. Retry then transcribes without speaking again.
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
     installBridge(getUserMedia, {
       transcriptionModel: 'smaller',
       transcriptionModelsDownloaded: ['smaller'],
     });
-    transcriberMocks.transcribe.mockRejectedValueOnce(new Error('Inference failed.'));
+    transcriberMocks.transcribe
+      .mockRejectedValueOnce(new Error('Inference failed.'))
+      .mockRejectedValueOnce(new Error('Inference failed.'));
     render(<App />);
     await openNoteInEditMode();
     await startDictation();
@@ -366,7 +382,7 @@ describe('dictation transcription', () => {
     expect(textbox.value).toContain('Hello world.');
     // The model was already loaded, so only the transcription re-ran.
     expect(transcriberMocks.ensureModel).toHaveBeenCalledTimes(1);
-    expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(2);
+    expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(3);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
@@ -532,6 +548,9 @@ describe('dictation transcription', () => {
     // confirmed in the session, so dictation trusted a choice whose
     // files never downloaded. Picking it in Settings must not skip
     // the chooser: the first dictation re-asks, with the notice.
+    // The smaller model is picked here: the larger one is the
+    // Settings default now, so clicking it would change nothing and
+    // no model would be saved at all.
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
     const { menu } = installBridge(getUserMedia);
     render(<App />);
@@ -539,7 +558,7 @@ describe('dictation transcription', () => {
 
     const settingsDialog = await openSettingsViaPalette(menu);
     fireEvent.click(
-      within(settingsDialog).getByRole('radio', { name: /Larger model/ }),
+      within(settingsDialog).getByRole('radio', { name: /Smaller model/ }),
     );
     fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Save settings' }));
     await expectStatus('Settings saved.');
@@ -747,5 +766,101 @@ describe('dictation transcription', () => {
     await screen.findByRole('button', { name: 'Stop dictation' });
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(seenConstraints[1]).toEqual({ audio: { deviceId: { exact: 'mic-2' } } });
+  });
+
+  it('inserts each chunk’s words while still dictating, and does not repeat them on stop', async () => {
+    // Tristen's 1.9.33 verdict: transcription only appeared after
+    // pressing Ctrl+Alt+D again. Slices recorded mid-session are now
+    // transcribed as they arrive, so the words appear while she is
+    // still speaking — and the stop must not transcribe the whole
+    // recording again on top of them.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia, {
+      transcriptionModel: 'larger',
+      transcriptionModelsDownloaded: ['larger'],
+    });
+    const texts = ['First words.', 'Second words.', 'Third words.'];
+    transcriberMocks.transcribe.mockImplementation(async () => texts.shift() ?? 'Later words.');
+    render(<App />);
+    await openNoteInEditMode();
+    const recorder = await startDictation();
+    // The recorder is asked for slices at the live-chunk interval.
+    expect(recorder.timesliceMs).toBe(DICTATION_LIVE_CHUNK_MS);
+
+    recorder.emitChunk(new Blob(['one'], { type: 'audio/webm' }));
+    const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(textbox.value).toContain('First words.'));
+    // Still dictating: the words arrived before the stop.
+    expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeInTheDocument();
+
+    recorder.emitChunk(new Blob(['two'], { type: 'audio/webm' }));
+    await vi.waitFor(() => expect(textbox.value).toContain('Second words.'));
+    expect(textbox.value.indexOf('First words.')).toBeLessThan(
+      textbox.value.indexOf('Second words.'),
+    );
+
+    await stopDictation();
+    await expectStatus('Dictation inserted.');
+    // The stop's final slice is the third chunk, not a repeat of the
+    // first two: each slice's words appear exactly once.
+    await vi.waitFor(() => expect(textbox.value).toContain('Third words.'));
+    expect(textbox.value.match(/First words\./g)).toHaveLength(1);
+    expect(textbox.value.match(/Second words\./g)).toHaveLength(1);
+    expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports a partial result when one chunk fails but another succeeds', async () => {
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia, {
+      transcriptionModel: 'larger',
+      transcriptionModelsDownloaded: ['larger'],
+    });
+    transcriberMocks.transcribe
+      .mockRejectedValueOnce(new Error('Inference failed.'))
+      .mockImplementation(async () => 'Recovered words.');
+    render(<App />);
+    await openNoteInEditMode();
+    const recorder = await startDictation();
+
+    recorder.emitChunk(new Blob(['one'], { type: 'audio/webm' }));
+    recorder.emitChunk(new Blob(['two'], { type: 'audio/webm' }));
+    const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(textbox.value).toContain('Recovered words.'));
+
+    await stopDictation();
+    await expectStatus('Dictation inserted, but part of it could not be transcribed.');
+    expect(textbox.value).toContain('Recovered words.');
+  });
+
+  it('keeps words transcribed live when the note is closed, and drops the tail', async () => {
+    // Words already transcribed live are visible text in the note,
+    // so closing the note keeps them; only the untranscribed tail is
+    // dropped, and it must not be transcribed after the note is gone.
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
+    installBridge(getUserMedia, {
+      transcriptionModel: 'larger',
+      transcriptionModelsDownloaded: ['larger'],
+    });
+    render(<App />);
+    await openNoteInEditMode();
+    const recorder = await startDictation();
+
+    recorder.emitChunk(new Blob(['one'], { type: 'audio/webm' }));
+    const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(textbox.value).toContain('Hello world.'));
+
+    // The inserted words made the note dirty, so closing asks to
+    // discard unsaved changes: confirm that, as the user would.
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+      await expectStatus('Dictation stopped. The note was closed, so the recording was not saved.');
+      // Give the tail slice (emitted by the stop) a chance to run: it
+      // must be skipped, so transcription is still called only once.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(1);
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });

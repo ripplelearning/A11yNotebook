@@ -185,6 +185,11 @@ export function microphoneDisplayLabel(device: MicrophoneDevice, index: number):
  * Whisper model sizes: tiny about 75 MB, base about 150 MB, small
  * about 500 MB, large about 1.5 GB). Either model runs locally
  * after downloading, so audio never leaves the machine.
+ *
+ * The larger model is preselected: the smaller one missed most
+ * words in Tristen's 1.9.33 retest (about 5% accurate on her
+ * dictation), while the larger one is noticeably more accurate,
+ * especially with accents, background noise, or quiet speech.
  */
 export interface TranscriptionModelOption {
   id: 'smaller' | 'larger';
@@ -201,7 +206,7 @@ export const TRANSCRIPTION_MODELS: TranscriptionModelOption[] = [
     label: 'Smaller model',
     size: 'About 150 MB',
     summary:
-      'Faster to download and faster to transcribe. Good accuracy for clear speech.',
+      'Faster to download and faster to transcribe. May miss words, especially with accents, background noise, or quiet speech.',
   },
   {
     id: 'larger',
@@ -209,12 +214,25 @@ export const TRANSCRIPTION_MODELS: TranscriptionModelOption[] = [
     label: 'Larger model',
     size: 'About 500 MB',
     summary:
-      'Slower to download and slower to transcribe. Noticeably more accurate, especially with accents, background noise, or quiet speech.',
+      'Slower to download and slower to transcribe. Noticeably more accurate, especially with accents, background noise, or quiet speech. Recommended for the most accurate dictation.',
   },
 ];
 
-/** The dialog preselects the smaller model. */
-export const DEFAULT_TRANSCRIPTION_MODEL_ID: TranscriptionModelOption['id'] = 'smaller';
+/** The dialog preselects the larger model (see TRANSCRIPTION_MODELS). */
+export const DEFAULT_TRANSCRIPTION_MODEL_ID: TranscriptionModelOption['id'] = 'larger';
+
+/**
+ * How often live dictation transcribes while the user is still
+ * speaking, in milliseconds. Whisper is not a streaming engine:
+ * it transcribes finished audio, so the recorder hands over a
+ * chunk of audio this often and each chunk's words are inserted as
+ * they are transcribed. Ten seconds balances latency against
+ * accuracy: shorter chunks give the model too little context and
+ * misdetect the language more often, while longer chunks make the
+ * user wait longer to see their words. True word-by-word live
+ * transcription is not possible with this offline engine.
+ */
+export const DICTATION_LIVE_CHUNK_MS = 10_000;
 
 export type TranscriptionStatus =
   | 'idle'
