@@ -6,8 +6,11 @@ import {
   describeSelection,
   detectHeaderColumn,
   detectHeaderRow,
+  headerCellId,
+  headerCellIdentity,
   headerDescription,
   headerFlags,
+  headersForCell,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -218,6 +221,39 @@ describe('header detection', () => {
     expect(headerDescription(0, 0, 0, 0)).toBe('Column header, Row header');
     expect(headerDescription(0, 0, 1, 1)).toBeUndefined();
     expect(headerDescription(undefined, undefined, 0, 0)).toBeUndefined();
+  });
+
+  it('gives header cells a columnheader or rowheader role and id, with the corner as a columnheader', () => {
+    expect(headerCellIdentity(0, 0, 0, 1, 'grid')).toEqual({
+      role: 'columnheader',
+      id: 'grid-column-header-1',
+    });
+    expect(headerCellIdentity(0, 0, 1, 0, 'grid')).toEqual({
+      role: 'rowheader',
+      id: 'grid-row-header-1',
+    });
+    expect(headerCellIdentity(0, 0, 0, 0, 'grid')).toEqual({
+      role: 'columnheader',
+      id: 'grid-column-header-0',
+    });
+    expect(headerCellIdentity(0, 0, 1, 1, 'grid')).toBeNull();
+    expect(headerCellIdentity(undefined, undefined, 0, 0, 'grid')).toBeNull();
+    expect(headerCellId('column', 2, 'grid')).toBe('grid-column-header-2');
+    expect(headerCellId('row', 2, 'grid')).toBe('grid-row-header-2');
+  });
+
+  it('points each data cell at the header cells that head it, through the corner for the other direction', () => {
+    // A data cell points at its column header and its row header.
+    expect(headersForCell(1, 1, 0, 0, 'grid')).toBe('grid-column-header-1 grid-row-header-1');
+    expect(headersForCell(2, 0, 0, 0, 'grid')).toBe('grid-column-header-0');
+    expect(headersForCell(0, 2, 0, 0, 'grid')).toBe('grid-column-header-0');
+    // The corner heads both directions, so it points nowhere.
+    expect(headersForCell(0, 0, 0, 0, 'grid')).toBeUndefined();
+    // With no header column, only the column header is pointed at.
+    expect(headersForCell(1, 1, 0, undefined, 'grid')).toBe('grid-column-header-1');
+    expect(headersForCell(0, 1, 0, undefined, 'grid')).toBeUndefined();
+    // With no headers at all, nothing is pointed at.
+    expect(headersForCell(1, 1, undefined, undefined, 'grid')).toBeUndefined();
   });
 });
 

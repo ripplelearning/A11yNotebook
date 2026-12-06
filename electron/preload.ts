@@ -154,6 +154,8 @@ const CHANNELS: typeof SharedChannels = {
   vaultSaveImageAlt: 'vault:save-image-alt',
   vaultFileMetadata: 'vault:file-metadata',
   vaultSaveFileMetadata: 'vault:save-file-metadata',
+  vaultSpreadsheetHeaders: 'vault:spreadsheet-headers',
+  vaultSaveSpreadsheetHeaders: 'vault:save-spreadsheet-headers',
   settingsGet: 'settings:get',
   settingsSave: 'settings:save',
   vaultReminders: 'vault:reminders',
