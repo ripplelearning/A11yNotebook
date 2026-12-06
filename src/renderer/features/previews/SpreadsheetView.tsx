@@ -887,9 +887,8 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       event.stopPropagation();
       // The menu acts on the cell focus is on, not just the selection:
       // focus and selection travel together, but the focused cell is
-      // the one the user is looking at. Header cells are th elements,
-      // data cells td, so both match.
-      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
+      // the one the user is looking at.
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
       const row = target ? Number(target.dataset.row) : selection.active.row;
       const column = target ? Number(target.dataset.column) : selection.active.column;
       const activeEl = cellRefs.current.get(`${row}:${column}`);
@@ -1305,11 +1304,10 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           onKeyDown={onGridKeyDown}
           onContextMenu={(event) => {
             // Right-click opens the cell menu for the cell under the
-            // pointer. Header cells are th elements, data cells td,
-            // so both match. This stops here so the app's global
-            // handler does not open its own menu underneath.
+            // pointer. This stops here so the app's global handler does
+            // not open its own menu underneath.
             if (editing) return;
-            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
+            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
             if (!target) return;
             const row = Number(target.dataset.row);
             const column = Number(target.dataset.column);
@@ -1415,9 +1413,8 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                     };
                     if (identity) {
                       return (
-                        <th
+                        <td
                           key={columnIndex}
-                          scope={identity.scope}
                           role={identity.role}
                           id={identity.id}
                           headers={headers}
@@ -1435,7 +1432,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                           onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
                         >
                           {contents}
-                        </th>
+                        </td>
                       );
                     }
                     return (

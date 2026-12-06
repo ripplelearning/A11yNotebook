@@ -64,8 +64,16 @@ async function launchGridApp(): Promise<LaunchedApp> {
   return { app, page, paths, pageErrors };
 }
 
+/**
+ * A spreadsheet cell by its accessible name. Header cells are real
+ * columnheaders and rowheaders, so the lookup spans all three roles;
+ * the name ("[contents], C1") is unique per cell either way.
+ */
 function cell(page: Page, name: string) {
-  return page.getByRole('gridcell', { name, exact: true });
+  return page
+    .getByRole('gridcell', { name, exact: true })
+    .or(page.getByRole('columnheader', { name, exact: true }))
+    .or(page.getByRole('rowheader', { name, exact: true }));
 }
 
 /** The header description announced for a cell, read through its aria-describedby ids. */
@@ -77,6 +85,17 @@ async function cellDescription(page: Page, name: string): Promise<string> {
     texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
   }
   return texts.join(', ');
+}
+
+/** The header cells a cell points at, by their text, in headers-attribute order. */
+async function cellHeaders(page: Page, name: string): Promise<string[]> {
+  const headers = await cell(page, name).getAttribute('headers');
+  if (!headers) return [];
+  const texts: string[] = [];
+  for (const id of headers.split(' ')) {
+    texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
+  }
+  return texts;
 }
 
 /**
@@ -295,16 +314,27 @@ test('letter and number headers are not announced, and the header row and column
   try {
     const grid = page.getByRole('grid', { name: 'Budget — 3 rows' });
     // The letter header row and the row-number column are visual only:
-    // no columnheader or rowheader roles inside the spreadsheet grid,
-    // so a screen reader announces only "[contents], C1" for a cell.
-    await expect(grid.getByRole('columnheader')).toHaveCount(0);
-    await expect(grid.getByRole('rowheader')).toHaveCount(0);
+    // their thead is aria-hidden, so the letters and numbers never
+    // reach a screen reader. The sheet's own headers are real
+    // columnheaders and rowheaders: row 1 heads the columns, column
+    // A heads the rows, the corner cell is the column header for
+    // column A.
+    await expect(grid.locator('thead')).toHaveAttribute('aria-hidden', 'true');
+    await expect(grid.getByRole('columnheader')).toHaveCount(2);
+    await expect(grid.getByRole('rowheader')).toHaveCount(2);
     await expect(grid.locator('thead')).toContainText('B');
     // The first row and column with text are the headers.
     expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
     expect(await cellDescription(page, '1200, B1')).toBe('Column header');
     expect(await cellDescription(page, 'Food, A2')).toBe('Row header');
     expect(await cellDescription(page, '300, B2')).toBe('');
+    // Each data cell points at the header cells that head it, so the
+    // screen reader announces the header text on entering the cell.
+    expect(await cellHeaders(page, '300, B2')).toEqual(['1200', 'Food']);
+    expect(await cellHeaders(page, '1500, B3, formula')).toEqual(['1200', 'Total']);
+    expect(await cellHeaders(page, '1200, B1')).toEqual(['Rent']);
+    expect(await cellHeaders(page, 'Food, A2')).toEqual(['Rent']);
+    expect(await cellHeaders(page, 'Rent, A1')).toEqual([]);
     // Shift+F10 opens the cell menu for the focused cell — and only
     // that menu, not the app's own context menu underneath.
     const b2 = cell(page, '300, B2');
@@ -320,6 +350,59 @@ test('letter and number headers are not announced, and the header row and column
     expect(await cellDescription(page, '1200, B1')).toBe('');
     expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
     await expect(menu).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('a header re-assignment survives closing and reopening the file', async () => {
+  const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  let { app, page } = await launchApp(paths.userDataDir);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  try {
+    await waitForApp(page);
+    await dismissTutorial(page);
+    await openNotebook(page, 'Data');
+    await openGridEntry(page, 'Budget.xlsx');
+    await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
+    const b2 = cell(page, '300, B2');
+    await b2.click();
+    await page.keyboard.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'Spreadsheet cell actions' });
+    await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
+    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    expect(await cellDescription(page, '300, B2')).toBe('Column header');
+    // The assignment is stored in the library sidecar, not just in
+    // memory: the write is fire-and-forget, so poll for the file.
+    const sidecar = path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json');
+    await expect
+      .poll(
+        () => {
+          try {
+            return JSON.parse(readFileSync(sidecar, 'utf8')) as unknown;
+          } catch {
+            return null;
+          }
+        },
+        { timeout: 30000 },
+      )
+      .toEqual({ 'Data/Budget.xlsx': { Budget: { row: 1 } } });
+    // A real restart, not page.reload: a second reload in one session
+    // leaves the renderer blank in this harness.
+    await app.close();
+    ({ app, page } = await launchApp(paths.userDataDir));
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+    await waitForApp(page);
+    await dismissTutorial(page);
+    await openNotebook(page, 'Data');
+    await openGridEntry(page, 'Budget.xlsx');
+    await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
+    expect(await cellDescription(page, '300, B2')).toBe('Column header');
+    expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
+    expect(await cellDescription(page, '1200, B1')).toBe('');
+    expect(await cellHeaders(page, '1200, B1')).toEqual(['300', 'Rent']);
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

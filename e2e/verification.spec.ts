@@ -236,8 +236,9 @@ test('csv opens as an editable spreadsheet, not Cognitive Tools', async () => {
     await openNotebook(page, 'Data');
     await openGridEntry(page, 'Budget.csv');
     // The spreadsheet grid renders the CSV: header row plus data rows.
+    // Row 2 is a data row, so Rent is the row header for its row.
     await expect(page.locator('table caption')).toContainText('Budget — ', { timeout: 30000 });
-    await expect(page.getByRole('gridcell', { name: 'Rent, A2' })).toBeVisible();
+    await expect(page.getByRole('rowheader', { name: 'Rent, A2' })).toBeVisible();
     // The old bug opened the Assets tab (Cognitive Tools) instead.
     await expect(page.getByRole('heading', { name: 'Cognitive Tools' })).toHaveCount(0);
     expect(pageErrors).toEqual([]);
@@ -253,8 +254,9 @@ test('xlsx opens as an editable spreadsheet and saves back', async () => {
     await openGridEntry(page, 'Budget.xlsx');
     await expect(page.locator('table caption')).toContainText('Budget — 4 rows', { timeout: 30000 });
     // Cells are grid cells now, not text boxes: click to make B1 active,
-    // F2 to edit, Enter to commit and move down.
-    const cellB1 = page.getByRole('gridcell', { name: '1200, B1' });
+    // F2 to edit, Enter to commit and move down. B1 is in the header
+    // row, so it is a columnheader.
+    const cellB1 = page.getByRole('columnheader', { name: '1200, B1' });
     await expect(cellB1).toBeVisible();
     await cellB1.click();
     await page.keyboard.press('F2');

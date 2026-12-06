@@ -347,10 +347,13 @@ export function headerCellId(kind: 'column' | 'row', index: number, idPrefix: st
  * The header role for a cell in the header row or header column, with
  * the id a data cell points at: header-row cells are column headers,
  * header-column cells are row headers, and the corner cell is a
- * column header. Null for an ordinary data cell. The letter header
- * row and row-number column stay visual only (aria-hidden in the
- * view) — these are the sheet's own headers, so a screen reader
- * announces their text when the user enters a cell they head.
+ * column header. Null for an ordinary data cell. The cell stays a
+ * td — only its role changes — so re-assigning the headers never
+ * replaces the focused element and drops focus: a th would unmount
+ * the td underneath the user's focus. The letter header row and
+ * row-number column stay visual only (aria-hidden in the view) —
+ * these are the sheet's own headers, so a screen reader announces
+ * their text when the user enters a cell they head.
  */
 export function headerCellIdentity(
   headerRow: number | undefined,
@@ -358,13 +361,13 @@ export function headerCellIdentity(
   row: number,
   column: number,
   idPrefix: string,
-): { role: 'columnheader' | 'rowheader'; scope: 'col' | 'row'; id: string } | null {
+): { role: 'columnheader' | 'rowheader'; id: string } | null {
   const flags = headerFlags(headerRow, headerColumn, row, column);
   if (!flags.columnHeader && !flags.rowHeader) return null;
   if (flags.columnHeader) {
-    return { role: 'columnheader', scope: 'col', id: headerCellId('column', column, idPrefix) };
+    return { role: 'columnheader', id: headerCellId('column', column, idPrefix) };
   }
-  return { role: 'rowheader', scope: 'row', id: headerCellId('row', row, idPrefix) };
+  return { role: 'rowheader', id: headerCellId('row', row, idPrefix) };
 }
 
 /**
