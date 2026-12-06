@@ -331,6 +331,73 @@ export function headerDescription(
 }
 
 /**
+ * The id of the header cell for one column or one row, inside one
+ * grid: the column header for column C lives in the header row, the
+ * row header for row R lives in the header column. The corner cell
+ * carries the column-header id for its column, so it is the column
+ * header for column 1 and the row header for row 1 through that one
+ * id — a cell has only one id, and the column side wins because the
+ * retest's example is navigating down column 1.
+ */
+export function headerCellId(kind: 'column' | 'row', index: number, idPrefix: string): string {
+  return `${idPrefix}-${kind}-header-${index}`;
+}
+
+/**
+ * The header role for a cell in the header row or header column, with
+ * the id a data cell points at: header-row cells are column headers,
+ * header-column cells are row headers, and the corner cell is a
+ * column header. Null for an ordinary data cell. The letter header
+ * row and row-number column stay visual only (aria-hidden in the
+ * view) — these are the sheet's own headers, so a screen reader
+ * announces their text when the user enters a cell they head.
+ */
+export function headerCellIdentity(
+  headerRow: number | undefined,
+  headerColumn: number | undefined,
+  row: number,
+  column: number,
+  idPrefix: string,
+): { role: 'columnheader' | 'rowheader'; scope: 'col' | 'row'; id: string } | null {
+  const flags = headerFlags(headerRow, headerColumn, row, column);
+  if (!flags.columnHeader && !flags.rowHeader) return null;
+  if (flags.columnHeader) {
+    return { role: 'columnheader', scope: 'col', id: headerCellId('column', column, idPrefix) };
+  }
+  return { role: 'rowheader', scope: 'row', id: headerCellId('row', row, idPrefix) };
+}
+
+/**
+ * The `headers` value for a cell: the ids of the column header and
+ * row header cells that head it, so a screen reader announces the
+ * header text on entering the cell. A header cell points at the
+ * corner for its other direction (a header-row cell's row header is
+ * the corner, a header-column cell's column header is the corner);
+ * the corner itself heads both directions, so it points nowhere.
+ * Undefined when the sheet has no headers, or for the corner cell.
+ */
+export function headersForCell(
+  row: number,
+  column: number,
+  headerRow: number | undefined,
+  headerColumn: number | undefined,
+  idPrefix: string,
+): string | undefined {
+  const ids: string[] = [];
+  if (headerRow !== undefined && row !== headerRow) {
+    ids.push(headerCellId('column', column, idPrefix));
+  }
+  if (headerColumn !== undefined && column !== headerColumn) {
+    ids.push(
+      row === headerRow
+        ? headerCellId('column', headerColumn, idPrefix)
+        : headerCellId('row', row, idPrefix),
+    );
+  }
+  return ids.length > 0 ? ids.join(' ') : undefined;
+}
+
+/**
  * The accessible name for a cell, value first and coordinate second:
  * "Rent, A1" or "1500, B3, formula". A merged anchor adds how far it
  * spans, after the coordinate. The value leads so a screen reader user

@@ -24,6 +24,7 @@ const EXTENDABLE_STORE_LABELS: Record<string, string> = {
   'pdf-form-values': 'Filled PDF form values',
   'template-links': 'Template links',
   'file-metadata': 'File tags and metadata',
+  'spreadsheet-headers': 'Spreadsheet headers',
 };
 import { playReminderSound, stopReminderSound } from '../reminders/reminderSound';
 import { useShortcutCapture } from './useShortcutCapture';

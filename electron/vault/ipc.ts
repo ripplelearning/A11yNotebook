@@ -51,6 +51,12 @@ import {
   isEmptyFileMetadata,
   normalizeFileMetadata,
 } from '../../src/shared/file-metadata';
+import {
+  SPREADSHEET_HEADERS_FILENAME,
+  isEmptySpreadsheetHeadersBySheet,
+  normalizeSpreadsheetHeaders,
+  normalizeSpreadsheetHeadersBySheet,
+} from '../../src/shared/spreadsheet-headers';
 import type { DocxAnnotationUpdate, NewDocxAnnotation } from '../../src/shared/docx-annotations';
 import type { EpubAnnotationUpdate, NewEpubAnnotation } from '../../src/shared/epub-annotations';
 import type { ReadingPositionInput, VaultEntry, VaultInfo } from '../../src/shared/types';
@@ -712,7 +718,7 @@ async function recoverInterruptedMove(vaultService: VaultService, vault: VaultIn
             .migratePaths(journal.source, journal.destination)
             .catch(() => undefined);
         }
-        for (const filename of ['flashcards.json', 'image-alts.json'] as const) {
+        for (const filename of ['flashcards.json', 'image-alts.json', SPREADSHEET_HEADERS_FILENAME] as const) {
           const snapshot = await store.read(filename).catch(() => null);
           if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
             await store
@@ -1343,6 +1349,7 @@ const PROTECTED_FILE_STORES: Record<string, ProtectedStoreName> = {
   'links.json': 'links',
   'image-alts.json': 'image-alts',
   'file-metadata.json': 'file-metadata',
+  'spreadsheet-headers.json': 'spreadsheet-headers',
   'flashcards.json': 'flashcard-schedules',
   'reminders.json': 'reminders',
   'settings.json': 'settings',
@@ -1529,6 +1536,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
   const flashcards = await store.read('flashcards.json');
   const imageAlts = await store.read('image-alts.json');
   const fileMetadata = await store.read(FILE_METADATA_FILENAME);
+  const spreadsheetHeaders = await store.read(SPREADSHEET_HEADERS_FILENAME);
   const bookmarksSnapshot = await store.read('bookmarks.json');
   let reminderSnapshot: unknown = null;
   const written: typeof repairs = [];
@@ -1545,6 +1553,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
     await store.write('flashcards.json', flashcards).catch(() => undefined);
     await store.write('image-alts.json', imageAlts).catch(() => undefined);
     await store.write(FILE_METADATA_FILENAME, fileMetadata).catch(() => undefined);
+    await store.write(SPREADSHEET_HEADERS_FILENAME, spreadsheetHeaders).catch(() => undefined);
     await store.write('reminders.json', reminderSnapshot).catch(() => undefined);
     await store.write('bookmarks.json', bookmarksSnapshot).catch(() => undefined);
   };
@@ -1582,6 +1591,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
         ['flashcards.json', flashcards],
         ['image-alts.json', imageAlts],
         [FILE_METADATA_FILENAME, fileMetadata],
+        [SPREADSHEET_HEADERS_FILENAME, spreadsheetHeaders],
       ] as const) {
         if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
           await store.write(
@@ -4043,6 +4053,36 @@ export function setupVaultIpc(
     else next[relative] = normalized;
     await store.write(FILE_METADATA_FILENAME, next);
     await vault.refreshSearchIndex().catch(() => undefined);
+  });
+  /**
+   * Header re-assignments for a spreadsheet, keyed by sheet name.
+   * The record is validated before anything is written, and a file
+   * with no assignments left deletes its entry instead of storing
+   * an empty one. A corrupt sidecar normalizes to empty, so the file
+   * still opens with its automatic headers.
+   */
+  ipcMain.handle(IPC_CHANNELS.vaultSpreadsheetHeaders, async (event, relative: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relative !== 'string') throw new Error('Invalid file path.');
+    const vault = requireService();
+    await vault.resolveEntry(relative);
+    const saved = await routedMetadataFor(vault).read(SPREADSHEET_HEADERS_FILENAME);
+    const store = normalizeSpreadsheetHeaders(saved);
+    return store[relative] ?? null;
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultSaveSpreadsheetHeaders, async (event, relative: unknown, sheets: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relative !== 'string') throw new Error('Invalid file path.');
+    const normalized = normalizeSpreadsheetHeadersBySheet(sheets);
+    if (!normalized) throw new Error('Invalid spreadsheet headers.');
+    const vault = requireService();
+    await vault.resolveEntry(relative);
+    const store = routedMetadataFor(vault);
+    const saved = normalizeSpreadsheetHeaders(await store.read(SPREADSHEET_HEADERS_FILENAME));
+    const next: Record<string, unknown> = { ...saved };
+    if (isEmptySpreadsheetHeadersBySheet(normalized)) delete next[relative];
+    else next[relative] = normalized;
+    await store.write(SPREADSHEET_HEADERS_FILENAME, next);
   });
   ipcMain.handle(IPC_CHANNELS.settingsGet, async (event) => {
     assertTrusted(event, isTrustedSender);
