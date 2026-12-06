@@ -148,6 +148,9 @@ copy, and paste work in these grids too, with Ctrl+X, Ctrl+C, and Ctrl+V
 or from the context menu: cutting and pasting moves an item into the
 notebook you paste into, with links fixed up as a move fixes them;
 copying and pasting duplicates it under a name that does not clash.
+Cutting, copying, and pasting speaks a confirmation — "Copied [name]",
+"Cut [name]", or "Moved [name] into [notebook]" — so you hear that it
+worked.
 Press Ctrl+Z in the grid to undo the last paste: a moved item goes
 back to where it came from, and a duplicated item is removed.
 Pasting on a notebook row puts the item inside that notebook; pasting
@@ -365,7 +368,10 @@ search. **Plain source** edits Markdown or HTML source in a plain text
 box; **Rich text** gives you an accessible formatting toolbar and a
 multiline text box. Ctrl+S saves right away; edits also save after a
 short pause. A tab shows when it has unsaved content and asks before
-throwing it away when closed.
+throwing it away when closed. Cutting, copying, and pasting text in the
+editor speaks a confirmation naming the words involved — "Copied ...",
+"Cut ...", or "Pasted ..." — whether you use the keyboard, the context
+menu, or the Edit menu.
 
 **Focus Mode** (F11, or **Toggle Focus Mode** in the command palette and
 the View menu) hides every side panel except the title header (which
