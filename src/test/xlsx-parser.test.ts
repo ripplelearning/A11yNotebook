@@ -152,4 +152,30 @@ describe('spreadsheet cell references', () => {
     expect(parseCellReference('AA10')).toEqual({ column: 26, row: 9 });
     expect(parseCellReference('nope')).toBeUndefined();
   });
+
+  it('keeps Excel-style letters past Z instead of restarting at A', () => {
+    // A Tab-grown column past the 50-column blank sheet must read AY1,
+    // AZ1, BA1 — never A1 again: the letters continue past Z.
+    expect(columnLabel(27)).toBe('AB');
+    expect(columnLabel(50)).toBe('AY');
+    expect(columnLabel(51)).toBe('AZ');
+    expect(columnLabel(52)).toBe('BA');
+    expect(columnLabel(53)).toBe('BB');
+    expect(columnLabel(702)).toBe('AAA');
+    expect(columnLabel(703)).toBe('AAB');
+    expect(columnIndex('AB')).toBe(27);
+    expect(columnIndex('AY')).toBe(50);
+    expect(columnIndex('BA')).toBe(52);
+    expect(columnIndex('BB')).toBe(53);
+    expect(columnIndex('AAA')).toBe(702);
+    expect(columnIndex('AAB')).toBe(703);
+    // The round-trip holds at every boundary: letters back to indexes.
+    for (const index of [26, 27, 50, 51, 52, 53, 701, 702, 703]) {
+      expect(columnIndex(columnLabel(index))).toBe(index);
+    }
+    expect(parseCellReference('AB1')).toEqual({ column: 27, row: 0 });
+    expect(parseCellReference('AY1')).toEqual({ column: 50, row: 0 });
+    expect(parseCellReference('BA1')).toEqual({ column: 52, row: 0 });
+    expect(parseCellReference('AAA5')).toEqual({ column: 702, row: 4 });
+  });
 });
