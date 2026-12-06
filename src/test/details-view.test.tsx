@@ -415,6 +415,43 @@ describe('accessible details view', () => {
     expect(screen.getByRole('gridcell', { name: 'Report.pdf' })).toHaveFocus();
   });
 
+  it('lands focus on the first row when the whole list is replaced, as when a sub-section opens', () => {
+    // The sub-section row sits last in the parent grid; without the
+    // fix its stale row index clamps to the last row of the new list,
+    // so focus lands at the bottom of the sub-section instead of the
+    // top. A 1.9.34 retest finding.
+    const parentItems: VaultEntry[] = [
+      { name: 'A note.md', path: 'Research/A note.md', kind: 'note' },
+      { name: 'Archive copy', path: 'Research/Archive copy', kind: 'notebook' },
+    ];
+    const childItems: VaultEntry[] = [
+      { name: 'Archived.md', path: 'Research/Archive copy/Archived.md', kind: 'note' },
+      { name: 'Zebra.md', path: 'Research/Archive copy/Zebra.md', kind: 'note' },
+    ];
+    const { rerender } = render(
+      <DetailsView
+        label="Notebook items"
+        items={parentItems}
+        selectedPath={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+    const subSection = screen.getByRole('gridcell', { name: 'Archive copy' });
+    subSection.focus();
+    rerender(
+      <DetailsView
+        label="Notebook items"
+        items={childItems}
+        selectedPath={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('gridcell', { name: 'Archived.md' })).toHaveFocus();
+    expect(screen.getByRole('gridcell', { name: 'Zebra.md' })).not.toHaveFocus();
+  });
+
   it('recovers tree focus after removal without stealing focus from another view', () => {
     const entries: VaultEntry[] = [
       { name: 'Research', path: 'Research', kind: 'notebook' },
