@@ -361,10 +361,11 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   }, [editing]);
 
   const applySelection = useCallback(
-    (next: GridSelection, announceRange: boolean) => {
+    (next: GridSelection, announceRange: boolean): GridSelection => {
       const normalized = normalizeSelectionValue(next);
       setSelection(normalized);
       if (announceRange && selectionCellCount(normalized) > 1) announce(describeSelection(normalized));
+      return normalized;
     },
     [announce, normalizeSelectionValue],
   );
@@ -890,10 +891,16 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       }
       if (key === 'a') {
         event.preventDefault();
-        applySelection(
+        // Select-all announces itself by name, through the shared
+        // announcer: the bare range the range path announces ("A1 to
+        // C3, 3 rows by 3 columns") never says anything was selected,
+        // and on a one-cell sheet the range path stays silent
+        // entirely, so the whole-sheet announcement is explicit.
+        const full = applySelection(
           { anchor: { row: 0, column: 0 }, active: { row: rowCount - 1, column: columnCount - 1 } },
-          true,
+          false,
         );
+        announce(`Entire sheet selected. ${describeSelection(full)}.`);
         return;
       }
     }

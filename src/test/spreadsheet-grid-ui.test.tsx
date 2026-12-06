@@ -1,6 +1,8 @@
+import { useRef, useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
+import { createStatusAnnouncer, type StatusAnnouncer } from '../renderer/status-announcer';
 import { blankSpreadsheetWorkbook, type SpreadsheetWorkbook } from '../shared/spreadsheet';
 
 const workbook: SpreadsheetWorkbook = {
@@ -57,6 +59,37 @@ function renderSheet() {
     />,
   );
   return { announce, sheetRef };
+}
+
+/**
+ * The same sheet wired to the real shared announcer and a live region,
+ * the way App.tsx wires it: the announcer clears the region and sets
+ * the message after a short delay, so a mocked announce cannot prove
+ * the message survives that path.
+ */
+function renderSheetWithRealAnnouncer() {
+  function Harness() {
+    const [message, setMessage] = useState('Ready');
+    const announcerRef = useRef<StatusAnnouncer | null>(null);
+    if (announcerRef.current === null) {
+      announcerRef.current = createStatusAnnouncer(setMessage);
+    }
+    return (
+      <>
+        <p role="status">{message}</p>
+        <AttachmentView
+          preview={{ path: 'Sheets/Budget.xlsx', kind: '.xlsx', text: '' }}
+          alt=""
+          onSaveAlt={vi.fn()}
+          onExternal={vi.fn()}
+          announce={announcerRef.current}
+          onSpreadsheetFileCreated={vi.fn()}
+        />
+      </>
+    );
+  }
+  render(<Harness />);
+  return { status: screen.getByRole('status') };
 }
 
 function activeCell() {
@@ -178,7 +211,28 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(a1, { key: 'a', ctrlKey: true });
     expect(screen.getByLabelText('Rent, A1')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
-    expect(announce).toHaveBeenCalledWith('A1 to C3, 3 rows by 3 columns');
+    expect(announce).toHaveBeenCalledWith('Entire sheet selected. A1 to C3, 3 rows by 3 columns.');
+  });
+
+  it('Ctrl+A reaches the status live region through the shared announcer and stays there', async () => {
+    // The mocked announce above only proves the grid calls announce.
+    // This wires the real announcer (the one the app passes in) to a
+    // live region and proves the Ctrl+A message lands in it and is not
+    // cleared or overwritten afterwards: that is the path Tristen
+    // heard nothing on in the 1.9.34 retest.
+    stubVault();
+    const { status } = renderSheetWithRealAnnouncer();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    fireEvent.keyDown(a1, { key: 'a', ctrlKey: true });
+    await vi.waitFor(() =>
+      expect(status).toHaveTextContent('Entire sheet selected. A1 to C3, 3 rows by 3 columns.'),
+    );
+    // The announcement is the last status write of the interaction:
+    // nothing after it clears or replaces it before a screen reader
+    // can read it.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(status).toHaveTextContent('Entire sheet selected. A1 to C3, 3 rows by 3 columns.');
   });
 
   it('Delete clears the focused cell and Ctrl+Z restores it; Backspace clears too', async () => {
