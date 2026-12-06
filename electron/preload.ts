@@ -349,6 +349,9 @@ const bridge: NotebookBridge = {
     getFileMetadata: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultFileMetadata, relativePath),
     saveFileMetadata: (relativePath, record) =>
       ipcRenderer.invoke(CHANNELS.vaultSaveFileMetadata, relativePath, record),
+    getSpreadsheetHeaders: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultSpreadsheetHeaders, relativePath),
+    saveSpreadsheetHeaders: (relativePath, sheets) =>
+      ipcRenderer.invoke(CHANNELS.vaultSaveSpreadsheetHeaders, relativePath, sheets),
     getSettings: () => ipcRenderer.invoke(CHANNELS.settingsGet),
     saveSettings: (settings) => ipcRenderer.invoke(CHANNELS.settingsSave, settings),
     getReminders: () => ipcRenderer.invoke(CHANNELS.vaultReminders),

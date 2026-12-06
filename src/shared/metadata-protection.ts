@@ -25,6 +25,7 @@ export const PROTECTED_STORE_NAMES = [
   'pdf-form-values',
   'template-links',
   'file-metadata',
+  'spreadsheet-headers',
 ] as const;
 
 export type ProtectedStoreName = (typeof PROTECTED_STORE_NAMES)[number];
@@ -75,4 +76,5 @@ export const EXTENDABLE_PROTECTED_STORES: readonly ProtectedStoreName[] = [
   'pdf-form-values',
   'template-links',
   'file-metadata',
+  'spreadsheet-headers',
 ];

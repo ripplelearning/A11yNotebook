@@ -36,6 +36,7 @@ import type { DocxStructure } from './docx';
 import type { SpreadsheetWorkbook } from './spreadsheet';
 import type { SlideDeck } from './slides';
 import type { FileMetadataRecord } from './file-metadata';
+import type { SpreadsheetHeadersBySheet } from './spreadsheet-headers';
 
 /** Explicit local-vault operations exposed by the sandboxed preload bridge. */
 export interface VaultBridge {
@@ -205,6 +206,14 @@ export interface VaultBridge {
   /** Tags and metadata for a file that cannot carry front matter; null when the file has none stored. */
   getFileMetadata(path: string): Promise<FileMetadataRecord | null>;
   saveFileMetadata(path: string, record: FileMetadataRecord): Promise<void>;
+  /**
+   * Header re-assignments for a spreadsheet, keyed by sheet name;
+   * null when the file has none stored. Optional while older preload
+   * builds roll out: the view falls back to automatic headers when
+   * it is missing.
+   */
+  getSpreadsheetHeaders?(path: string): Promise<SpreadsheetHeadersBySheet | null>;
+  saveSpreadsheetHeaders?(path: string, sheets: SpreadsheetHeadersBySheet): Promise<void>;
   getSettings(): Promise<NotebookSettings>;
   saveSettings(settings: NotebookSettings): Promise<void>;
   getReminders(): Promise<Reminder[]>;
