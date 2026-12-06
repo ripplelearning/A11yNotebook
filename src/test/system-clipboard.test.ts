@@ -8,20 +8,33 @@ describe('buildSystemClipboardPayload', () => {
     expect(buildSystemClipboardPayload([], 'linux')).toBeNull();
   });
 
-  it('encodes a Windows file as a NUL-terminated UTF-16LE FileNameW buffer', () => {
+  it('encodes a Windows file as a DROPFILES struct followed by a double-NUL-terminated UTF-16LE path list', () => {
     const payload = buildSystemClipboardPayload(['C:\\Study\\Research\\Idea.md'], 'win32');
     expect(payload?.format).toBe('FileNameW');
     if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    // The same construction the paste E2E helper uses to stage an
-    // Explorer copy: the path plus one NUL, UTF-16LE.
-    expect(payload.data).toEqual(Buffer.from('C:\\Study\\Research\\Idea.md\0', 'utf16le'));
+    // The 20-byte DROPFILES header: pFiles is the offset of the file
+    // list, pt is the unused drop point, fNC is false, fWide is true
+    // for UTF-16LE paths. Explorer's DragQueryFile reads pFiles from
+    // these bytes, so a bare path list with no header pastes nothing.
+    expect(payload.data.readUInt32LE(0)).toBe(20);
+    expect(payload.data.readUInt32LE(4)).toBe(0);
+    expect(payload.data.readUInt32LE(8)).toBe(0);
+    expect(payload.data.readUInt32LE(12)).toBe(0);
+    expect(payload.data.readUInt32LE(16)).toBe(1);
+    expect(payload.data.subarray(20)).toEqual(Buffer.from('C:\\Study\\Research\\Idea.md\0\0', 'utf16le'));
   });
 
-  it('separates several Windows files with NULs', () => {
+  it('reads the Windows payload back the way DragQueryFile does', () => {
     const payload = buildSystemClipboardPayload(['C:\\A.txt', 'C:\\B.txt'], 'win32');
     expect(payload?.format).toBe('FileNameW');
     if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    expect(payload.data).toEqual(Buffer.from('C:\\A.txt\0C:\\B.txt\0', 'utf16le'));
+    const pFiles = payload.data.readUInt32LE(0);
+    const fWide = payload.data.readUInt32LE(16);
+    expect(fWide).toBe(1);
+    const list = payload.data.subarray(pFiles).toString('utf16le').split('\0').filter(Boolean);
+    expect(list).toEqual(['C:\\A.txt', 'C:\\B.txt']);
+    // The list ends with a double NUL, not a single one.
+    expect(payload.data.subarray(payload.data.length - 4)).toEqual(Buffer.from('\0\0', 'utf16le'));
   });
 
   it('writes macOS files as a filenames plist, escaping XML text', () => {

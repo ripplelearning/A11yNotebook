@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { buildSystemClipboardPayload } from '../src/shared/system-clipboard';
 
 /**
  * Dismiss the first-run Welcome Tutorial if it is open. The tour opens
@@ -229,23 +230,40 @@ export async function switchView(page: Page, shortcut: string, content: () => Pr
  * ClipboardItems (no writeBuffer), so each format is written as one
  * item under its platform MIME type. The formats are verified by the
  * paste E2E spec on each platform's CI runner.
+ *
+ * The Windows payload is built through the same shared builder the app
+ * uses to copy a library item (src/shared/system-clipboard.ts), so the
+ * staged copy is byte-for-byte what the app writes: a DROPFILES struct
+ * followed by a double-NUL-terminated UTF-16LE path list. The bare
+ * NUL-separated string list this helper used to stage is not a valid
+ * CF_HDROP payload — Explorer's DragQueryFile reads the struct header
+ * and finds no files in it — so staging it tested a copy Explorer
+ * itself could never have made.
  */
 export async function copyFileToClipboard(app: ElectronApplication, filePath: string): Promise<void> {
-  await app.evaluate(({ clipboard, ClipboardItem }, file: string) => {
-    if (process.platform === 'win32') {
-      const payload = new Blob([Buffer.from(`${file}\0`, 'utf16le')], { type: 'application/octet-stream' });
-      return clipboard.write([new ClipboardItem({ FileNameW: payload })]);
-    }
-    if (process.platform === 'darwin') {
-      const escaped = file.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-      const plist =
-        '<?xml version="1.0" encoding="UTF-8"?>\n' +
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
-        `<plist version="1.0">\n<array>\n<string>${escaped}</string>\n</array>\n</plist>\n`;
-      return clipboard.write([new ClipboardItem({ NSFilenamesPboardType: plist })]);
-    }
-    return clipboard.write([new ClipboardItem({ 'text/uri-list': `file://${file}\r\n` })]);
-  }, filePath);
+  const win32Payload =
+    process.platform === 'win32' ? buildSystemClipboardPayload([filePath], 'win32') : null;
+  if (win32Payload && win32Payload.format !== 'FileNameW') {
+    throw new Error('Expected a FileNameW payload.');
+  }
+  await app.evaluate(
+    ({ clipboard, ClipboardItem }, { file, win32Bytes }: { file: string; win32Bytes: number[] | null }) => {
+      if (process.platform === 'win32') {
+        const payload = new Blob([new Uint8Array(win32Bytes ?? [])], { type: 'application/octet-stream' });
+        return clipboard.write([new ClipboardItem({ FileNameW: payload })]);
+      }
+      if (process.platform === 'darwin') {
+        const escaped = file.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const plist =
+          '<?xml version="1.0" encoding="UTF-8"?>\n' +
+          '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
+          `<plist version="1.0">\n<array>\n<string>${escaped}</string>\n</array>\n</plist>\n`;
+        return clipboard.write([new ClipboardItem({ NSFilenamesPboardType: plist })]);
+      }
+      return clipboard.write([new ClipboardItem({ 'text/uri-list': `file://${file}\r\n` })]);
+    },
+    { file: filePath, win32Bytes: win32Payload ? Array.from(win32Payload.data) : null },
+  );
 }
 
 /**

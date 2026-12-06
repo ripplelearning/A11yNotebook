@@ -2,10 +2,26 @@
  * The OS clipboard payload for copying files, in the per-platform format
  * a file manager writes when the user copies a file: Windows takes the
  * FileNameW buffer (CF_HDROP), macOS the filenames pasteboard type, and
- * Linux a text/uri-list of file:// URLs. The construction mirrors the
- * paste E2E helper (e2e/helpers.ts: copyFileToClipboard), which stages
- * an Explorer/Finder copy the same way and is verified by the paste
- * specs on each platform's CI runner.
+ * Linux a text/uri-list of file:// URLs. The paste E2E helper
+ * (e2e/helpers.ts: copyFileToClipboard) stages an Explorer/Finder copy
+ * through this same builder, so the staged copy is byte-for-byte what
+ * the app writes, and is verified by the paste specs on each platform's
+ * CI runner.
+ *
+ * On Windows the FileNameW bytes must be a real CF_HDROP payload: a
+ * 20-byte DROPFILES struct (pFiles, the byte offset of the file list;
+ * pt, the drop point; fNC; fWide, true for Unicode paths) followed by
+ * a double-NUL-terminated list of UTF-16LE paths. 1.9.34 wrote only the
+ * bare NUL-separated path list, with no struct and only a single
+ * trailing NUL. Chromium's own clipboard read-back parses that lenient
+ * string list, so the copy E2E test passed and pasting into an email
+ * message attached the file — but File Explorer reads CF_HDROP with
+ * DragQueryFile, which takes pFiles from the first four bytes. For a
+ * path starting "C:\..." those bytes are 0x003A0043, an offset far past
+ * the end of the buffer, so Explorer finds no files and the paste
+ * silently does nothing, in a plain folder and in a Drive folder alike.
+ * A Drive sync folder takes the same CF_HDROP as any other Explorer
+ * folder, so a well-formed payload pastes there too.
  *
  * Pure string/Buffer work only, so the renderer-side tests can cover it
  * without Electron: the main process turns the payload into one
@@ -48,8 +64,19 @@ export function buildSystemClipboardPayload(
 ): SystemClipboardPayload | null {
   if (filePaths.length === 0) return null;
   if (platform === 'win32') {
-    // UTF-16LE file names, each NUL-terminated.
-    return { format: 'FileNameW', data: Buffer.from(`${filePaths.join('\0')}\0`, 'utf16le') };
+    // A DROPFILES struct (20 bytes) followed by the file list: each
+    // path NUL-terminated, with one extra NUL ending the list. pFiles
+    // is the offset of the list from the start of the struct; pt is the
+    // drop point, unused for a clipboard copy; fNC is false; fWide is
+    // true because the paths are UTF-16LE.
+    const header = Buffer.alloc(20);
+    header.writeUInt32LE(20, 0); // pFiles
+    header.writeUInt32LE(0, 4); // pt.x
+    header.writeUInt32LE(0, 8); // pt.y
+    header.writeUInt32LE(0, 12); // fNC
+    header.writeUInt32LE(1, 16); // fWide
+    const fileList = Buffer.from(`${filePaths.join('\0')}\0\0`, 'utf16le');
+    return { format: 'FileNameW', data: Buffer.concat([header, fileList]) };
   }
   if (platform === 'darwin') {
     const items = filePaths.map((file) => `<string>${escapePlistText(file)}</string>`).join('\n');

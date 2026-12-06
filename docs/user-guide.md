@@ -267,6 +267,12 @@ copies are checked file by file; a failed copy is removed and reported.
 The clipboard path step has not yet been confirmed with a real Windows
 copy-and-paste run.
 
+Copying or cutting a note, file, or notebook in the app places the real
+file on the system clipboard, so you can paste it into a folder in File
+Explorer — including a Google Drive folder — or into an email message as
+an attachment. Pasting back into the app still duplicates the item on
+copy and moves it on cut.
+
 ### Managed documents and older libraries
 
 When the app makes a file, or you explicitly import one, it records
