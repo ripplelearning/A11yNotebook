@@ -1,0 +1,81 @@
+import { fireEvent } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { isLeakedScreenReaderChord, isScreenReaderModifierHeld } from '../renderer/utils/screen-reader-keys';
+
+function chord(init: KeyboardEventInit): KeyboardEvent {
+  return new window.KeyboardEvent('keydown', init);
+}
+
+describe('screen-reader modifier chords', () => {
+  afterEach(() => {
+    // Never let a held modifier leak into the next test.
+    fireEvent.keyUp(window, { key: 'Insert' });
+    fireEvent.keyUp(window, { key: 'CapsLock' });
+    window.dispatchEvent(new window.Event('blur'));
+  });
+
+  it('a plain letter is typing, not a chord', () => {
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'x' }))).toBe(false);
+  });
+
+  it('a shifted letter is the leaked NVDA+Shift+letter shape', () => {
+    // NVDA+Shift+C sets the column headers, NVDA+Shift+R the row
+    // headers. NVDA's hook swallows the modifier press itself, so the
+    // page only ever sees the shifted letter.
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(true);
+    expect(isLeakedScreenReaderChord(chord({ key: 'R', shiftKey: true }))).toBe(true);
+    expect(isLeakedScreenReaderChord(chord({ key: 'Z', shiftKey: true }))).toBe(true);
+  });
+
+  it('a shifted symbol or digit is not a screen-reader command', () => {
+    expect(isLeakedScreenReaderChord(chord({ key: '$', shiftKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: '%', shiftKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: '5' }))).toBe(false);
+  });
+
+  it('non-printable keys and app shortcuts are not chords', () => {
+    expect(isLeakedScreenReaderChord(chord({ key: 'ArrowDown' }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'ArrowDown', shiftKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true, ctrlKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true, metaKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true, altKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'c', ctrlKey: true }))).toBe(false);
+  });
+
+  it('a letter typed while Insert is held is a chord', () => {
+    expect(isScreenReaderModifierHeld()).toBe(false);
+    fireEvent.keyDown(window, { key: 'Insert' });
+    expect(isScreenReaderModifierHeld()).toBe(true);
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(true);
+    expect(isLeakedScreenReaderChord(chord({ key: '5' }))).toBe(true);
+    fireEvent.keyUp(window, { key: 'Insert' });
+    expect(isScreenReaderModifierHeld()).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(false);
+  });
+
+  it('a letter typed while CapsLock is held is a chord, but CapsLock locked on is not', () => {
+    fireEvent.keyDown(window, { key: 'CapsLock' });
+    expect(isScreenReaderModifierHeld()).toBe(true);
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(true);
+    fireEvent.keyUp(window, { key: 'CapsLock' });
+    expect(isScreenReaderModifierHeld()).toBe(false);
+    // CapsLock toggled on is a lock state, not a held modifier: typing
+    // still works. The held-key tracker only answers while the key is
+    // physically down.
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(false);
+  });
+
+  it('a repeated Insert keydown alone does not latch the modifier', () => {
+    fireEvent.keyDown(window, { key: 'Insert', repeat: true });
+    expect(isScreenReaderModifierHeld()).toBe(false);
+  });
+
+  it('losing focus releases a stuck modifier', () => {
+    fireEvent.keyDown(window, { key: 'Insert' });
+    expect(isScreenReaderModifierHeld()).toBe(true);
+    window.dispatchEvent(new window.Event('blur'));
+    expect(isScreenReaderModifierHeld()).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'c' }))).toBe(false);
+  });
+});
