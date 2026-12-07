@@ -398,6 +398,38 @@ describe('spreadsheet grid', () => {
     expect(activeCell()).toHaveAttribute('aria-label', 'xray, A1');
   });
 
+  it('a shifted letter or an NVDA-modifier chord never starts editing', async () => {
+    stubVault();
+    renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    // NVDA+Shift+C and NVDA+Shift+R have no binding in a web page, so
+    // in focus mode NVDA passes them through as a shifted letter. The
+    // grid must leave the cell alone instead of typing the letter.
+    fireEvent.keyDown(a1, { key: 'C', shiftKey: true });
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
+    fireEvent.keyDown(a1, { key: 'R', shiftKey: true });
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
+    // Where the NVDA modifier key itself reaches the page, holding it
+    // plus a plain letter is a chord too, not typing.
+    fireEvent.keyDown(window, { key: 'Insert' });
+    fireEvent.keyDown(a1, { key: 'c' });
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.keyUp(window, { key: 'Insert' });
+    // Releasing the modifier restores typing, and a shifted symbol —
+    // no screen-reader command uses one — still starts editing.
+    fireEvent.keyDown(a1, { key: 'c' });
+    const typed = screen.getByRole('textbox');
+    expect(typed).toHaveValue('c');
+    fireEvent.keyDown(typed, { key: 'Escape' });
+    const a1Again = screen.getByLabelText('Rent, A1');
+    a1Again.focus();
+    fireEvent.keyDown(a1Again, { key: '$', shiftKey: true });
+    expect(screen.getByRole('textbox')).toHaveValue('$');
+  });
+
   it('double-click edits, and Enter moves down while Shift+Enter moves up', async () => {
     stubVault();
     renderSheet();

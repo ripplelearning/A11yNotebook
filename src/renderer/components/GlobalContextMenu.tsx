@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { isLeakedScreenReaderChord } from '../utils/screen-reader-keys';
 import type { CommandDefinition, CommandId } from '../../shared/command-registry';
 
 interface Props {
@@ -74,7 +75,18 @@ export default function GlobalContextMenu({ commands, label, x, y, invoker, disa
       event.preventDefault();
       const activeItem = items[index];
       if (activeItem?.getAttribute('aria-disabled') !== 'true') activeItem?.click();
-    } else if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    } else if (
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      // A leaked screen-reader chord never jumps: NVDA+Shift+C and
+      // NVDA+Shift+R have no binding in a web page, so in focus mode
+      // NVDA passes them through as a shifted letter. The match is
+      // case-insensitive, so a plain letter still jumps to the same
+      // item a shifted one would have. See utils/screen-reader-keys.
+      !isLeakedScreenReaderChord(event)
+    ) {
       typed.current += event.key.toLocaleLowerCase();
       window.clearTimeout(typeTimer.current);
       typeTimer.current = window.setTimeout(() => {

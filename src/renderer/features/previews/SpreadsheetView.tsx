@@ -30,6 +30,7 @@ import {
   type GridSelection,
   type HeaderOverrides,
 } from '../../../shared/spreadsheet-grid';
+import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
 
 export interface SpreadsheetSheetApi {
   /** Switch to the next sheet, wrapping around. False when no spreadsheet is open. */
@@ -1023,8 +1024,22 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       default: {
         // Typing a character starts editing with that character; an
         // arrow key from such an edit commits and leaves the cell,
-        // while an F2 edit keeps the arrows for the caret.
-        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        // while an F2 edit keeps the arrows for the caret. A leaked
+        // screen-reader chord never starts editing: NVDA+Shift+C and
+        // NVDA+Shift+R (set column/row headers) have no binding in a
+        // web page, so in focus mode NVDA passes them through as a
+        // shifted letter, and typing one would corrupt the cell. A
+        // capital first letter therefore needs F2 first; plain letters,
+        // digits, and shifted symbols still start editing directly,
+        // and shifted letters still type normally once the editor is
+        // open. See utils/screen-reader-keys.
+        if (
+          event.key.length === 1 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !isLeakedScreenReaderChord(event)
+        ) {
           event.preventDefault();
           beginEdit(selection.active.row, selection.active.column, event.key, 'type');
         }

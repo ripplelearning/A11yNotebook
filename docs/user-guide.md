@@ -59,7 +59,9 @@ each menu, then arrow keys, Enter, and Escape. The command palette holds
 the same commands, and every shortcut can be changed in Settings. Most
 things in the app live in grids: move with the arrow keys, jump to the
 first or last row with Home and End, type a letter to jump to the next
-item starting with it, and press Enter to open what you are on. F6 and
+item starting with it (type the letter on its own — a shifted letter is
+left alone, so a screen-reader command such as NVDA+Shift+C never moves
+the list), and press Enter to open what you are on. F6 and
 Shift+F6 move between the main areas of the window, and Tab moves
 between controls. Notes open in tabs, and Ctrl+Tab moves between them.
 Shift+F10, the Applications key, or a right-click opens a context menu
@@ -177,7 +179,8 @@ and through global search. In the dialog tree, Up and Down move between
 visible items; Right opens a notebook or moves into its first child;
 Left closes it or moves to its parent. Home and End go to the first and
 last visible item. Type a letter to find the next item starting with
-that letter; `*` opens all the notebooks at the same level.
+that letter (type the letter on its own — a shifted letter is left
+alone, so a screen-reader command never moves the list); `*` opens all the notebooks at the same level.
 
 Changes inside the dialog are staged: **OK** applies them all, **Cancel**
 throws them away, and **Escape** closes the dialog and puts focus back
@@ -1401,8 +1404,11 @@ cell announces its value first and then its coordinate, for example
 "Rent, A1".
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
-typing — typing replaces the cell with what you type. Double-clicking a
-cell edits it too. **Enter** saves the new value and moves down,
+typing — typing replaces the cell with what you type. To start a cell
+with a capital letter, press **F2** first and then type: a shifted
+letter on its own is left alone, so a screen-reader command such as
+NVDA+Shift+C (set column headers) never types into a cell.
+Double-clicking a cell edits it too. **Enter** saves the new value and moves down,
 **Shift+Enter** saves and moves up, **Tab** saves and moves to the next
 cell, and **Escape** cancels and restores the old value. To undo a
 change you already saved in the cell, press **Ctrl+Z** while the grid

@@ -91,6 +91,36 @@ describe('accessible vault tree', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(item).toHaveFocus();
   });
+
+  it('type-ahead jumps on a plain letter but never on a shifted letter or an NVDA-modifier chord', () => {
+    render(
+      <VaultTree
+        entries={entries}
+        selectedPath={null}
+        onSelect={vi.fn()}
+        onOpen={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    const folder = screen.getByRole('treeitem', { name: /Research/ });
+    folder.focus();
+    fireEvent.keyDown(folder, { key: 'ArrowRight' });
+    expect(folder).toHaveAttribute('aria-expanded', 'true');
+    const note = screen.getByRole('treeitem', { name: /Idea.md/ });
+    // NVDA+Shift+I leaks through as a shifted letter: it must not jump.
+    fireEvent.keyDown(folder, { key: 'I', shiftKey: true });
+    expect(folder).toHaveFocus();
+    // Where the NVDA modifier key itself reaches the page, holding it
+    // plus a plain letter is a chord too, not a jump.
+    fireEvent.keyDown(window, { key: 'Insert' });
+    fireEvent.keyDown(folder, { key: 'i' });
+    expect(folder).toHaveFocus();
+    fireEvent.keyUp(window, { key: 'Insert' });
+    // Releasing the modifier restores type-ahead.
+    fireEvent.keyDown(folder, { key: 'i' });
+    expect(note).toHaveFocus();
+  });
 });
 
 describe('item dialog naming', () => {

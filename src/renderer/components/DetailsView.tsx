@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { attachmentTypeLabel } from '../../shared/attachments';
 import { isAliusPath } from '../../shared/alius';
+import { isLeakedScreenReaderChord } from '../utils/screen-reader-keys';
 import type { VaultEntry } from '../../shared/types';
 
 export interface DetailsViewItem {
@@ -288,8 +289,19 @@ export default function DetailsView<T extends DetailsViewItem>({
         // Type-ahead: a single printable character jumps to the next item
         // whose name starts with it, searching in sorted order from the
         // row after the focused one and wrapping around, so repeated
-        // presses cycle through every match. Mirrors VaultTree.
-        if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        // presses cycle through every match. Mirrors VaultTree. A leaked
+        // screen-reader chord never jumps: NVDA+Shift+C and NVDA+Shift+R
+        // have no binding in a web page, so in focus mode NVDA passes
+        // them through as a shifted letter. The match is
+        // case-insensitive, so a plain letter still jumps to the same
+        // item a shifted one would have. See utils/screen-reader-keys.
+        if (
+          event.key.length === 1 &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !isLeakedScreenReaderChord(event)
+        ) {
           event.preventDefault();
           const query = event.key.toLocaleLowerCase();
           const candidate = [...sortedItems.slice(index + 1), ...sortedItems.slice(0, index + 1)].find(

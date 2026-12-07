@@ -1,5 +1,6 @@
 // Accessible filesystem tree for vault notebooks, Markdown notes, and attachments.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
 import type { VaultEntry } from '../../../shared/types';
 
 interface VaultTreeProps {
@@ -187,7 +188,19 @@ export default function VaultTree({
         });
         break;
       default:
-        if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        // Type-ahead mirrors DetailsView. A leaked screen-reader chord
+        // never jumps: NVDA+Shift+C and NVDA+Shift+R have no binding in
+        // a web page, so in focus mode NVDA passes them through as a
+        // shifted letter. The match is case-insensitive, so a plain
+        // letter still jumps to the same item a shifted one would have.
+        // See utils/screen-reader-keys.
+        if (
+          event.key.length === 1 &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !isLeakedScreenReaderChord(event)
+        ) {
           const query = event.key.toLocaleLowerCase();
           const candidate = [...visible.slice(index + 1), ...visible.slice(0, index + 1)].find(({ entry: item }) =>
             item.name.toLocaleLowerCase().startsWith(query),
