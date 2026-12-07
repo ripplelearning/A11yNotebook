@@ -26,7 +26,12 @@ import {
   EXTENDABLE_PROTECTED_STORES,
   PROTECTED_STORE_NAMES,
 } from '../../src/shared/metadata-protection';
-import { buildSystemClipboardPayload } from '../../src/shared/system-clipboard';
+import {
+  buildSystemClipboardPayload,
+  parseDropFilesPayload,
+  parseFilenamesPlist,
+  parseUriList,
+} from '../../src/shared/system-clipboard';
 import { DEFAULT_REMINDER_DEFAULTS, validateReminderDefaults } from '../../src/shared/reminder-defaults';
 import { AUDIO_TYPES, DOCUMENT_TYPES, IMAGE_TYPES, protocolPath, readConvertedAttachment, readTextAttachment } from './attachments';
 import { buildEmailMessage } from './email-message';
@@ -3461,6 +3466,41 @@ export function setupVaultIpc(
       await clipboard.write([new ClipboardItem({ [payload.format]: value })]);
       return { path: absolute };
     });
+  });
+  // Read the OS clipboard back for a paste: the file paths on it, plus
+  // any text, HTML, or picture. The renderer reads through here when
+  // Ctrl+V arrives with an empty entry clipboard, instead of waiting
+  // for a native `paste` event — a real keypress from grid focus never
+  // delivers that event (1.9.34 retest), so the paste would otherwise
+  // silently do nothing. No library access is needed: this reads the
+  // OS clipboard, not the library, so it runs outside the serialized
+  // library operations. The file formats mirror the write side
+  // (src/shared/system-clipboard.ts): Windows reads FileNameW
+  // (CF_HDROP, real DROPFILES struct or the bare list), macOS the
+  // filenames pasteboard type, and every platform falls back to
+  // text/uri-list.
+  ipcMain.handle(IPC_CHANNELS.vaultReadSystemClipboard, async (event) => {
+    assertTrusted(event, isTrustedSender);
+    const paths: string[] = [];
+    if (process.platform === 'win32') {
+      const raw = clipboard.readBuffer('FileNameW');
+      if (raw.length) paths.push(...parseDropFilesPayload(raw));
+    } else if (process.platform === 'darwin') {
+      const plist = clipboard.read('NSFilenamesPboardType');
+      if (plist) paths.push(...parseFilenamesPlist(plist));
+    }
+    if (!paths.length) {
+      const uriList = clipboard.read('text/uri-list');
+      if (uriList) paths.push(...parseUriList(uriList));
+    }
+    const image = clipboard.readImage();
+    const imagePng = image.isEmpty() ? undefined : image.toPNG().toString('base64');
+    return {
+      paths,
+      text: clipboard.readText(),
+      html: clipboard.readHTML(),
+      ...(imagePng ? { imagePng } : {}),
+    };
   });
   ipcMain.handle(
     IPC_CHANNELS.vaultPasteEntryFromLibrary,
