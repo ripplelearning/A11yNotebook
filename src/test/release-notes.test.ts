@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.35')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.36')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -108,6 +108,21 @@ describe('release notes by version', () => {
     );
   });
 
+  it("1.9.35 fixes the 1.9.34 retest findings: six new items and four fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.35');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(10);
+    expect(allItems(sections)).toContain(
+      'Dictation transcribes the whole recording once on stop again, with the larger model, and the "dictation started"/"dictation stopped" and "microphone on"/"microphone off" announcements are back. The 1.9.34 live-chunk transcription dropped words, so it is reverted.',
+    );
+    expect(allItems(sections)).toContain(
+      'Pasting a note into a Google Drive folder in File Explorer works now, screen readers announce "Copied [item name]", "Cut [item name]", or "Pasted [item name]", and pasting files from Explorer into the app works again.',
+    );
+    expect(allItems(sections)).toContain(
+      'Checklists are here: bare [ ] lines in a note become checkboxes you can check in reading mode, with the state saved — and they never become tasks.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -127,11 +142,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(98);
+    expect(items).toHaveLength(108);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'What’s New: the "What Changed" rendering is hardened to show only the current version’s changes.',
+      'The higher pitch for a capitalized letter comes from the screen reader’s own capital setting — the app announces the capital but cannot force the pitch. In plain-text notes the underlines are visual-only and F7 reviews them; in rich text they are exposed to the screen reader.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

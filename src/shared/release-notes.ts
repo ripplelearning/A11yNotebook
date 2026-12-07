@@ -393,6 +393,36 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.35 fixes the 1.9.34 retest findings. Items that revisit 1.9.34
+  // topics are worded as new work on those topics, not repeats. It also
+  // announces two features merged earlier: bare-[ ] checklists (merged
+  // Dec 1) and smart capitalization with auto-spell-check while typing
+  // (merged Dec 3), neither of which was in an earlier release's notes.
+  {
+    version: '1.9.35',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Dictation transcribes the whole recording once on stop again, with the larger model, and the "dictation started"/"dictation stopped" and "microphone on"/"microphone off" announcements are back. The 1.9.34 live-chunk transcription dropped words, so it is reverted.',
+          'Tab-grown spreadsheet columns now get Excel-style letters past Z (AA, AB, and so on), so the spoken coordinate never restarts at A1; Ctrl+A announces "Entire sheet selected"; the header row and column text is announced when you move into a cell; and header assignments now persist for each sheet across sessions.',
+          'Pasting a note into a Google Drive folder in File Explorer works now, screen readers announce "Copied [item name]", "Cut [item name]", or "Pasted [item name]", and pasting files from Explorer into the app works again.',
+          'Checklists are here: bare [ ] lines in a note become checkboxes you can check in reading mode, with the state saved — and they never become tasks.',
+          'Smart capitalization and auto-spell-check while you type are on by default in Settings under "General editing and autosave": the first letter of a new sentence and a lone "i" are capitalized, and misspelled words and grammar issues are underlined while you type.',
+          'NVDA header commands work in spreadsheets again: NVDA+Shift+C and NVDA+Shift+R no longer type into the cell. To type a capital first letter in a cell, press F2 first.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Sub-sections open with keyboard focus on the first row of the Notes and Files grid, not the bottom.',
+          'Calendar announces itself after its focus move when opened from its shortcut (Ctrl+5).',
+          'Tags and metadata can now be edited and removed (Ctrl+M), not just added.',
+          'The higher pitch for a capitalized letter comes from the screen reader’s own capital setting — the app announces the capital but cannot force the pitch. In plain-text notes the underlines are visual-only and F7 reviews them; in rich text they are exposed to the screen reader.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

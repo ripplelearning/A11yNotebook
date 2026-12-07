@@ -65,19 +65,18 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.34 fixes the 1.9.33
+    // Only the running version's entries: 1.9.35 fixes the 1.9.34
     // retest findings.
-    expect(screen.getByText(/Dictation transcribes live now/)).toBeInTheDocument();
-    expect(screen.getByText(/Spreadsheet keys work like Excel/)).toBeInTheDocument();
-    expect(screen.getByText(/Spreadsheet cells now announce exactly/)).toBeInTheDocument();
-    expect(screen.getByText(/Cut and copy now place the real file/)).toBeInTheDocument();
-    expect(screen.getByText(/appears as Type "Sub-section"/)).toBeInTheDocument();
-    expect(screen.getByText(/Cognitive Tools is now Ctrl\+7/)).toBeInTheDocument();
-    expect(screen.getByText(/typing then an arrow key commits/)).toBeInTheDocument();
-    expect(screen.getByText(/Calendar announces when opened/)).toBeInTheDocument();
-    expect(screen.getByText(/Insert Attachment now works from reading mode/)).toBeInTheDocument();
-    expect(screen.getByText(/attached-PDF "Missing note" error/)).toBeInTheDocument();
-    expect(screen.getByText(/rendering is hardened/)).toBeInTheDocument();
+    expect(screen.getByText(/Dictation transcribes the whole recording/)).toBeInTheDocument();
+    expect(screen.getByText(/Tab-grown spreadsheet columns now get Excel-style/)).toBeInTheDocument();
+    expect(screen.getByText(/Pasting a note into a Google Drive folder/)).toBeInTheDocument();
+    expect(screen.getByText(/Checklists are here/)).toBeInTheDocument();
+    expect(screen.getByText(/Smart capitalization and auto-spell-check/)).toBeInTheDocument();
+    expect(screen.getByText(/NVDA header commands work in spreadsheets/)).toBeInTheDocument();
+    expect(screen.getByText(/Sub-sections open with keyboard focus/)).toBeInTheDocument();
+    expect(screen.getByText(/Calendar announces itself after its focus move/)).toBeInTheDocument();
+    expect(screen.getByText(/Tags and metadata can now be edited and removed/)).toBeInTheDocument();
+    expect(screen.getByText(/higher pitch for a capitalized letter/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
@@ -86,8 +85,8 @@ describe('Tutorial dialog', () => {
 
   it("shows only the current version's entries in What's New mode", () => {
     render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
-    expect(screen.getByText(/Dictation transcribes live now/)).toBeInTheDocument();
-    expect(screen.getByText(/Spreadsheet cells now announce exactly/)).toBeInTheDocument();
+    expect(screen.getByText(/Dictation transcribes the whole recording/)).toBeInTheDocument();
+    expect(screen.getByText(/Tab-grown spreadsheet columns now get Excel-style/)).toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();
   });
