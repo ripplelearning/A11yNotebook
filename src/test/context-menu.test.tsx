@@ -63,16 +63,16 @@ describe('global context menu', () => {
     const items = within(menu).getAllByRole('menuitem');
     expect(items[0]).toHaveFocus();
     // A shifted letter is typing, not a chord: Shift+R jumps to the
-    // first "r" item, "Reveal this item in Explorer".
+    // first "r" item, "Rename selected item".
     fireEvent.keyDown(items[0], { key: 'R', shiftKey: true });
-    expect(within(menu).getByRole('menuitem', { name: 'Reveal this item in Explorer' })).toHaveFocus();
+    expect(within(menu).getByRole('menuitem', { name: 'Rename selected item' })).toHaveFocus();
     // Let the type-ahead buffer clear, so the next presses start fresh.
     await new Promise((resolve) => setTimeout(resolve, 800));
     // Where the NVDA modifier key itself reaches the page, holding it
     // plus a plain letter is a chord too, not a jump.
     fireEvent.keyDown(window, { key: 'Insert' });
     fireEvent.keyDown(document.activeElement!, { key: 'r' });
-    expect(within(menu).getByRole('menuitem', { name: 'Reveal this item in Explorer' })).toHaveFocus();
+    expect(within(menu).getByRole('menuitem', { name: 'Rename selected item' })).toHaveFocus();
     fireEvent.keyUp(window, { key: 'Insert' });
     // Releasing the modifier restores type-ahead.
     fireEvent.keyDown(document.activeElement!, { key: 'o' });
