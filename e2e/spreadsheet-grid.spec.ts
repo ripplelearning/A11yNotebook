@@ -11,6 +11,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  runPaletteCommand,
   seedLibrary,
   statusLine,
   waitForApp,
@@ -343,6 +344,75 @@ test('Tab in the last column adds a column, Enter moves to the first column of t
     await expect(cell(page, 'empty, C3')).toBeFocused();
     await pressGridEdge(page, 'Home');
     await expect(cell(page, 'Rent, A1')).toBeFocused();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Tab-grown columns past 50 keep Excel-style letters and never restart at A', async () => {
+  // The 1.9.34 retest: a Tab-grown column past the blank sheet's 50
+  // columns spoke its coordinate as A1 again. Column letters continue
+  // past Z — AY, AZ, BA — so a grown column's coordinate is its own
+  // from the moment it is created, in navigation mode and from the
+  // editor, and the Z-to-AA boundary names the same way.
+  // One launch plus a spreadsheet create is slow on a cold runner.
+  test.setTimeout(240000);
+  let app: ElectronApplication | null = null;
+  const paths = seedLibrary([{ name: 'Research', files: [{ name: 'Alpha.md', content: '# Alpha\n' }] }]);
+  try {
+    const launched = await launchApp(paths.userDataDir);
+    app = launched.app;
+    const page = launched.page;
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+    await waitForApp(page);
+    await dismissTutorial(page);
+    await openNotebook(page, 'Research');
+    await runPaletteCommand(page, 'New note');
+    const dialog = page.getByRole('dialog', { name: 'New note' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('New Note Name').fill('Wide');
+    await dialog.getByLabel('Note format').selectOption('spreadsheet');
+    await dialog.getByRole('button', { name: 'New note', exact: true }).click();
+    await expect(statusLine(page)).toContainText('Spreadsheet created.', { timeout: 30000 });
+    const grid = page.getByRole('grid', { name: 'Sheet1 — 50 rows' });
+    await expect(grid).toBeVisible({ timeout: 30000 });
+
+    // AX1 is the last column of the blank 50-column sheet (index 49).
+    const ax1 = cell(page, 'empty, AX1');
+    await ax1.click();
+    await expect(ax1).toBeFocused();
+    // Tab grows a column and moves into it: AY1, then AZ1, then BA1 —
+    // never A1 again.
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, AY1')).toBeFocused();
+    await expect(statusLine(page)).toContainText('Column AY added.', { timeout: 30000 });
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, AZ1')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, BA1')).toBeFocused();
+    await expect(statusLine(page)).toContainText('Column BA added.', { timeout: 30000 });
+    // The header row spells the new letters too.
+    const headers = await grid.locator('thead th').allTextContents();
+    expect(headers.slice(-3)).toEqual(['AY', 'AZ', 'BA']);
+
+    // The editor path grows the same way: type in the last column and
+    // Tab commits and grows, with the value kept behind.
+    const ba1 = cell(page, 'empty, BA1');
+    await ba1.click();
+    await page.keyboard.press('x');
+    await expect(page.getByRole('textbox', { name: 'empty, BA1' })).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, BB1')).toBeFocused();
+    await expect(cell(page, 'x, BA1')).toBeVisible();
+    await expect(statusLine(page)).toContainText('Column BB added.', { timeout: 30000 });
+
+    // The Z-to-AA boundary names the same way inside the sheet.
+    const z1 = cell(page, 'empty, Z1');
+    await z1.click();
+    await page.keyboard.press('Tab');
+    await expect(cell(page, 'empty, AA1')).toBeFocused();
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
