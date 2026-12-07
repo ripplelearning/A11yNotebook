@@ -140,6 +140,7 @@ describe('note metadata dialog for files without front matter', () => {
         initialEntries={fileMetadataToEntries({
           tags: [],
           fields: { topics: ['a11y', 'wcag'] },
+          removedTags: [],
         })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
