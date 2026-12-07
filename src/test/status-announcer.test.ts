@@ -206,6 +206,28 @@ describe('createStatusAnnouncer', () => {
     }
   });
 
+  it('a later announcement supersedes a pending one even when a direct write lands in between', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      // The closed-app wake focus announces the specific due reminder
+      // once its row has focus, after navigating to Reminders. The
+      // specific message is queued after the navigation one, so it must
+      // be the only announcement that lands — the pending navigation
+      // announcement must never overwrite it, whatever a direct write
+      // in between did to the region text.
+      announce('Reminders');
+      state.set('Opened library Study.');
+      announce('Due reminder: Take medicine');
+      vi.advanceTimersByTime(50);
+      expect(state.seen).toEqual(['Opened library Study.', 'Due reminder: Take medicine']);
+      expect(state.value).toBe('Due reminder: Take medicine');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a repeated announcement dropped by an intervening write does not lose the next fresh one', () => {
     vi.useFakeTimers();
     try {

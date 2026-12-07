@@ -7447,8 +7447,6 @@ export default function App() {
 
   const openLibraryRef = useRef(openLibrary);
   openLibraryRef.current = openLibrary;
-  const navigateScreenRef = useRef(navigateScreen);
-  navigateScreenRef.current = navigateScreen;
 
   // Read the wake focus target once on launch. The main process serves
   // it one-shot, so a second read returns null; the ref guard also
@@ -7494,7 +7492,17 @@ export default function App() {
       return;
     }
     setReminderTabOpen(true);
-    navigateScreenRef.current('reminders');
+    // Navigate without the navigation announcement: the focus effect
+    // below announces the specific due reminder once its row has focus,
+    // and a 'Reminders' announcement queued here would race it — the
+    // announcer's 50 ms timer can fire before the row-focus effect runs
+    // on a slow machine, and its stale-write guard then drops the
+    // specific message (the guard reads the region through a ref that
+    // only updates when React commits a render, so a delivery whose
+    // render has not committed yet leaves the guard comparing a stale
+    // base). The focus effect announces 'Reminders' instead when the
+    // row cannot take focus.
+    setSelectedTab('reminders');
     setPendingWakeFocusId(wakeFocus.reminderId);
     setWakeFocus(null);
   }, [wakeFocus, vault, securityLocked, reminderState.loaded, reminderState.reminders]);
@@ -7508,15 +7516,29 @@ export default function App() {
     if (!pendingWakeFocusId || selectedTab !== 'reminders') return;
     const id = pendingWakeFocusId;
     setPendingWakeFocusId(null);
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
+      // A dialog keeps focus: announce the destination instead of the
+      // specific reminder — the dialog itself presents that.
+      announceStatus('Reminders');
+      return;
+    }
     const row = Array.from(document.querySelectorAll('[data-reminder-id]')).find(
       (element) => element.getAttribute('data-reminder-id') === id,
     );
-    if (!(row instanceof HTMLElement)) return;
+    if (!(row instanceof HTMLElement)) {
+      announceStatus('Reminders');
+      return;
+    }
     row.focus();
     const item = reminderState.reminders.find((entry) => entry.id === id);
-    if (item) setStatusMessage(`Due reminder: ${item.title}, ${new Date(item.scheduledAt).toLocaleString()}`);
-  }, [pendingWakeFocusId, selectedTab, reminderState.reminders]);
+    // Announce through the shared announcer, not a direct status write:
+    // the delayed set lands after the focus move, so the screen reader
+    // hears it instead of the row's own announcement (see
+    // status-announcer.ts). The wake effect navigates without
+    // announcing, so no navigation announcement competes with this one.
+    if (item) announceStatus(`Due reminder: ${item.title}, ${new Date(item.scheduledAt).toLocaleString()}`);
+    else announceStatus('Reminders');
+  }, [pendingWakeFocusId, selectedTab, reminderState.reminders, announceStatus]);
 
   // Focus a task or reminder opened from a search result once its view
   // has rendered. Task and reminder rows already carry data-task-id /
