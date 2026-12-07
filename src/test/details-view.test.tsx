@@ -249,27 +249,26 @@ describe('accessible details view', () => {
     expect(report).toHaveFocus();
   });
 
-  it('a shifted letter or an NVDA-modifier chord never jumps type-ahead', () => {
+  it('a shifted letter jumps type-ahead, but an NVDA-modifier chord never does', () => {
     renderDetails();
     const grid = screen.getByRole('grid', { name: 'Notebook items' });
     const alpha = within(grid).getByRole('gridcell', { name: 'Alpha.md' });
     const report = within(grid).getByRole('gridcell', { name: 'Report.pdf' });
 
     alpha.focus();
-    // A real Shift+R arrives with shiftKey set; a bare "R" without it is
-    // what the test above covers. NVDA+Shift+R leaks through as exactly
-    // this shifted letter, so it must not jump.
+    // A shifted letter is typing, not a chord: Shift+R jumps to the
+    // first "r" item, Report.pdf.
     fireEvent.keyDown(alpha, { key: 'R', shiftKey: true });
-    expect(alpha).toHaveFocus();
+    expect(report).toHaveFocus();
     // Where the NVDA modifier key itself reaches the page, holding it
     // plus a plain letter is a chord too, not a jump.
     fireEvent.keyDown(window, { key: 'Insert' });
-    fireEvent.keyDown(alpha, { key: 'r' });
-    expect(alpha).toHaveFocus();
+    fireEvent.keyDown(report, { key: 'r' });
+    expect(report).toHaveFocus();
     fireEvent.keyUp(window, { key: 'Insert' });
     // Releasing the modifier restores type-ahead.
-    fireEvent.keyDown(alpha, { key: 'r' });
-    expect(report).toHaveFocus();
+    fireEvent.keyDown(report, { key: 'b' });
+    expect(within(grid).getByRole('gridcell', { name: 'Beta.md' })).toHaveFocus();
   });
 
   it('keeps one tab stop and includes sortable headers in grid keyboard navigation', () => {

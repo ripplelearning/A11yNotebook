@@ -201,31 +201,41 @@ test('F2 edits, Enter commits and moves down, Escape cancels, typing starts edit
   }
 });
 
-test('screen-reader chords never type into a cell, while plain typing still edits', async () => {
+test('capital letters type into a cell, while screen-reader chords never do', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
     const a1 = cell(page, 'Rent, A1');
     await a1.click();
     await expect(a1).toBeFocused();
+    // Typing a capital is just Shift+letter — no NVDA key involved —
+    // so it starts editing with the capital, including the C and R
+    // that the NVDA header commands use with the Insert key held.
+    // (Shift+KeyC, not Shift+c: Playwright injects the unshifted key
+    // for a single-character name, so only the physical-key form
+    // delivers a real capital to the page.)
+    await page.keyboard.press('Shift+KeyC');
+    await expect(page.getByRole('textbox', { name: 'Rent, A1' })).toHaveValue('C');
+    await page.keyboard.press('Escape');
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    await page.keyboard.press('Shift+KeyR');
+    await expect(page.getByRole('textbox', { name: 'Rent, A1' })).toHaveValue('R');
+    await page.keyboard.press('Escape');
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
     // NVDA+Shift+C and NVDA+Shift+R have no binding in a web page, so
-    // in focus mode NVDA passes them through as a shifted letter. The
-    // grid must leave the cell alone instead of typing the letter.
-    // Playwright cannot run NVDA, so the shifted letter itself is the
-    // stand-in for the leaked chord; the Insert-held case below covers
-    // the modifier tracking in the real app.
-    await page.keyboard.press('Shift+c');
-    await expect(page.getByRole('textbox')).toHaveCount(0);
-    await expect(cell(page, 'Rent, A1')).toBeFocused();
-    await page.keyboard.press('Shift+r');
-    await expect(page.getByRole('textbox')).toHaveCount(0);
-    await expect(cell(page, 'Rent, A1')).toBeFocused();
-    // Holding the NVDA modifier key (Insert) plus a plain letter is a
-    // chord too, not typing.
+    // in focus mode NVDA passes them through. The chord includes the
+    // Insert (NVDA) key, so holding it plus a shifted letter is a
+    // chord, not typing — the grid must leave the cell alone.
     await page.keyboard.down('Insert');
-    await page.keyboard.press('c');
-    await page.keyboard.up('Insert');
+    await page.keyboard.press('Shift+KeyC');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, 'Rent, A1')).toBeFocused();
+    await page.keyboard.press('Shift+KeyR');
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    await expect(cell(page, 'Rent, A1')).toBeFocused();
+    await page.keyboard.up('Insert');
     // Releasing the modifier restores typing. A shifted symbol is
     // covered in the unit tests instead: Playwright's injected
     // Shift+digit delivers key "4" with shiftKey set, not the "$" a

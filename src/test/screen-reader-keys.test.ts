@@ -19,13 +19,27 @@ describe('screen-reader modifier chords', () => {
     expect(isLeakedScreenReaderChord(chord({ key: 'x' }))).toBe(false);
   });
 
-  it('a shifted letter is the leaked NVDA+Shift+letter shape', () => {
-    // NVDA+Shift+C sets the column headers, NVDA+Shift+R the row
-    // headers. NVDA's hook swallows the modifier press itself, so the
-    // page only ever sees the shifted letter.
+  it('a shifted letter with no screen-reader modifier held is typing, not a chord', () => {
+    // Typing a capital is just Shift+letter: NVDA+Shift+C and
+    // NVDA+Shift+R include the Insert (NVDA) key, so a shifted letter
+    // with no modifier held must type normally in a cell.
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'R', shiftKey: true }))).toBe(false);
+    expect(isLeakedScreenReaderChord(chord({ key: 'Z', shiftKey: true }))).toBe(false);
+  });
+
+  it('a shifted letter typed while Insert or CapsLock is held is a chord', () => {
+    // Shift+Insert+C and Shift+Insert+R are the NVDA header commands:
+    // the modifier is held, so the letter must never type.
+    fireEvent.keyDown(window, { key: 'Insert' });
     expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(true);
     expect(isLeakedScreenReaderChord(chord({ key: 'R', shiftKey: true }))).toBe(true);
-    expect(isLeakedScreenReaderChord(chord({ key: 'Z', shiftKey: true }))).toBe(true);
+    fireEvent.keyUp(window, { key: 'Insert' });
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(false);
+    fireEvent.keyDown(window, { key: 'CapsLock' });
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(true);
+    fireEvent.keyUp(window, { key: 'CapsLock' });
+    expect(isLeakedScreenReaderChord(chord({ key: 'C', shiftKey: true }))).toBe(false);
   });
 
   it('a shifted symbol or digit is not a screen-reader command', () => {

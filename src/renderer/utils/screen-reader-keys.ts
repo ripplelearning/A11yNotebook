@@ -9,34 +9,25 @@
  * ordinary shifted letter, and a grid that starts editing on any typed
  * character turns it into a typed "c" or "r" in the active cell.
  *
- * The modifier itself cannot be read off the letter's key event: NVDA's
- * low-level keyboard hook swallows a single press of its modifier key
- * (pressing it twice sends it through instead), so the page never sees
- * an Insert or CapsLock keydown for a real NVDA chord, and there is no
- * "Insert held" flag on a KeyboardEvent. Two shapes are visible instead,
- * and this helper catches both:
+ * A leaked chord is only ever treated as one when the NVDA modifier is
+ * actually held down. That is the whole point of the chord: NVDA+Shift+C
+ * and NVDA+Shift+R include the Insert (or CapsLock) key, while typing a
+ * capital letter is just Shift+letter, with no NVDA key involved. The
+ * two are different key presses and must be told apart — an earlier
+ * version of this helper also matched a shifted letter on its own, which
+ * made every capital first letter in a cell need F2 first. It must not:
+ * a shifted letter with no screen-reader modifier held is typing.
  *
- * - the modifier key IS seen held down (no screen reader running, the
- *   double-press pass-through, or another screen reader that lets the
- *   modifier through): tracked here from window keydown/keyup.
- * - a shifted letter with no Ctrl, Meta, or Alt held: the exact shape of
- *   a leaked NVDA+Shift+letter chord. Shifted digits and symbols are
- *   left alone — no screen-reader command uses them, and cells do start
- *   with "$100" or "50%".
- *
- * A shifted letter is also how a capital first letter is typed, so the
- * trade is deliberate: in the grid, a capital first letter now needs F2
- * (or a double-click) before typing, while plain letters, digits, and
- * shifted symbols still start editing directly. Once the cell editor is
- * open, typing is untouched — the editor is a text input, and shifted
- * letters must type there. Type-ahead only matches case-insensitively,
- * so ignoring a shifted letter there costs nothing: a plain "c" jumps
- * to the same item "C" would have.
+ * The modifier key is tracked here from window keydown/keyup: when NVDA
+ * passes a chord through, the modifier press reaches the page along
+ * with the letter, so the tracker sees it held at the moment the letter
+ * arrives. (If a reader's hook ever swallowed the modifier press
+ * entirely, the chord would be indistinguishable from typing a capital,
+ * and only a retest with that reader could tell us — see the caveat on
+ * isLeakedScreenReaderChord.)
  */
 
 type KeyLike = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>;
-
-const LETTER = /^\p{L}$/u;
 
 let trackingInstalled = false;
 let insertHeld = false;
@@ -73,9 +64,9 @@ function ensureScreenReaderKeyTracking(): void {
 
 /**
  * Whether the Insert or CapsLock key is physically held down right now.
- * With a screen reader running this is usually false even mid-chord —
- * the reader's hook swallows the modifier press — so callers must not
- * rely on this alone; see isLeakedScreenReaderChord.
+ * This is the signal isLeakedScreenReaderChord gates on: a leaked
+ * NVDA+Shift+C / NVDA+Shift+R chord reaches the page with its modifier
+ * held, while typing a capital is just Shift+letter with no NVDA key.
  */
 export function isScreenReaderModifierHeld(): boolean {
   ensureScreenReaderKeyTracking();
@@ -85,17 +76,23 @@ export function isScreenReaderModifierHeld(): boolean {
 /**
  * Whether this keydown is a screen-reader modifier chord that leaked
  * through to the page, and the app must not act on it: no typing into a
- * cell, no type-ahead jump, no grid command. True for a printable
- * character typed while Insert or CapsLock is held, and for a shifted
- * letter — the NVDA+Shift+C / NVDA+Shift+R shape — whose modifier the
- * page can never see. False for app shortcuts (Ctrl, Meta, or Alt held)
- * and for non-printable keys, so the grid's own Shift+arrow, Ctrl+Z,
- * and Ctrl+Shift+Z handling is unaffected.
+ * cell, no type-ahead jump, no grid command. True only for a printable
+ * character typed while Insert or CapsLock — the NVDA modifier — is
+ * held down. A shifted letter on its own is NOT a chord: it is how a
+ * capital letter is typed, and it must type normally. False for app
+ * shortcuts (Ctrl, Meta, or Alt held) and for non-printable keys, so the
+ * grid's own Shift+arrow, Ctrl+Z, and Ctrl+Shift+Z handling is
+ * unaffected.
+ *
+ * Caveat: this rests on the NVDA modifier press reaching the page when
+ * the chord is passed through. If a reader's hook swallowed the modifier
+ * press entirely, its chord would arrive as a bare shifted letter and
+ * this helper could not tell it from typing a capital — that can only
+ * be settled by retesting with the reader itself.
  */
 export function isLeakedScreenReaderChord(event: KeyLike): boolean {
   ensureScreenReaderKeyTracking();
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   if (event.key.length !== 1) return false;
-  if (insertHeld || capsLockHeld) return true;
-  return event.shiftKey && LETTER.test(event.key);
+  return insertHeld || capsLockHeld;
 }
