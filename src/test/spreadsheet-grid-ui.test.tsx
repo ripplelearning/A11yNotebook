@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
 import { createStatusAnnouncer, type StatusAnnouncer } from '../renderer/status-announcer';
@@ -896,7 +896,11 @@ describe('blank spreadsheet note', () => {
     stubVault();
     renderSheet();
     await screen.findByRole('grid', { name: 'Budget — 3 rows' });
-    expect(screen.getByLabelText('Rent, A1')).toHaveFocus();
+    // The first cell exists in the DOM before the load-time focus effect
+    // runs (a deferred useEffect), so wait for focus instead of asserting
+    // it synchronously: under load the cell is found while focus is still
+    // on <body> and the assertion flakes.
+    await waitFor(() => expect(screen.getByLabelText('Rent, A1')).toHaveFocus(), { timeout: 10000 });
   });
 
   it('moves focus to the first cell again when a spreadsheet is reopened after a remount', async () => {
@@ -905,12 +909,13 @@ describe('blank spreadsheet note', () => {
     // instead of staying in the Notes and Files grid.
     const { unmount } = renderBlank();
     const first = await screen.findByLabelText('empty, A1');
-    expect(first).toHaveFocus();
+    await waitFor(() => expect(first).toHaveFocus(), { timeout: 10000 });
     first.blur();
     expect(first).not.toHaveFocus();
     unmount();
     renderBlank();
-    expect(await screen.findByLabelText('empty, A1')).toHaveFocus();
+    const reopened = await screen.findByLabelText('empty, A1');
+    await waitFor(() => expect(reopened).toHaveFocus(), { timeout: 10000 });
   });
 
   it('opens a blank sheet as 50 rows by 50 columns with focus on the first cell', async () => {
@@ -920,7 +925,9 @@ describe('blank spreadsheet note', () => {
     // assistive technology (see the headers tests below).
     expect(within(grid).getByText('AX')).toBeInTheDocument();
     expect(screen.getByLabelText('empty, AX50')).toBeInTheDocument();
-    expect(screen.getByLabelText('empty, A1')).toHaveFocus();
+    // Same deferred load-time focus effect as the tests above: the A1
+    // cell is in the DOM before focus lands on it.
+    await waitFor(() => expect(screen.getByLabelText('empty, A1')).toHaveFocus(), { timeout: 10000 });
   });
 
   it('Tab in the last column adds a column and moves into it', async () => {
