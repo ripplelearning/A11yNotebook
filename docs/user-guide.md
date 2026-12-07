@@ -1410,7 +1410,9 @@ cells — the app tells you the range and how big it is, for example
 sheet, pick the sheet from the **Sheet** list, or press
 **Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Each
 cell announces its value first and then its coordinate, for example
-"Rent, A1".
+"Rent, A1". Column letters continue past Z — AA, AB, and so on — so a
+column grown past the first 50 columns still has its own coordinate,
+for example AY1, and no two columns share a letter.
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
 typing — typing replaces the cell with what you type. To start a cell

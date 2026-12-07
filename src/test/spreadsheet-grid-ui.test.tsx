@@ -808,6 +808,35 @@ describe('blank spreadsheet note', () => {
     expect(screen.getByText('AY')).toBeInTheDocument();
   });
 
+  it('a Tab-grown column states its own position instead of restarting at the first column', async () => {
+    // The 1.9.34 retest: a Tab-grown column past the blank sheet's 50
+    // columns was spoken as if it were A1 again. The cell's label was
+    // already right ("empty, AY1"), so the position a screen reader
+    // infers from the DOM is what restarted: the letter/number header
+    // row and column are hidden from assistive technology and the
+    // column is added dynamically, so every row and cell now states
+    // its own spreadsheet position and the grid states its own size.
+    renderBlank();
+    const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });
+    expect(grid).toHaveAttribute('aria-rowcount', '50');
+    expect(grid).toHaveAttribute('aria-colcount', '50');
+    expect(screen.getByLabelText('empty, A1')).toHaveAttribute('aria-colindex', '1');
+    expect(screen.getByLabelText('empty, AX50')).toHaveAttribute('aria-colindex', '50');
+    expect(screen.getByLabelText('empty, AX50').closest('[role="row"]')).toHaveAttribute(
+      'aria-rowindex',
+      '50',
+    );
+    const last = screen.getByLabelText('empty, AX50');
+    fireEvent.click(last);
+    fireEvent.keyDown(last, { key: 'Tab' });
+    const grown = screen.getByLabelText('empty, AY50');
+    expect(grown).toHaveFocus();
+    expect(grown).toHaveAttribute('aria-colindex', '51');
+    expect(grown.closest('[role="row"]')).toHaveAttribute('aria-rowindex', '50');
+    expect(grid).toHaveAttribute('aria-colcount', '51');
+    expect(grid).toHaveAttribute('aria-rowcount', '50');
+  });
+
   it('Enter in the last row adds a row and moves into its first cell', async () => {
     renderBlank();
     const last = await screen.findByLabelText('empty, AX50');

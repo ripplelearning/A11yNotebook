@@ -1233,9 +1233,21 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocusRef.current = false;
         }}
       >
+        {/*
+          The grid states its own size and every cell its own position:
+          the letter/number header row and column are hidden from
+          assistive technology, and Tab grows columns dynamically, so a
+          screen reader must not infer a cell's position from the DOM —
+          a grown column past 50 would otherwise be announced at the
+          start of the sheet again. The indexes are spreadsheet
+          coordinates (A1 is row 1, column 1), matching the coordinate
+          in each cell's label.
+        */}
         <table
           role="grid"
           aria-label={`${sheet.name} — ${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`}
+          aria-rowcount={rowCount}
+          aria-colcount={columnCount}
           onKeyDown={onGridKeyDown}
           onContextMenu={(event) => {
             // Right-click opens the cell menu for the cell under the
@@ -1282,7 +1294,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
               // cells of the displayed grid.
               const row = sheet.rows[rowIndex];
               return (
-                <tr key={rowIndex} role="row">
+                <tr key={rowIndex} role="row" aria-rowindex={rowIndex + 1}>
                   <th scope="row" role="rowheader" aria-hidden="true">
                     {rowIndex + 1}
                   </th>
@@ -1317,6 +1329,7 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                         aria-selected={inSelection}
                         aria-label={label}
                         aria-describedby={describedBy}
+                        aria-colindex={columnIndex + 1}
                         data-row={rowIndex}
                         data-column={columnIndex}
                         className={flags.columnHeader || flags.rowHeader ? 'spreadsheet-header-cell' : undefined}

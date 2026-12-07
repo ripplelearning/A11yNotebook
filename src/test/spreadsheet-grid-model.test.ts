@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMergedCellMap,
+  cellReference,
   clampPosition,
   describeCell,
   describeSelection,
@@ -171,6 +172,30 @@ describe('accessible names', () => {
     );
     expect(describeSelection({ anchor: { row: 0, column: 0 }, active: { row: 0, column: 2 } })).toBe(
       'A1 to C1, 1 row by 3 columns',
+    );
+  });
+
+  it('names cells past Z with Excel-style letters, never restarting at A', () => {
+    // The 1.9.34 retest: a Tab-grown column past the 50-column blank
+    // sheet must read AY1, AZ1, BA1 — the letters continue past Z so a
+    // coordinate is never ambiguous with an earlier column.
+    expect(cellReference(0, 26)).toBe('AA1');
+    expect(cellReference(0, 27)).toBe('AB1');
+    expect(cellReference(0, 50)).toBe('AY1');
+    expect(cellReference(0, 51)).toBe('AZ1');
+    expect(cellReference(0, 52)).toBe('BA1');
+    expect(cellReference(0, 53)).toBe('BB1');
+    expect(cellReference(0, 702)).toBe('AAA1');
+    expect(cellReference(0, 703)).toBe('AAB1');
+    expect(describeCell(0, 26, { text: '' }, EMPTY_MERGED)).toBe('empty, AA1');
+    expect(describeCell(0, 50, { text: '' }, EMPTY_MERGED)).toBe('empty, AY1');
+    expect(describeCell(0, 52, { text: 'Total' }, EMPTY_MERGED)).toBe('Total, BA1');
+    expect(describeCell(0, 702, { text: '' }, EMPTY_MERGED)).toBe('empty, AAA1');
+    expect(describeSelection({ anchor: { row: 0, column: 25 }, active: { row: 0, column: 27 } })).toBe(
+      'Z1 to AB1, 1 row by 3 columns',
+    );
+    expect(describeSelection({ anchor: { row: 0, column: 49 }, active: { row: 0, column: 52 } })).toBe(
+      'AX1 to BA1, 1 row by 4 columns',
     );
   });
 });
