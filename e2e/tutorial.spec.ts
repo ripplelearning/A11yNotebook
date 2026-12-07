@@ -80,18 +80,12 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.35 fixes the 1.9.34
+    // Only the running version's entries: 1.9.36 fixes the 1.9.35
     // retest findings.
-    await expect(whatsNew.getByText(/Dictation transcribes the whole recording/)).toBeVisible();
-    await expect(whatsNew.getByText(/Tab-grown spreadsheet columns now get Excel-style/)).toBeVisible();
-    await expect(whatsNew.getByText(/Pasting a note into a Google Drive folder/)).toBeVisible();
-    await expect(whatsNew.getByText(/Checklists are here/)).toBeVisible();
-    await expect(whatsNew.getByText(/Smart capitalization and auto-spell-check/)).toBeVisible();
-    await expect(whatsNew.getByText(/NVDA header commands work in spreadsheets/)).toBeVisible();
-    await expect(whatsNew.getByText(/Sub-sections open with keyboard focus/)).toBeVisible();
-    await expect(whatsNew.getByText(/Calendar announces itself after its focus move/)).toBeVisible();
-    await expect(whatsNew.getByText(/Tags and metadata can now be edited and removed/)).toBeVisible();
-    await expect(whatsNew.getByText(/higher pitch for a capitalized letter/)).toBeVisible();
+    await expect(whatsNew.getByText(/Pasting \.docx and \.txt files from File Explorer/)).toBeVisible();
+    await expect(whatsNew.getByText(/Typing a capital letter directly/)).toBeVisible();
+    await expect(whatsNew.getByText(/Pressing Ctrl\+5 now lands focus on the Calendar/)).toBeVisible();
+    await expect(whatsNew.getByText(/Removing tags now sticks/)).toBeVisible();
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
     await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);

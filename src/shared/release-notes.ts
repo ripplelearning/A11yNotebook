@@ -423,6 +423,28 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.36 fixes the 1.9.35 retest findings. All four items revisit
+  // 1.9.35 fixes that did not change her retest result, and are worded
+  // as re-fixes.
+  {
+    version: '1.9.36',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Pasting .docx and .txt files from File Explorer into the app works again. The 1.9.35 fix read only Chromium’s text/uri-list form of the clipboard; a real Explorer copy carries the file list in several formats at once, and the app now reads the raw FileNameW format too.',
+          'Typing a capital letter directly (Shift+letter) works in spreadsheet cells again. Only a chord with the Insert/NVDA key held is treated as a screen-reader command; the 1.9.35 fix blocked every Shift+letter, which made capitals need F2 first.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Pressing Ctrl+5 now lands focus on the Calendar view’s own heading, so NVDA announces "Calendar" instead of the previous view’s name. The 1.9.35 fix re-timed the announcement, but the spoken name came from the focused element’s old label, not the live region.',
+          'Removing tags now sticks. The Tags list and the metadata dialog now read from the same source, and tags that came with a captured webpage can be removed from the dialog; removed tags stay removed after relaunch. On the first launch of 1.9.36 the search cache is rebuilt, so tags removed in 1.9.35 that still show will disappear on that rebuild; author tags stay hidden only once re-removed in the dialog.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

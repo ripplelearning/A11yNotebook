@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.36')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.37')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -123,6 +123,21 @@ describe('release notes by version', () => {
     );
   });
 
+  it("1.9.36 fixes the 1.9.35 retest findings: two new items and two fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.36');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(4);
+    expect(allItems(sections)).toContain(
+      'Pasting .docx and .txt files from File Explorer into the app works again. The 1.9.35 fix read only Chromium’s text/uri-list form of the clipboard; a real Explorer copy carries the file list in several formats at once, and the app now reads the raw FileNameW format too.',
+    );
+    expect(allItems(sections)).toContain(
+      'Typing a capital letter directly (Shift+letter) works in spreadsheet cells again. Only a chord with the Insert/NVDA key held is treated as a screen-reader command; the 1.9.35 fix blocked every Shift+letter, which made capitals need F2 first.',
+    );
+    expect(allItems(sections)).toContain(
+      'Removing tags now sticks. The Tags list and the metadata dialog now read from the same source, and tags that came with a captured webpage can be removed from the dialog; removed tags stay removed after relaunch. On the first launch of 1.9.36 the search cache is rebuilt, so tags removed in 1.9.35 that still show will disappear on that rebuild; author tags stay hidden only once re-removed in the dialog.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -142,11 +157,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(108);
+    expect(items).toHaveLength(112);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'The higher pitch for a capitalized letter comes from the screen reader’s own capital setting — the app announces the capital but cannot force the pitch. In plain-text notes the underlines are visual-only and F7 reviews them; in rich text they are exposed to the screen reader.',
+      'Removing tags now sticks. The Tags list and the metadata dialog now read from the same source, and tags that came with a captured webpage can be removed from the dialog; removed tags stay removed after relaunch. On the first launch of 1.9.36 the search cache is rebuilt, so tags removed in 1.9.35 that still show will disappear on that rebuild; author tags stay hidden only once re-removed in the dialog.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {
