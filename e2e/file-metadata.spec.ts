@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   closeApp,
   dismissTutorial,
@@ -20,6 +20,13 @@ import {
  * page had no way to edit tags or metadata at all. The grid context
  * menu offers it for every file type, and the record is stored beside
  * the file, so reopening the dialog shows the saved tags.
+ *
+ * 1.9.34 retest: adding worked, but existing tags and metadata could
+ * not be edited or removed. Each tag now has its own field and remove
+ * button, each metadata field its own remove button, and removals are
+ * announced — so the tests below cover add → edit → remove for both
+ * tags and a metadata field, and verify the result survives an app
+ * relaunch.
  */
 
 async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Page; paths: SeedPaths }> {
@@ -30,9 +37,26 @@ async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Pa
       files: [
         { name: 'Page.webpage.html', content: '<h1>Captured page</h1><p>Some text.</p>' },
         { name: 'Guide.pdf', content: pdf },
+        {
+          name: 'Note.md',
+          content: '---\ntags:\n  - research\n  - captured\nauthor: Sam\n---\n# Hello\n\nBody text.\n',
+        },
       ],
     },
   ]);
+  // An existing sidecar record for the PDF, so edit/remove start from
+  // saved values rather than from an empty dialog.
+  writeFileSync(
+    path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'),
+    JSON.stringify(
+      {
+        'Seeded/Guide.pdf': { tags: ['research', 'captured'], fields: { author: 'Sam' } },
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
   const { app, page } = await launchApp(paths.userDataDir);
   await waitForApp(page);
   await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
@@ -41,7 +65,25 @@ async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Pa
   return { app, page, paths };
 }
 
-async function openFileMetadata(page: Page, fileName: string): Promise<void> {
+/** Relaunch against the same library and user data: a reload check. */
+async function relaunchMetadataApp(paths: SeedPaths): Promise<{ app: ElectronApplication; page: Page }> {
+  const { app, page } = await launchApp(paths.userDataDir);
+  await waitForApp(page);
+  await dismissTutorial(page);
+  // A relaunch restores the last notebook directly ("Items in
+  // Seeded"), so the notebook row may already be open: wait for
+  // either the restored notebook grid or the library root, and only
+  // double-click into the notebook from the root.
+  const items = page.getByText('Items in Seeded', { exact: true });
+  const cell = page.getByRole('gridcell', { name: 'Seeded' });
+  await expect(items.or(cell)).toBeVisible({ timeout: 30000 });
+  if ((await items.count()) === 0) {
+    await openNotebook(page, 'Seeded');
+  }
+  return { app, page };
+}
+
+async function openFileMetadata(page: Page, fileName: string, dialogName: string): Promise<void> {
   const cell = page.getByRole('gridcell', { name: fileName, exact: true });
   await expect(cell).toBeVisible({ timeout: 30000 });
   await cell.click();
@@ -50,9 +92,7 @@ async function openFileMetadata(page: Page, fileName: string): Promise<void> {
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible({ timeout: 5000 });
   await page.getByRole('menuitem', { name: 'Edit tags and metadata…' }).click();
-  await expect(
-    page.getByRole('dialog', { name: `Tags and metadata — ${fileName}` }),
-  ).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('dialog', { name: dialogName })).toBeVisible({ timeout: 30000 });
 }
 
 test('a captured web page gets tags from the grid context menu and keeps them', async () => {
@@ -60,20 +100,19 @@ test('a captured web page gets tags from the grid context menu and keeps them', 
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
   try {
-    await openFileMetadata(page, 'Page.webpage.html');
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
     const dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
     await expect(dialog.getByText('This file has no tags or metadata fields yet.')).toBeVisible();
-    await dialog.getByLabel('New field name').fill('tags');
-    await dialog.getByLabel('New field value').fill('captured');
-    await dialog.getByRole('button', { name: 'Add field' }).click();
-    await expect(dialog.getByLabel('tags')).toHaveValue('captured');
+    await dialog.getByLabel('New tag').fill('captured');
+    await dialog.getByRole('button', { name: 'Add tag' }).click();
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('captured');
     await dialog.getByRole('button', { name: 'Apply metadata' }).click();
     await expect(statusLine(page)).toContainText('File metadata updated.');
     // Reopening the same file shows the saved tags: the record is
     // stored beside the file, not only in the dialog.
-    await openFileMetadata(page, 'Page.webpage.html');
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
     const reopened = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
-    await expect(reopened.getByLabel('tags')).toHaveValue('captured');
+    await expect(reopened.getByLabel('Tag 1')).toHaveValue('captured');
     await reopened.getByRole('button', { name: 'Cancel' }).click();
     expect(pageErrors).toEqual([]);
   } finally {
@@ -91,13 +130,145 @@ test('Ctrl+M edits tags for an open captured web page', async () => {
     await pressShortcut(page, 'Control+M');
     const dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
     await expect(dialog).toBeVisible({ timeout: 30000 });
-    await dialog.getByLabel('New field name').fill('tags');
-    await dialog.getByLabel('New field value').fill('captured');
-    await dialog.getByRole('button', { name: 'Add field' }).click();
+    await dialog.getByLabel('New tag').fill('captured');
+    await dialog.getByRole('button', { name: 'Add tag' }).click();
     await dialog.getByRole('button', { name: 'Apply metadata' }).click();
     await expect(statusLine(page)).toContainText('File metadata updated.');
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
+  }
+});
+
+test('Ctrl+M on an open PDF edits and removes tags and fields with the keyboard', async () => {
+  const { app, page, paths } = await launchMetadataApp();
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  try {
+    await openGridEntry(page, 'Guide.pdf');
+    await expect(page.getByRole('button', { name: 'OCR this file' }).first()).toBeVisible({ timeout: 30000 });
+    await pressShortcut(page, 'Control+M');
+    const dialog = page.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' });
+    await expect(dialog).toBeVisible({ timeout: 30000 });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('research');
+    await expect(dialog.getByLabel('Tag 2')).toHaveValue('captured');
+    // Keyboard-only edit: select all in the first tag box and retype.
+    await dialog.getByLabel('Tag 1').click();
+    await pressShortcut(page, 'Control+a');
+    await page.keyboard.type('fieldwork');
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    // Keyboard-only remove of the author field.
+    await dialog.getByRole('button', { name: 'Remove author' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByLabel('author')).toHaveCount(0);
+    await expect(dialog.getByRole('status')).toContainText('Removed field author.');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('File metadata updated.');
+    // Reopen with Ctrl+M while the PDF is still open.
+    await pressShortcut(page, 'Control+M');
+    const reopened = page.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' });
+    await expect(reopened).toBeVisible({ timeout: 30000 });
+    await expect(reopened.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    await expect(reopened.getByLabel('Tag 2')).toHaveValue('captured');
+    await expect(reopened.getByLabel('author')).toHaveCount(0);
+    await reopened.getByRole('button', { name: 'Cancel' }).click();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('sidecar tags and fields survive add, edit, remove, and an app relaunch', async () => {
+  const launched = await launchMetadataApp();
+  const { app, paths } = launched;
+  let { page } = launched;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let app2: ElectronApplication | null = null;
+  try {
+    // Edit: rename the first tag, change the author.
+    await openFileMetadata(page, 'Guide.pdf', 'Tags and metadata — Guide.pdf');
+    let dialog = page.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' });
+    await dialog.getByLabel('Tag 1').fill('fieldwork');
+    await dialog.getByLabel('author').fill('Jo');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('File metadata updated.');
+    // Reopen: the edit persisted.
+    await openFileMetadata(page, 'Guide.pdf', 'Tags and metadata — Guide.pdf');
+    dialog = page.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    await expect(dialog.getByLabel('Tag 2')).toHaveValue('captured');
+    await expect(dialog.getByLabel('author')).toHaveValue('Jo');
+    // Remove one tag and the field; keep the other tag.
+    await dialog.getByRole('button', { name: 'Remove tag captured' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed tag captured.');
+    await dialog.getByRole('button', { name: 'Remove author' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed field author.');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('File metadata updated.');
+    // Relaunch the app: the removal must survive the reload, and the
+    // kept tag must still be there.
+    await app.close();
+    ({ app: app2, page: page } = await relaunchMetadataApp(paths));
+    await openFileMetadata(page, 'Guide.pdf', 'Tags and metadata — Guide.pdf');
+    dialog = page.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    await expect(dialog.getByLabel('Tag 2')).toHaveCount(0);
+    await expect(dialog.getByLabel('author')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app2 ?? app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('note front-matter tags and fields survive add, edit, remove, and an app relaunch', async () => {
+  const launched = await launchMetadataApp();
+  const { app, paths } = launched;
+  let { page } = launched;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let app2: ElectronApplication | null = null;
+  try {
+    // Edit: rename the first tag, change the author.
+    await openFileMetadata(page, 'Note.md', 'Note metadata — Note.md');
+    let dialog = page.getByRole('dialog', { name: 'Note metadata — Note.md' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('research');
+    await expect(dialog.getByLabel('Tag 2')).toHaveValue('captured');
+    await dialog.getByLabel('Tag 1').fill('fieldwork');
+    await dialog.getByLabel('author').fill('Jo');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('Note metadata updated.');
+    // Reopen: the edit persisted.
+    await openFileMetadata(page, 'Note.md', 'Note metadata — Note.md');
+    dialog = page.getByRole('dialog', { name: 'Note metadata — Note.md' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    await expect(dialog.getByLabel('Tag 2')).toHaveValue('captured');
+    await expect(dialog.getByLabel('author')).toHaveValue('Jo');
+    // Remove one tag and the field; keep the other tag.
+    await dialog.getByRole('button', { name: 'Remove tag captured' }).click();
+    await dialog.getByRole('button', { name: 'Remove author' }).click();
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('Note metadata updated.');
+    // Relaunch the app: the removal must survive the reload.
+    await app.close();
+    ({ app: app2, page: page } = await relaunchMetadataApp(paths));
+    await openFileMetadata(page, 'Note.md', 'Note metadata — Note.md');
+    dialog = page.getByRole('dialog', { name: 'Note metadata — Note.md' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fieldwork');
+    await expect(dialog.getByLabel('Tag 2')).toHaveCount(0);
+    await expect(dialog.getByLabel('author')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app2 ?? app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
   }
 });

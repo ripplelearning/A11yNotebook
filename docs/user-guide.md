@@ -427,6 +427,27 @@ Escape leaves the conflict unsorted and tells you to pick an option; it
 does not throw your edits away. Switching libraries is blocked until
 unsaved work is saved or sorted out.
 
+### Tags and metadata
+
+Press Ctrl+M, or choose **Edit tags and metadata…** from a file's
+context menu, to tag the selected or open file and to add, edit, or
+remove its metadata. Markdown and plain-text notes keep tags and
+metadata in the note itself, at the top of the file; every other file
+type (captured web pages, PDFs, ePubs, spreadsheets, images, and the
+rest) keeps them in a record stored beside the file, so reopening the
+file — or the app — shows the same tags and fields.
+
+Each tag has its own field: edit the tag in place, or remove just that
+tag with its **Remove tag …** button. Each metadata field likewise has
+its own field and a **Remove …** button that removes the whole field.
+Add a tag with the **New tag** field and **Add tag** button, and add a
+field with the **New field name** and **New field value** fields and
+**Add field** button. Removing a tag or a field announces what was
+removed, and focus moves to the next field so you are never left
+without a place to continue. **Apply metadata** saves; **Cancel**
+throws your changes away. Tags are searchable and appear as tag
+suggestions for other files.
+
 ### Mathematics
 
 Write maths as plain shorthand and the app turns it into MathML, which
