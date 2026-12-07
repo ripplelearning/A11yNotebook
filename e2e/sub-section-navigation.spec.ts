@@ -63,6 +63,39 @@ async function launchSubSectionApp(): Promise<LaunchedApp> {
   return { app, page, paths };
 }
 
+async function launchSubSectionFocusApp(): Promise<LaunchedApp> {
+  // Like launchSubSectionApp, but the sub-section is NOT the first row
+  // of the root grid — "A note.md" sorts before "Archive copy" — and
+  // the sub-section holds two notes, so landing on the last row is
+  // distinguishable from landing on the first. The 1.9.34 retest found
+  // that Enter on a sub-section landed focus at the bottom of the
+  // grid; this seed reproduces that shape.
+  const paths = seedLibrary([
+    {
+      name: 'Research',
+      files: [{ name: 'A note.md', content: '# A note\n\nThe note.\n' }],
+    },
+    {
+      name: 'Archive',
+      files: [
+        { name: 'Archived.md', content: '# Archived\n\nOld note.\n' },
+        { name: 'Zebra.md', content: '# Zebra\n\nLast note.\n' },
+      ],
+    },
+    { name: 'Target', files: [{ name: 'Kept.md', content: '# Kept\n\nKept note.\n' }] },
+  ]);
+  const { app, page } = await launchApp(paths.userDataDir);
+  await waitForApp(page);
+  await dismissTutorial(page);
+  await app.evaluate(({ dialog }) => {
+    (dialog as unknown as { showMessageBox: unknown }).showMessageBox = async () => ({
+      response: 0,
+      checkboxChecked: false,
+    });
+  });
+  return { app, page, paths };
+}
+
 async function focusCell(page: Page, name: string) {
   const cell = page.getByRole('gridcell', { name, exact: true });
   await expect(cell).toBeVisible({ timeout: 30000 });
@@ -130,6 +163,40 @@ test('arrowing through the root grid never auto-enters a pasted sub-section; Ent
     await expect(page.getByRole('gridcell', { name: 'Archive copy', exact: true })).toBeFocused();
     await expect(statusLine(page)).toContainText('Closed Archive copy, back in Research.');
     await expect(page.getByRole('gridcell', { name: 'Idea.md', exact: true })).toBeVisible();
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('Enter on a sub-section lands focus on its first row, not the last', async () => {
+  const { app, page, paths } = await launchSubSectionFocusApp();
+  try {
+    await switchView(page, 'Control+2', async () => page.getByRole('gridcell', { name: 'Archive' }).count());
+    await focusCell(page, 'Archive');
+    await pressShortcut(page, 'Control+C');
+    await expect(statusLine(page)).toContainText('Copied Archive. Paste into a notebook to duplicate it.');
+
+    await openNotebook(page, 'Research');
+    await pasteIntoOpenNotebook(page);
+    await expect(statusLine(page)).toContainText('Copied Archive as Archive copy into Research.');
+    expect(existsSync(path.join(paths.libraryDir, 'Research', 'Archive copy', 'Archived.md'))).toBe(true);
+
+    // "A note.md" sorts before "Archive copy", so the sub-section is
+    // the last row of the root grid: the 1.9.34 shape, where its row
+    // index clamped to the last row of the sub-section.
+    await focusCell(page, 'Archive copy');
+    await page.keyboard.press('Enter');
+    await expectRootGrid(page, 'Research/Archive copy');
+    await expect(page.getByRole('gridcell', { name: 'Archived.md', exact: true })).toBeVisible();
+    await expect(page.getByRole('gridcell', { name: 'Archived.md', exact: true })).toBeFocused();
+    await expect(page.getByRole('gridcell', { name: 'Zebra.md', exact: true })).not.toBeFocused();
+
+    // The Alt+LeftArrow close path still returns focus to the
+    // sub-section row in the root grid.
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expectRootGrid(page, 'Research');
+    await expect(page.getByRole('gridcell', { name: 'Archive copy', exact: true })).toBeFocused();
+    await expect(statusLine(page)).toContainText('Closed Archive copy, back in Research.');
   } finally {
     await closeApp(app, paths);
   }

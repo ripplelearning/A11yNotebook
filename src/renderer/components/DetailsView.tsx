@@ -134,6 +134,9 @@ export default function DetailsView<T extends DetailsViewItem>({
   const grid = useRef<HTMLDivElement>(null);
   const gridHadFocus = useRef(false);
   const previousIndex = useRef(0);
+  // Paths of the items from the previous render, so the focus fallback
+  // below can tell a wholesale list swap from a removal.
+  const previousPathsRef = useRef<ReadonlySet<string> | null>(null);
 
   const sortedItems = useMemo(() => {
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -164,8 +167,20 @@ export default function DetailsView<T extends DetailsViewItem>({
   }, [items, sort, typeLabelOverride]);
 
   const foundIndex = focusedPath ? sortedItems.findIndex((item) => item.path === focusedPath) : -1;
-  const activeIndex =
-    focusedPath === null ? -1 : foundIndex >= 0 ? foundIndex : Math.min(previousIndex.current, sortedItems.length - 1);
+  // When the focused row is gone, where focus lands depends on what
+  // changed. A removal (delete, rename) keeps most items, so clamping
+  // the old row index keeps focus near where it was. A wholesale swap
+  // — opening a sub-section replaces the whole list with its children,
+  // and switching notebooks or libraries does the same — shares no
+  // items with the old list, and the old row index means nothing in
+  // the new list: clamping it lands on the last row, so land on the
+  // first row instead.
+  const listReplaced =
+    previousPathsRef.current !== null &&
+    sortedItems.length > 0 &&
+    !sortedItems.some((item) => previousPathsRef.current?.has(item.path));
+  const fallbackIndex = listReplaced ? 0 : Math.min(previousIndex.current, sortedItems.length - 1);
+  const activeIndex = focusedPath === null ? -1 : foundIndex >= 0 ? foundIndex : fallbackIndex;
   const activeItem = activeIndex >= 0 ? sortedItems[activeIndex] : undefined;
   const activePath = activeItem?.path ?? null;
 
@@ -178,6 +193,14 @@ export default function DetailsView<T extends DetailsViewItem>({
     }
     if (activeIndex >= 0) previousIndex.current = activeIndex;
   }, [activeIndex, activePath, focusedColumn, focusedPath]);
+
+  // Remember this render's item paths after the reconciliation above
+  // has read the previous render's set, so the next render can tell a
+  // list swap from a removal. Declared after that effect on purpose:
+  // effects run in declaration order.
+  useEffect(() => {
+    previousPathsRef.current = new Set(sortedItems.map((item) => item.path));
+  });
 
   useEffect(() => {
     const updateFocus = (event: FocusEvent) => {

@@ -135,7 +135,10 @@ match. Enter opens the selected item: a managed note, a supported
 managed preview, or a notebook, which opens its Notes and Files view. A
 notebook's Notes and Files view shows its own notes and files plus the
 notebooks inside it; a sub-notebook's notes only show when you open that
-sub-notebook, so a note never shows under two notebooks at once. The
+sub-notebook, so a note never shows under two notebooks at once. A
+notebook pasted into another shows as Type "Sub-section" in that grid:
+pressing Enter on it opens it with focus on its first item, and
+Alt+LeftArrow closes it and returns focus to the sub-section row. The
 Type column shows the file's real type — PDF, ePub, Word document, Excel
 spreadsheet, Spreadsheet, CSV, PowerPoint presentation — instead of the generic
 "Attachment". A Date Created column sits to the right of Type and shows
