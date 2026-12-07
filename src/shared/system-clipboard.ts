@@ -156,6 +156,60 @@ export function fileUrlToPath(url: string): string {
 }
 
 /**
+ * The MIME prefix Electron 44 uses for a raw platform clipboard
+ * format: `electron application/osclipboard;format="<name>"`. A raw
+ * format is never surfaced under its bare name, so a check for
+ * `FileNameW` alone can never match a real Explorer copy's
+ * FileNameW — it arrives under this prefix.
+ */
+export const OS_CLIPBOARD_MIME_PREFIX = 'electron application/osclipboard';
+
+/**
+ * The platform format name inside an `electron
+ * application/osclipboard` MIME
+ * (`electron application/osclipboard;format="<name>"`), or null when
+ * the MIME is not a raw platform format.
+ */
+export function parseOsClipboardFormatName(mime: string): string | null {
+  const prefix = `${OS_CLIPBOARD_MIME_PREFIX};format="`;
+  if (!mime.startsWith(prefix) || !mime.endsWith('"')) return null;
+  const name = mime.slice(prefix.length, -1);
+  return name ? name : null;
+}
+
+/**
+ * Whether a clipboard line names a file outright: an absolute Windows
+ * drive or UNC path, an absolute POSIX path, or a file:// URL.
+ */
+function isAbsolutePathLine(line: string): boolean {
+  return (
+    /^[A-Za-z]:[\\/]/.test(line) || line.startsWith('\\\\') || line.startsWith('/') || line.startsWith('file://')
+  );
+}
+
+/**
+ * The file paths in plain clipboard text — the last resort when a
+ * file-manager copy surfaces as text only. Returns the paths only
+ * when EVERY non-empty line is an absolute path or a file:// URL;
+ * anything else (a sentence, a mixed list, a relative path) returns
+ * null, so genuine text is never mistaken for files. The caller
+ * still checks each path exists before pasting it.
+ */
+export function parsePlainTextPaths(text: string): string[] | null {
+  const lines = text
+    .split(/\r\n|\n|\r/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (!lines.length) return null;
+  const paths: string[] = [];
+  for (const line of lines) {
+    if (!isAbsolutePathLine(line)) return null;
+    paths.push(line.startsWith('file://') ? fileUrlToPath(line) : line);
+  }
+  return paths;
+}
+
+/**
  * The file paths in a text/uri-list clipboard (what a Linux file
  * manager writes, and the fallback on every platform): one file:// URL
  * per line, `#` lines are comments.
