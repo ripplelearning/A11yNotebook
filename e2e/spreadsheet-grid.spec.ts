@@ -396,7 +396,16 @@ test('a header re-assignment survives closing and reopening the file', async () 
     page.on('pageerror', (error) => pageErrors.push(String(error)));
     await waitForApp(page);
     await dismissTutorial(page);
-    await openNotebook(page, 'Data');
+    // The relaunch may restore the Data notebook view already, so
+    // switch to Notes and Files and only open the notebook when the
+    // library root is showing: when the view is restored there is no
+    // "Data" notebook row to double-click.
+    await pressShortcut(page, 'Control+3');
+    const mainGrid = page.getByRole('tabpanel').getByRole('grid', { name: 'Notes and files' });
+    await expect(mainGrid).toBeVisible({ timeout: 30000 });
+    if ((await page.getByText('Items in Data', { exact: true }).count()) === 0) {
+      await openNotebook(page, 'Data');
+    }
     await openGridEntry(page, 'Budget.xlsx');
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
     expect(await cellDescription(page, '300, B2')).toBe('Column header');
