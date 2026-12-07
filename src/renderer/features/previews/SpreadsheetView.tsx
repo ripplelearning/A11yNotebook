@@ -1084,12 +1084,12 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         // while an F2 edit keeps the arrows for the caret. A leaked
         // screen-reader chord never starts editing: NVDA+Shift+C and
         // NVDA+Shift+R (set column/row headers) have no binding in a
-        // web page, so in focus mode NVDA passes them through as a
-        // shifted letter, and typing one would corrupt the cell. A
-        // capital first letter therefore needs F2 first; plain letters,
-        // digits, and shifted symbols still start editing directly,
-        // and shifted letters still type normally once the editor is
-        // open. See utils/screen-reader-keys.
+        // web page, so in focus mode NVDA passes them through — but
+        // those commands include the Insert (NVDA) key, while typing
+        // a capital is just Shift+letter, so only a character typed
+        // while the NVDA modifier is held is treated as a chord.
+        // Capital letters therefore type directly, like plain letters,
+        // digits, and shifted symbols. See utils/screen-reader-keys.
         if (
           event.key.length === 1 &&
           !event.ctrlKey &&

@@ -56,25 +56,27 @@ describe('global context menu', () => {
     expect(screen.getByRole('button', { name: 'Open actions' })).toHaveFocus();
   });
 
-  it('type-ahead never jumps on a shifted letter or an NVDA-modifier chord', () => {
+  it('type-ahead jumps on a shifted letter but never on an NVDA-modifier chord', async () => {
     const onSelect = vi.fn();
     render(<MenuHarness onSelect={onSelect} />);
     const menu = screen.getByRole('menu', { name: 'Actions for Note.md' });
     const items = within(menu).getAllByRole('menuitem');
     expect(items[0]).toHaveFocus();
-    // NVDA+Shift+R leaks through as a shifted letter: it must not jump.
+    // A shifted letter is typing, not a chord: Shift+R jumps to the
+    // first "r" item, "Reveal this item in Explorer".
     fireEvent.keyDown(items[0], { key: 'R', shiftKey: true });
-    expect(items[0]).toHaveFocus();
+    expect(within(menu).getByRole('menuitem', { name: 'Reveal this item in Explorer' })).toHaveFocus();
+    // Let the type-ahead buffer clear, so the next presses start fresh.
+    await new Promise((resolve) => setTimeout(resolve, 800));
     // Where the NVDA modifier key itself reaches the page, holding it
     // plus a plain letter is a chord too, not a jump.
     fireEvent.keyDown(window, { key: 'Insert' });
-    fireEvent.keyDown(items[0], { key: 'r' });
-    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'r' });
+    expect(within(menu).getByRole('menuitem', { name: 'Reveal this item in Explorer' })).toHaveFocus();
     fireEvent.keyUp(window, { key: 'Insert' });
-    // Releasing the modifier restores type-ahead to the first "r" item.
-    fireEvent.keyDown(items[0], { key: 'r' });
-    expect(document.activeElement).not.toBe(items[0]);
-    expect(document.activeElement?.textContent).toMatch(/^r/i);
+    // Releasing the modifier restores type-ahead.
+    fireEvent.keyDown(document.activeElement!, { key: 'o' });
+    expect(within(menu).getByRole('menuitem', { name: 'Open selected item' })).toHaveFocus();
   });
 
   it.each(['Enter', ' '])('activates the focused command with %s and returns focus', (key) => {

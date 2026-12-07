@@ -190,9 +190,10 @@ export default function VaultTree({
       default:
         // Type-ahead mirrors DetailsView. A leaked screen-reader chord
         // never jumps: NVDA+Shift+C and NVDA+Shift+R have no binding in
-        // a web page, so in focus mode NVDA passes them through as a
-        // shifted letter. The match is case-insensitive, so a plain
-        // letter still jumps to the same item a shifted one would have.
+        // a web page, so in focus mode NVDA passes them through — but
+        // only a character typed while the NVDA modifier (Insert or
+        // CapsLock) is held counts as a chord; a shifted letter on its
+        // own is typing, and it jumps like a plain letter.
         // See utils/screen-reader-keys.
         if (
           event.key.length === 1 &&

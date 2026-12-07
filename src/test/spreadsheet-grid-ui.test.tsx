@@ -454,23 +454,39 @@ describe('spreadsheet grid', () => {
     expect(activeCell()).toHaveAttribute('aria-label', 'xray, A1');
   });
 
-  it('a shifted letter or an NVDA-modifier chord never starts editing', async () => {
+  it('a shifted letter types a capital in the cell', async () => {
+    stubVault();
+    renderSheet();
+    const a1 = await screen.findByLabelText('Rent, A1');
+    a1.focus();
+    // Typing a capital is just Shift+letter — no NVDA key involved —
+    // so it starts editing with the capital, including the C and R
+    // that the NVDA header commands use with the Insert key held.
+    fireEvent.keyDown(a1, { key: 'C', shiftKey: true });
+    expect(screen.getByRole('textbox')).toHaveValue('C');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    const a1Again = screen.getByLabelText('Rent, A1');
+    a1Again.focus();
+    fireEvent.keyDown(a1Again, { key: 'R', shiftKey: true });
+    expect(screen.getByRole('textbox')).toHaveValue('R');
+  });
+
+  it('an NVDA-modifier chord never starts editing', async () => {
     stubVault();
     renderSheet();
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     // NVDA+Shift+C and NVDA+Shift+R have no binding in a web page, so
-    // in focus mode NVDA passes them through as a shifted letter. The
-    // grid must leave the cell alone instead of typing the letter.
+    // in focus mode NVDA passes them through. The chord includes the
+    // Insert (NVDA) key, so holding it plus a shifted letter is a
+    // chord, not typing — the grid must leave the cell alone.
+    fireEvent.keyDown(window, { key: 'Insert' });
     fireEvent.keyDown(a1, { key: 'C', shiftKey: true });
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
     fireEvent.keyDown(a1, { key: 'R', shiftKey: true });
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
-    // Where the NVDA modifier key itself reaches the page, holding it
-    // plus a plain letter is a chord too, not typing.
-    fireEvent.keyDown(window, { key: 'Insert' });
     fireEvent.keyDown(a1, { key: 'c' });
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     fireEvent.keyUp(window, { key: 'Insert' });
