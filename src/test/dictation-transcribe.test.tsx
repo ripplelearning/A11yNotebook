@@ -356,18 +356,18 @@ describe('dictation transcription', () => {
   });
 
   it('keeps the recording when transcription fails after the model loads, and Retry inserts it', async () => {
-    // With live chunks, one failed slice is not the end of the
-    // dictation: stopping re-runs the whole recording once, so the
-    // failure dialog appears only when that second attempt fails
-    // too. Retry then transcribes without speaking again.
+    // The stop-time transcription fails once: the failure dialog
+    // appears, and Retry transcribes without speaking again. (With
+    // live chunks, removed in 1.9.35, the stop re-ran the whole
+    // recording after a failed slice, so this test used to need two
+    // failures before the dialog; now one stop-time failure is
+    // enough.)
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
     installBridge(getUserMedia, {
       transcriptionModel: 'smaller',
       transcriptionModelsDownloaded: ['smaller'],
     });
-    transcriberMocks.transcribe
-      .mockRejectedValueOnce(new Error('Inference failed.'))
-      .mockRejectedValueOnce(new Error('Inference failed.'));
+    transcriberMocks.transcribe.mockRejectedValueOnce(new Error('Inference failed.'));
     render(<App />);
     await openNoteInEditMode();
     await startDictation();
@@ -385,7 +385,7 @@ describe('dictation transcription', () => {
     expect(textbox.value).toContain('Hello world.');
     // The model was already loaded, so only the transcription re-ran.
     expect(transcriberMocks.ensureModel).toHaveBeenCalledTimes(1);
-    expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(3);
+    expect(transcriberMocks.transcribe).toHaveBeenCalledTimes(2);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
