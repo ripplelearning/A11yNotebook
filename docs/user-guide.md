@@ -1433,8 +1433,10 @@ adds another column, and Enter in the last row adds another row, so
 the sheet grows as you use it (up to 10,000 rows, 256 columns, and
 500,000 cells). Hold Shift with the arrow keys to select a range of
 cells — the app tells you the range and how big it is, for example
-"B2 to D4, 3 rows by 3 columns". When a workbook has more than one
-sheet, pick the sheet from the **Sheet** list, or press
+"B2 to D4, 3 rows by 3 columns". Press **Ctrl+A** to select the whole
+sheet: the app announces "Entire sheet selected" with the range and
+size, for example "Entire sheet selected. A1 to C3, 3 rows by 3
+columns." When a workbook has more than one sheet, pick the sheet from the **Sheet** list, or press
 **Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Each
 cell announces its value first and then its coordinate, for example
 "Rent, A1". Column letters continue past Z — AA, AB, and so on — so a

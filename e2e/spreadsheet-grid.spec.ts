@@ -437,7 +437,9 @@ test('Ctrl+A selects the whole sheet and Delete clears a cell, undoable with Ctr
     await pressShortcut(page, 'Control+A');
     await expect(cell(page, '1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
     await expect(cell(page, 'Rent, A1')).toHaveAttribute('aria-selected', 'true');
-    await expect(statusLine(page)).toContainText('A1 to B3, 3 rows by 2 columns', { timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Entire sheet selected. A1 to B3, 3 rows by 2 columns.', {
+      timeout: 30000,
+    });
     const b1 = cell(page, '1200, B1');
     await b1.click();
     await page.keyboard.press('Delete');
