@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../renderer/App';
 import type { NotebookBridge } from '../shared/bridge';
 import type { MenuCommand } from '../shared/ipc';
-import type { VaultEntry, VaultInfo, VaultTask } from '../shared/types';
+import type { VaultInfo, VaultTask } from '../shared/types';
+import type { CalendarAppointment } from '../shared/calendar';
 import { DEFAULT_SETTINGS, type NotebookSettings } from '../shared/settings';
 import { vaultExtensions } from './vault-extensions';
 
@@ -12,6 +13,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const appointments: CalendarAppointment[] = [
+  {
+    id: 'a1',
+    title: 'Team review meeting',
+    start: '2026-11-10T14:00:00-08:00',
+    allDay: false,
+    location: 'Room 4',
+    description: 'Quarterly accessibility review',
+  },
+];
 
 function setup() {
   const vault: VaultInfo = {
@@ -49,6 +61,10 @@ function setup() {
       getTasks: vi.fn(async () => [] as VaultTask[]),
       getLinkIndex: vi.fn(async () => ({ links: [] })),
       getBookmarks: vi.fn(async () => []),
+      getReminders: vi.fn(async () => []),
+      getCalendar: vi.fn(async () => appointments),
+      saveCalendar: vi.fn(async () => undefined),
+      search: vi.fn(async () => []),
       isNoteEncrypted: vi.fn(async () => false),
       onSecurityLocked: vi.fn(() => () => {}),
       readNote: vi.fn(async () => '# Plan\n'),
@@ -77,52 +93,31 @@ function statusText() {
   return within(screen.getByLabelText('Status bar')).getByRole('status').textContent;
 }
 
-async function sampleStatus(label: string, ms: number) {
-  const samples: (string | null)[] = [];
-  const start = Date.now();
-  while (Date.now() - start < ms) {
-    samples.push(statusText());
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  // eslint-disable-next-line no-console
-  console.log(label, JSON.stringify(samples));
-  return samples;
-}
-
-describe('calendar announce repro', () => {
-  it('status sequence across Ctrl+5 when the bar already says Notes and Files in Research', async () => {
+describe('calendar view announcements', () => {
+  it('Ctrl+5 from the Notes and Files grid announces Calendar and lands focus on the panel', async () => {
     setup();
     await screen.findByRole('heading', { name: 'Study' });
     // Navigate by shortcut so the status bar holds the notes-files label,
-    // exactly as in Tristen's real flow before she presses Ctrl+5.
+    // exactly as in Tristen's real flow before she presses Ctrl+5: her
+    // 1.9.34 retest heard that label instead of the Calendar.
     shortcut('2');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Notebooks in Study' });
     fireEvent.keyDown(await screen.findByRole('gridcell', { name: 'Research' }), { key: 'Enter' });
     await within(screen.getByRole('tabpanel')).findByRole('heading', {
       name: 'Notes and Files in Research',
     });
-    await waitFor(() => expect(statusText()).toBe('Notes and Files in Research'));
+    await waitFor(() => expect(statusText()).toBe('Notes and Files in Research'), { timeout: 10000 });
     const cell = within(screen.getByRole('tabpanel')).getByRole('gridcell', { name: 'Plan.md' });
     cell.focus();
     expect(cell).toHaveFocus();
 
     shortcut('5');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
-    const samples = await sampleStatus('STATUS SAMPLES AFTER CTRL+5:', 400);
-    // eslint-disable-next-line no-console
-    console.log(
-      'FOCUSED AFTER CTRL+5:',
-      JSON.stringify({
-        tag: document.activeElement?.tagName,
-        role: document.activeElement?.getAttribute('role'),
-        ariaLabel: document.activeElement?.getAttribute('aria-label'),
-      }),
-    );
-    expect(samples[samples.length - 1]).toBe('Calendar');
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
     expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
   });
 
-  it('menu command show-calendar announces Calendar too', async () => {
+  it('the menu Calendar command announces Calendar too', async () => {
     const { menu } = setup();
     await screen.findByRole('heading', { name: 'Study' });
     shortcut('3');
@@ -131,7 +126,54 @@ describe('calendar announce repro', () => {
     });
     menu('show-calendar');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
-    const samples = await sampleStatus('STATUS SAMPLES AFTER MENU show-calendar:', 400);
-    expect(samples[samples.length - 1]).toBe('Calendar');
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
+    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+  });
+
+  it('pressing Ctrl+5 again with focus already on the panel announces Calendar again', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' });
+    shortcut('5');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
+    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+
+    shortcut('5');
+    // The re-announce clears the region first, then sets it again.
+    expect(statusText()).toBe('');
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
+    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+  });
+
+  it('Ctrl+6 announces Reminders and Ctrl+7 announces Cognitive Tools', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' });
+    shortcut('6');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Reminders in Study' });
+    await waitFor(() => expect(statusText()).toBe('Reminders'), { timeout: 10000 });
+    shortcut('7');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Cognitive Tools in Study' });
+    await waitFor(() => expect(statusText()).toBe('Cognitive Tools'), { timeout: 10000 });
+  });
+
+  it('opening an appointment from search results opens the Calendar view', async () => {
+    // The appointment is found through the calendar, not the file index:
+    // the search mock returns no file matches, and the app's local
+    // appointment search surfaces it from getCalendar.
+    setup();
+    await screen.findByRole('heading', { name: 'Study' });
+    const searchButton = screen.getByRole('button', { name: 'Search' });
+    searchButton.focus();
+    fireEvent.click(searchButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Search' }, { timeout: 10000 });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Global search' }), {
+      target: { value: 'review' },
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Appointment: Team review meeting' }, { timeout: 10000 }),
+    );
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
+    // The appointment itself opens for editing once it loads.
+    await screen.findByRole('dialog', { name: 'Edit appointment' }, { timeout: 10000 });
   });
 });

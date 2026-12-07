@@ -1,0 +1,110 @@
+import { test, expect } from '@playwright/test';
+import type { ElectronApplication } from '@playwright/test';
+import path from 'node:path';
+import { writeFileSync } from 'node:fs';
+import {
+  closeApp,
+  dismissTutorial,
+  launchApp,
+  openNotebook,
+  pressShortcut,
+  seedLibrary,
+  statusLine,
+  waitForApp,
+} from './helpers';
+
+/**
+ * Ctrl+5 announces the Calendar (1.9.34 retest): pressing it from the
+ * Notes and Files grid opened the Calendar view, but NVDA announced
+ * "Notes and files in [notebook]" — the announcement fired in the
+ * keydown handler, in the same tick as the focus move to the panel, and
+ * the screen reader announced the focus change instead. The fix orders
+ * the announcement after the focus lands, so the status line must
+ * settle on "Calendar" and focus must be the Calendar tab panel, not
+ * the grid. Ctrl+6 Reminders and Ctrl+7 Cognitive Tools are checked
+ * too — they share the view-switch path.
+ */
+
+function localDateString(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function localOffsetString(date: Date): string {
+  const minutes = -date.getTimezoneOffset();
+  const sign = minutes >= 0 ? '+' : '-';
+  const absolute = Math.abs(minutes);
+  return `${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
+}
+
+test('Ctrl+5 from the Notes and Files grid announces Calendar, not the grid', async () => {
+  let app: ElectronApplication | null = null;
+  const paths = seedLibrary([
+    { name: 'Seeded', files: [{ name: 'Seeded note.md', content: '# Seeded note\n\nA seeded note.\n' }] },
+  ]);
+  // One appointment today, so the Calendar view renders real content.
+  const now = new Date();
+  writeFileSync(
+    path.join(paths.libraryDir, '.a11ynotebook', 'calendar.json'),
+    JSON.stringify(
+      {
+        version: 1,
+        appointments: [
+          {
+            id: 'seed-appt-1',
+            title: 'Seeded dentist appointment',
+            start: `${localDateString(now)}T10:00:00${localOffsetString(now)}`,
+            allDay: false,
+            location: 'Seeded clinic',
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  try {
+    ({ app } = await launchApp(paths.userDataDir));
+    const page = await app.firstWindow();
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+    await waitForApp(page);
+    await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
+    await dismissTutorial(page);
+
+    await openNotebook(page, 'Seeded');
+    const noteCell = page.getByRole('gridcell', { name: 'Seeded note.md' });
+    await expect(noteCell).toBeVisible({ timeout: 30000 });
+    // Focus a grid cell, as Tristen would be when pressing Ctrl+5.
+    await noteCell.click();
+    await expect(noteCell).toBeFocused();
+    await expect(statusLine(page)).toHaveText('Notes and Files in Seeded', { timeout: 30000 });
+
+    await pressShortcut(page, 'Control+5');
+    await expect(page.getByText('Seeded dentist appointment', { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(statusLine(page)).toHaveText('Calendar', { timeout: 30000 });
+    const focus = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return null;
+      return { role: el.getAttribute('role'), ariaLabel: el.getAttribute('aria-label') };
+    });
+    expect(focus?.role).toBe('tabpanel');
+    expect(focus?.ariaLabel).toBe('Calendar in library');
+
+    // The same view switch works for Reminders and Cognitive Tools.
+    await pressShortcut(page, 'Control+6');
+    await expect(statusLine(page)).toHaveText('Reminders', { timeout: 30000 });
+    await pressShortcut(page, 'Control+7');
+    await expect(statusLine(page)).toHaveText('Cognitive Tools', { timeout: 30000 });
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
