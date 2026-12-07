@@ -68,13 +68,109 @@ export function fileUrlForPath(filePath: string): string {
 }
 
 /**
- * The clipboard payload for the given files on the given platform, or
- * null when there is nothing to copy. A cut writes the same payload as
- * a copy: no drop-effect format is written, so a file manager pastes a
- * copy by default — the safer default for a cut the user then pastes
- * outside the app — while pasting back inside the app still moves the
- * item through the app's own entry clipboard.
+ * What the main process reads back from the OS clipboard when the user
+ * pastes: the file paths on it (if any), plus any text, HTML, or
+ * picture. The renderer asks for this through the bridge instead of
+ * waiting for a native `paste` event: a real Ctrl+V from grid focus
+ * never delivers that event (1.9.34 retest), so the grid paste reads
+ * the clipboard directly. The picture arrives as a base64 PNG; the
+ * renderer turns it into a File for the picture-paste flow.
  */
+export interface SystemClipboardContents {
+  paths: string[];
+  text: string;
+  html: string;
+  imagePng?: string;
+}
+
+/**
+ * The file paths in a Windows FileNameW (CF_HDROP) buffer. A real
+ * Explorer copy writes the DROPFILES struct — a 20-byte header (pFiles
+ * at 0, fWide at 16) followed by a double-NUL-terminated list — so
+ * read the list from the pFiles offset in the header's encoding. Some
+ * writers still put the bare NUL-separated UTF-16LE list with no
+ * header on the clipboard (the app's own 1.9.34 copy did), so a buffer
+ * whose first four bytes are not a plausible offset falls back to
+ * reading the whole buffer as that bare list.
+ */
+export function parseDropFilesPayload(data: Buffer): string[] {
+  if (data.length >= 20) {
+    const pFiles = data.readUInt32LE(0);
+    const fWide = data.readUInt32LE(16);
+    // A real DROPFILES header puts the list right after its 20-byte
+    // struct; the bound also keeps a bare list whose first bytes
+    // happen to read as a huge offset (a path starting 'C:\...' reads
+    // as 0x003A0043) from being mistaken for one.
+    if (pFiles >= 20 && pFiles <= 4096 && pFiles < data.length) {
+      const body = data.subarray(pFiles);
+      const text = fWide ? body.toString('utf16le') : body.toString('latin1');
+      return text.split('\0').filter((entry) => entry.length > 0);
+    }
+  }
+  if (data.length === 0) return [];
+  return data
+    .toString('utf16le')
+    .split('\0')
+    .filter((entry) => entry.length > 0);
+}
+
+function unescapePlistText(value: string): string {
+  return value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, decimal: string) => String.fromCodePoint(Number.parseInt(decimal, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * The file paths in a macOS NSFilenamesPboardType plist: the text of
+ * every <string> element, with XML entities unescaped.
+ */
+export function parseFilenamesPlist(text: string): string[] {
+  const paths: string[] = [];
+  for (const match of text.matchAll(/<string>([\s\S]*?)<\/string>/g)) {
+    const value = unescapePlistText(match[1]);
+    if (value) paths.push(value);
+  }
+  return paths;
+}
+
+/**
+ * A file:// URL from a text/uri-list line back to a filesystem path:
+ * the host part is empty for local files, so strip the `file://`
+ * prefix (and a leading slash before a Windows drive letter), then
+ * percent-decode each line. A line that does not decode keeps its raw
+ * form rather than dropping the file.
+ */
+export function fileUrlToPath(url: string): string {
+  let path = url.startsWith('file://') ? url.slice('file://'.length) : url;
+  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * The file paths in a text/uri-list clipboard (what a Linux file
+ * manager writes, and the fallback on every platform): one file:// URL
+ * per line, `#` lines are comments.
+ */
+export function parseUriList(text: string): string[] {
+  const paths: string[] = [];
+  for (const line of text.split(/\r\n|\n|\r/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const path = fileUrlToPath(trimmed);
+    if (path) paths.push(path);
+  }
+  return paths;
+}
+
 export function buildSystemClipboardPayload(
   filePaths: readonly string[],
   platform: string,

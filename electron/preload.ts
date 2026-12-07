@@ -113,6 +113,7 @@ const CHANNELS: typeof SharedChannels = {
   vaultGetItemStats: 'vault:get-item-stats',
   vaultCopyEntry: 'vault:copy-entry',
   vaultCopyEntryToSystemClipboard: 'vault:copy-entry-to-system-clipboard',
+  vaultReadSystemClipboard: 'vault:read-system-clipboard',
   vaultPasteEntryFromLibrary: 'vault:paste-entry-from-library',
   vaultEmailItem: 'vault:email-item',
   vaultSearch: 'vault:search',
@@ -289,6 +290,7 @@ const bridge: NotebookBridge = {
       ipcRenderer.invoke(CHANNELS.vaultCopyEntry, relativePath, destination),
     copyEntryToSystemClipboard: (relativePath) =>
       ipcRenderer.invoke(CHANNELS.vaultCopyEntryToSystemClipboard, relativePath),
+    readSystemClipboard: () => ipcRenderer.invoke(CHANNELS.vaultReadSystemClipboard),
     pasteEntryFromLibrary: (sourceLibrary, relativePath, destination, mode) =>
       ipcRenderer.invoke(
         CHANNELS.vaultPasteEntryFromLibrary,

@@ -263,8 +263,8 @@ menu. The menu does not change how modal dialogs handle the keyboard.
 ### Paste files and folders
 
 Copy files or folders in File Explorer, then paste them while focus is
-in the main panel (not inside an editor). Where they land depends on the
-view. In **Libraries**, a pasted folder asks whether to make an
+in the main panel or on a row of the Notes and Files or Notebooks grid
+(not inside an editor). Where they land depends on the view. In **Libraries**, a pasted folder asks whether to make an
 app-specific copy of the library (you then choose where to save it) or
 use the original folder as the library; files sitting directly in the
 pasted folder ask how to organize them — one notebook for all files, or

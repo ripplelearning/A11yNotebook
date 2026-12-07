@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import path from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { zip } from '../src/test/test-zip';
 import {
   closeApp,
   copyFileToClipboard,
@@ -240,6 +241,89 @@ test('paste a whole file as a copy, through the copy-or-Alius prompt', async () 
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+/**
+ * Focus a grid row exactly as a keyboard user does: clicking the cell
+ * focuses it (DetailsView onClick focuses currentTarget), so the
+ * Ctrl+V below arrives with grid focus rather than panel focus.
+ */
+async function focusGridRow(page: Page, name: string): Promise<void> {
+  const cell = page.getByRole('gridcell', { name });
+  await cell.click();
+  await expect(cell).toBeFocused();
+}
+
+/** A minimal valid .docx, built with the shared test ZIP builder. */
+function typingSpeedsDocx(): Buffer {
+  const wordNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const typesNs = 'http://schemas.openxmlformats.org/package/2006/content-types';
+  const document =
+    `<w:document xmlns:w="${wordNs}"><w:body><w:p><w:r><w:t>Typing speeds vary widely.</w:t></w:r></w:p>` +
+    `<w:sectPr/></w:body></w:document>`;
+  return zip({
+    '[Content_Types].xml': `<Types xmlns="${typesNs}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${relNs}"><Relationship Id="doc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': document,
+    'word/styles.xml': `<w:styles xmlns:w="${wordNs}"/>`,
+  });
+}
+
+test('paste an Explorer-copied .txt file from grid focus', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Report.txt');
+    writeFileSync(fixturePath, 'Quarterly report contents.\n', 'utf8');
+    await openNotebook(page, 'Seeded');
+    await copyFileToClipboard(app, fixturePath);
+    // 1.9.34 retest regression: pasting from Explorer into the Notes
+    // and Files grid did nothing — the native paste event never
+    // arrived for a real keypress from grid focus. Ctrl+V now reads
+    // the system clipboard in the main process instead.
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+test('paste an Explorer-copied .docx file from grid focus', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Typing Speeds.docx');
+    writeFileSync(fixturePath, typingSpeedsDocx());
+    await openNotebook(page, 'Seeded');
+    await copyFileToClipboard(app, fixturePath);
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Typing Speeds.docx');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Typing Speeds.docx' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Typing Speeds.docx into Seeded.');
     expect(launched.pageErrors).toEqual([]);
   } finally {
     if (launched) await closeApp(launched.app, launched.paths);

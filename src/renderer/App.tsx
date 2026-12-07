@@ -4203,6 +4203,95 @@ export default function App() {
       openNotes.some((note) => note.id === selectedTab));
 
   /**
+   * Paste OS-copied file paths into the current view: a folder becomes
+   * a library in Libraries, a notebook in Notebooks, and a file goes
+   * through the guided whole-file flow (copy or Alius, then the file
+   * name) in Notebooks and Notes and Files. Shared by the native paste
+   * event handler below and by the Ctrl+V handler, which reads the
+   * paths from the main process instead of the event.
+   */
+  const pasteSystemFilePaths = async (paths: readonly string[]) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.pasteInspect) {
+      setStatusMessage('Pasting files is not available in this build.');
+      return;
+    }
+    for (const source of paths) {
+      const info = await bridge.pasteInspect(source);
+      if (selectedTab === 'libraries') {
+        if (info.kind !== 'folder') {
+          setStatusMessage('Only folders can become libraries. Paste files into a notebook instead.');
+          continue;
+        }
+        const choice = await askPasteLibraryChoice(info.name);
+        if (choice === 'cancel') continue;
+        let libraryPath = source;
+        let copied = false;
+        if (choice === 'copy') {
+          if (!bridge.pasteChooseFolder || !bridge.pasteLibraryCopy) {
+            setStatusMessage('Copying a pasted library is unavailable.');
+            continue;
+          }
+          const parent = await bridge.pasteChooseFolder('Paste library — choose where to save the copy');
+          if (!parent) continue;
+          const result = await bridge.pasteLibraryCopy(source, parent);
+          libraryPath = result.path;
+          copied = true;
+        }
+        const libraryInfo = await bridge.pasteInspect(libraryPath);
+        if (libraryInfo.files.length) {
+          if (!bridge.pasteOrganize) {
+            setStatusMessage('Organizing pasted library files is unavailable.');
+            continue;
+          }
+          const result = await askPasteOrphanChoice(libraryInfo.files);
+          if (result.mode === 'cancel') {
+            setStatusMessage(
+              copied
+                ? `Paste cancelled. The copy remains at ${libraryPath}; open it from Libraries when ready.`
+                : 'Paste cancelled. The original folder was not added as a library.',
+            );
+            continue;
+          }
+          await bridge.pasteOrganize(
+            libraryPath,
+            libraryInfo.files,
+            result.mode,
+            result.mode === 'one' ? result.notebookName : undefined,
+          );
+        }
+        await addPastedLibrary(libraryPath);
+      } else if (selectedTab === 'notebooks') {
+        if (!vault || securityLocked) {
+          setStatusMessage('Open and unlock a library before pasting into it.');
+          continue;
+        }
+        if (info.kind === 'folder') {
+          if (!bridge.pasteNotebook) {
+            setStatusMessage('Pasting a folder as a notebook is unavailable.');
+            continue;
+          }
+          const result = await bridge.pasteNotebook(source);
+          await refreshVault();
+          setStatusMessage(`Pasted folder as notebook ${result.notebook}.`);
+        } else {
+          await pasteWholeFile(source);
+        }
+      } else {
+        if (!vault || securityLocked) {
+          setStatusMessage('Select a notebook in Notes and Files before pasting files.');
+          continue;
+        }
+        if (info.kind !== 'file') {
+          setStatusMessage('Only files can be pasted into Notes and Files. Paste folders into Notebooks.');
+          continue;
+        }
+        await pasteWholeFile(source);
+      }
+    }
+  };
+
+  /**
    * Paste into the current panel. OS-copied files and folders keep their
    * existing paths (a folder becomes a notebook or a library); a whole
    * file now goes through the guided flow — validation, copy or Alius,
@@ -4257,78 +4346,65 @@ export default function App() {
         else await pasteClipboardContent(html, text);
         return;
       }
-      for (const source of paths) {
-        const info = await bridge.pasteInspect(source);
-        if (selectedTab === 'libraries') {
-          if (info.kind !== 'folder') {
-            setStatusMessage('Only folders can become libraries. Paste files into a notebook instead.');
-            continue;
-          }
-          const choice = await askPasteLibraryChoice(info.name);
-          if (choice === 'cancel') continue;
-          let libraryPath = source;
-          let copied = false;
-          if (choice === 'copy') {
-            if (!bridge.pasteChooseFolder || !bridge.pasteLibraryCopy) {
-              setStatusMessage('Copying a pasted library is unavailable.');
-              continue;
-            }
-            const parent = await bridge.pasteChooseFolder('Paste library — choose where to save the copy');
-            if (!parent) continue;
-            const result = await bridge.pasteLibraryCopy(source, parent);
-            libraryPath = result.path;
-            copied = true;
-          }
-          const libraryInfo = await bridge.pasteInspect(libraryPath);
-          if (libraryInfo.files.length) {
-            if (!bridge.pasteOrganize) {
-              setStatusMessage('Organizing pasted library files is unavailable.');
-              continue;
-            }
-            const result = await askPasteOrphanChoice(libraryInfo.files);
-            if (result.mode === 'cancel') {
-              setStatusMessage(
-                copied
-                  ? `Paste cancelled. The copy remains at ${libraryPath}; open it from Libraries when ready.`
-                  : 'Paste cancelled. The original folder was not added as a library.',
-              );
-              continue;
-            }
-            await bridge.pasteOrganize(
-              libraryPath,
-              libraryInfo.files,
-              result.mode,
-              result.mode === 'one' ? result.notebookName : undefined,
-            );
-          }
-          await addPastedLibrary(libraryPath);
-        } else if (selectedTab === 'notebooks') {
-          if (!vault || securityLocked) {
-            setStatusMessage('Open and unlock a library before pasting into it.');
-            continue;
-          }
-          if (info.kind === 'folder') {
-            if (!bridge.pasteNotebook) {
-              setStatusMessage('Pasting a folder as a notebook is unavailable.');
-              continue;
-            }
-            const result = await bridge.pasteNotebook(source);
-            await refreshVault();
-            setStatusMessage(`Pasted folder as notebook ${result.notebook}.`);
-          } else {
-            await pasteWholeFile(source);
-          }
-        } else {
-          if (!vault || securityLocked) {
-            setStatusMessage('Select a notebook in Notes and Files before pasting files.');
-            continue;
-          }
-          if (info.kind !== 'file') {
-            setStatusMessage('Only files can be pasted into Notes and Files. Paste folders into Notebooks.');
-            continue;
-          }
-          await pasteWholeFile(source);
-        }
+      await pasteSystemFilePaths(paths);
+    } catch (failure) {
+      setStatusMessage(failure instanceof Error ? failure.message : 'Could not paste.');
+    } finally {
+      setPasteBusy(false);
+    }
+  };
+
+  /**
+   * Paste from the system clipboard on Ctrl+V with an empty entry
+   * clipboard. A real keypress from grid focus never delivers the
+   * native `paste` event the panel handler above relies on (1.9.34
+   * retest: an Explorer-copied .docx and .txt did nothing), so this
+   * reads the clipboard in the main process instead of waiting for
+   * the event, then runs the same file, picture, and content flows.
+   * The global key handler below calls it only where a paste can
+   * land — the Libraries, Notebooks, and Notes and Files views — and
+   * never inside an editor, a dialog, or the spreadsheet, whose own
+   * Ctrl+V stays untouched.
+   */
+  const handleSystemClipboardPaste = async () => {
+    if (pasteBusy) return;
+    if (
+      selectedTab !== 'libraries' &&
+      selectedTab !== 'notebooks' &&
+      selectedTab !== 'notes-files' &&
+      !notesGridInNavPane
+    )
+      return;
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.readSystemClipboard || !bridge.pasteInspect) {
+      setStatusMessage('Pasting files is not available in this build.');
+      return;
+    }
+    const contents = await bridge.readSystemClipboard().catch(() => null);
+    if (!contents) {
+      setStatusMessage('Could not read the clipboard.');
+      return;
+    }
+    if (!contents.paths.length && !contents.imagePng && !contents.html.trim() && !contents.text.trim()) {
+      // The entry clipboard is empty (the caller only runs this then)
+      // and the system clipboard holds no file, picture, or text.
+      announceStatus('Nothing to paste. Cut or copy an item first.');
+      return;
+    }
+    setPasteBusy(true);
+    try {
+      if (contents.paths.length) {
+        await pasteSystemFilePaths(contents.paths);
+      } else if (contents.imagePng) {
+        // The picture arrives as a base64 PNG; the picture-paste flow
+        // takes a File, so rebuild one from the bytes.
+        const bytes = Uint8Array.from(atob(contents.imagePng), (character) => character.charCodeAt(0));
+        await pasteClipboardImage(
+          new File([bytes], 'Pasted image.png', { type: 'image/png' }),
+          contents.html,
+        );
+      } else {
+        await pasteClipboardContent(contents.html, contents.text);
       }
     } catch (failure) {
       setStatusMessage(failure instanceof Error ? failure.message : 'Could not paste.');
@@ -9172,6 +9248,37 @@ export default function App() {
 
       event.preventDefault();
       handleCommand(command.id);
+      return;
+    }
+
+    // Ctrl+V with an empty entry clipboard pastes from the system
+    // clipboard (a file copied in Explorer or Finder). The grids own
+    // the key while an item is cut or copied — they preventDefault it
+    // above the window, so this never runs then — and with no entry
+    // clipboard they let it through. The native paste event the panel
+    // handler relies on does not arrive for a real keypress from grid
+    // focus (1.9.34 retest), so read the clipboard in the main process
+    // here instead of waiting for it. Editors keep their own paste:
+    // the target guard below leaves text fields alone, dialogs manage
+    // their own keys (guarded at the top of this handler), and the
+    // spreadsheet grid owns its in-sheet paste.
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'v' &&
+      !entryClipboardRef.current
+    ) {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target?.closest(
+          'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, select, [contenteditable="true"], [role="textbox"]',
+        )
+      )
+        return;
+      if (target?.closest('table[role="grid"]')) return;
+      event.preventDefault();
+      void handleSystemClipboardPaste();
     }
   };
 

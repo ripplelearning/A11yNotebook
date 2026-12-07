@@ -28,6 +28,7 @@ import type { NotebookSettings } from './settings';
 import type { CreateReminderInput, Reminder, SnoozeDuration, VaultReminderEvent } from './reminders';
 import type { ReminderDefaults } from './reminder-defaults';
 import type { VaultAsset } from './asset-bridge';
+import type { SystemClipboardContents } from './system-clipboard';
 import type { AssetDraft, AssetDraftInput, AssetDraftRecovery } from './asset-drafts';
 import type { CardSchedule } from './assets';
 import type { PdfReadingPreferences } from './pdf-reading-preferences';
@@ -110,6 +111,15 @@ export interface VaultBridge {
    * in-app clipboard only. Returns the absolute path that was placed.
    */
   copyEntryToSystemClipboard?(path: string): Promise<{ path: string }>;
+  /**
+   * Read the OS clipboard back as pasted content: file paths when a
+   * file manager copied files, plus any text, HTML, or picture. The
+   * grid paste reads through here instead of waiting for a native
+   * `paste` event, which a real Ctrl+V from grid focus never delivers
+   * (1.9.34 retest). Absent on older bridges, which keep the paste
+   * event only.
+   */
+  readSystemClipboard?(): Promise<SystemClipboardContents>;
   /**
    * Paste a cut or copied item from another library into this one: copy
    * duplicates it, cut moves it across library folders (copy, then
