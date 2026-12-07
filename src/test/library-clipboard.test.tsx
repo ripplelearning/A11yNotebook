@@ -67,6 +67,12 @@ function renderLibrary() {
       // clipboard test stages an empty paste event, so they stay unused.
       getPathForFile: vi.fn(() => ''),
       pasteInspect: vi.fn(async () => ({ kind: 'file', name: '', folders: [], files: [] })),
+      // Ctrl+V with an empty entry clipboard reads the system
+      // clipboard in the main process instead of waiting for the
+      // native paste event (1.9.34 Explorer-paste regression).
+      readSystemClipboard: vi.fn(async () => ({ paths: [], text: '', html: '' })),
+      pasteFileStart: vi.fn(),
+      pasteFileComplete: vi.fn(),
       copyEntryToSystemClipboard: vi.fn(async () => ({ path: 'C:/Study/Research/Idea.md' })),
       onSecurityLocked: vi.fn(() => () => undefined),
       unlockVault: vi.fn(async () => vault),
@@ -324,6 +330,70 @@ describe('library entry clipboard', () => {
       clipboardData: { files: [], getData: () => '' },
     });
     expect(await screen.findAllByText(/Nothing to paste\. Cut or copy an item first\./)).not.toHaveLength(0);
+  });
+
+  it('pastes an Explorer-copied file from the grid with Ctrl+V when the entry clipboard is empty', async () => {
+    const { vault, bridge } = renderLibrary();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    openNotebook('Research');
+    // The 1.9.34 regression: a real Ctrl+V from grid focus never
+    // delivered the native paste event, so an Explorer-copied file
+    // silently did nothing. The key now reads the system clipboard in
+    // the main process instead of waiting for the event.
+    vi.mocked(bridge.vault.readSystemClipboard!).mockResolvedValue({
+      paths: ['C:/Outside/Report.txt'],
+      text: '',
+      html: '',
+    });
+    vi.mocked(bridge.vault.pasteFileStart!).mockResolvedValue({
+      source: 'C:/Outside/Report.txt',
+      sourceInLibrary: false,
+      notebookPath: 'Research',
+      destinationName: 'Report.txt',
+      sourceName: 'Report.txt',
+      libraryEncrypted: false,
+    });
+    const pastedVault: VaultInfo = {
+      ...vault,
+      entries: [
+        {
+          name: 'Research',
+          path: 'Research',
+          kind: 'notebook',
+          children: [
+            { name: 'Idea.md', path: 'Research/Idea.md', kind: 'note', provenance: 'created' },
+            { name: 'Report.txt', path: 'Research/Report.txt', kind: 'note', provenance: 'imported' },
+            { name: 'Locked.md', path: 'Research/Locked.md', kind: 'note', provenance: 'created', protected: true },
+          ],
+        },
+        archiveEntry(),
+        { name: 'Root.md', path: 'Root.md', kind: 'note', provenance: 'created' },
+      ],
+    };
+    vi.mocked(bridge.vault.pasteFileComplete!).mockResolvedValue({
+      vault: pastedVault,
+      path: 'Research/Report.txt',
+    });
+    pressGridKey(focusCell('Idea.md'), 'v');
+    const dialog = await screen.findByRole('dialog', { name: 'Import file' });
+    expect(within(dialog).getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    expect(within(dialog).getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    await waitFor(() =>
+      expect(bridge.vault.pasteFileStart).toHaveBeenCalledWith('C:/Outside/Report.txt', 'Research'),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import' }));
+    expect(await screen.findAllByText(/Pasted Report\.txt into Research\./)).not.toHaveLength(0);
+    expect(screen.getByRole('gridcell', { name: 'Report.txt' })).toBeInTheDocument();
+  });
+
+  it('says nothing to paste on Ctrl+V when both clipboards are empty', async () => {
+    const { bridge } = renderLibrary();
+    await screen.findByRole('heading', { name: 'Study', level: 2 });
+    openNotebook('Research');
+    vi.mocked(bridge.vault.readSystemClipboard!).mockResolvedValue({ paths: [], text: '', html: '' });
+    pressGridKey(focusCell('Idea.md'), 'v');
+    expect(await screen.findAllByText(/Nothing to paste\. Cut or copy an item first\./)).not.toHaveLength(0);
+    expect(bridge.vault.pasteFileStart).not.toHaveBeenCalled();
   });
 
   it('places cut and copied items on the system clipboard as files', async () => {

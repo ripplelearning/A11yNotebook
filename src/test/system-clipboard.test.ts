@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { buildSystemClipboardPayload, fileUrlForPath } from '../shared/system-clipboard';
+import {
+  buildSystemClipboardPayload,
+  fileUrlForPath,
+  fileUrlToPath,
+  parseDropFilesPayload,
+  parseFilenamesPlist,
+  parseUriList,
+} from '../shared/system-clipboard';
+
+/** A real Explorer CF_HDROP buffer: the 20-byte DROPFILES struct
+ * (pFiles 20, pt 0,0, fNC false, fWide true) followed by a
+ * double-NUL-terminated UTF-16LE path list. */
+function dropFilesBuffer(filePaths: readonly string[]): Buffer {
+  const header = Buffer.alloc(20);
+  header.writeUInt32LE(20, 0);
+  header.writeUInt32LE(1, 16);
+  return Buffer.concat([header, Buffer.from(`${filePaths.join('\0')}\0\0`, 'utf16le')]);
+}
 
 describe('buildSystemClipboardPayload', () => {
   it('returns null with no files', () => {
@@ -45,5 +62,67 @@ describe('buildSystemClipboardPayload', () => {
   it('percent-encodes spaces, hashes, and question marks in file URLs', () => {
     expect(fileUrlForPath('/home/tristen/A B#C?D.md')).toBe('file:///home/tristen/A%20B%23C%3FD.md');
     expect(fileUrlForPath('/home/tristen/plain.md')).toBe('file:///home/tristen/plain.md');
+  });
+});
+
+describe('parseDropFilesPayload', () => {
+  it('reads a real Explorer DROPFILES struct', () => {
+    expect(parseDropFilesPayload(dropFilesBuffer(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx']))).toEqual([
+      'C:\\Study\\Report.txt',
+      'C:\\Study\\Notes.docx',
+    ]);
+  });
+
+  it('reads an ANSI list when fWide is false', () => {
+    const header = Buffer.alloc(20);
+    header.writeUInt32LE(20, 0);
+    const data = Buffer.concat([header, Buffer.from('C:\\A.txt\0C:\\B.txt\0\0', 'latin1')]);
+    expect(parseDropFilesPayload(data)).toEqual(['C:\\A.txt', 'C:\\B.txt']);
+  });
+
+  it('falls back to the bare list the app and the E2E helper write', () => {
+    const payload = buildSystemClipboardPayload(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx'], 'win32');
+    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
+    expect(parseDropFilesPayload(payload.data)).toEqual(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx']);
+  });
+
+  it('returns no paths for an empty buffer', () => {
+    expect(parseDropFilesPayload(Buffer.alloc(0))).toEqual([]);
+  });
+});
+
+describe('parseFilenamesPlist', () => {
+  it('round-trips the macOS plist the app writes, unescaping XML text', () => {
+    const payload = buildSystemClipboardPayload(['/Users/tristen/Notes/A & B <final>.md'], 'darwin');
+    if (payload?.format !== 'NSFilenamesPboardType') throw new Error('Expected a plist payload.');
+    expect(parseFilenamesPlist(payload.data)).toEqual(['/Users/tristen/Notes/A & B <final>.md']);
+  });
+
+  it('unescapes numeric entities', () => {
+    expect(parseFilenamesPlist('<plist><array><string>/A&#65;B</string></array></plist>')).toEqual(['/AAB']);
+  });
+});
+
+describe('parseUriList', () => {
+  it('round-trips the Linux uri list the app writes', () => {
+    const payload = buildSystemClipboardPayload(['/home/tristen/My Notes/Idea #1.md'], 'linux');
+    if (payload?.format !== 'text/uri-list') throw new Error('Expected a uri-list payload.');
+    expect(parseUriList(payload.data)).toEqual(['/home/tristen/My Notes/Idea #1.md']);
+  });
+
+  it('skips comments and blank lines', () => {
+    expect(parseUriList('# comment\r\n\r\nfile:///home/a.txt\r\nfile:///home/b.txt\r\n')).toEqual([
+      '/home/a.txt',
+      '/home/b.txt',
+    ]);
+  });
+
+  it('turns a Windows file URL back into a drive path', () => {
+    expect(fileUrlToPath('file:///C:/Study/Report%20one.txt')).toBe('C:/Study/Report one.txt');
+    expect(parseUriList('file:///C:/Study/Report%20one.txt\r\n')).toEqual(['C:/Study/Report one.txt']);
+  });
+
+  it('keeps a line whose percent-decoding fails', () => {
+    expect(parseUriList('file:///home/%E0%A4%A.txt\r\n')).toEqual(['/home/%E0%A4%A.txt']);
   });
 });

@@ -97,7 +97,11 @@ export function parseDropFilesPayload(data: Buffer): string[] {
   if (data.length >= 20) {
     const pFiles = data.readUInt32LE(0);
     const fWide = data.readUInt32LE(16);
-    if (pFiles >= 20 && pFiles < data.length) {
+    // A real DROPFILES header puts the list right after its 20-byte
+    // struct; the bound also keeps a bare list whose first bytes
+    // happen to read as a huge offset (a path starting 'C:\...' reads
+    // as 0x003A0043) from being mistaken for one.
+    if (pFiles >= 20 && pFiles <= 4096 && pFiles < data.length) {
       const body = data.subarray(pFiles);
       const text = fWide ? body.toString('utf16le') : body.toString('latin1');
       return text.split('\0').filter((entry) => entry.length > 0);
