@@ -383,10 +383,20 @@ test('Tab-grown columns past 50 keep Excel-style letters and never restart at A'
     const ax1 = cell(page, 'empty, AX1');
     await ax1.click();
     await expect(ax1).toBeFocused();
+    // The grown column states its own position: the 1.9.34 retest heard
+    // the new column spoken as if it were A1 again, while its label
+    // was already right — the position a screen reader infers from the
+    // DOM is what restarted, so the grid and its cells carry explicit
+    // spreadsheet indexes (A1 is row 1, column 1).
+    await expect(grid).toHaveAttribute('aria-rowcount', '50');
+    await expect(grid).toHaveAttribute('aria-colcount', '50');
+    await expect(ax1).toHaveAttribute('aria-colindex', '50');
     // Tab grows a column and moves into it: AY1, then AZ1, then BA1 —
     // never A1 again.
     await page.keyboard.press('Tab');
     await expect(cell(page, 'empty, AY1')).toBeFocused();
+    await expect(cell(page, 'empty, AY1')).toHaveAttribute('aria-colindex', '51');
+    await expect(grid).toHaveAttribute('aria-colcount', '51');
     await expect(statusLine(page)).toContainText('Column AY added.', { timeout: 30000 });
     await page.keyboard.press('Tab');
     await expect(cell(page, 'empty, AZ1')).toBeFocused();
