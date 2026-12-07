@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import Modal from './Modal';
 import {
   parseFrontMatter,
@@ -34,19 +34,35 @@ interface NoteMetadataDialogProps {
 interface Row {
   key: string;
   kind: 'scalar' | 'list';
+  /** Scalar value when kind is 'scalar'. */
   text: string;
+  /** List items when kind is 'list': each item has its own field. */
+  items: string[];
   raw?: string;
   scalarType?: ScalarType;
 }
 
 function toRows(entries: FrontMatterEntry[]): Row[] {
-  return entries.map((entry) => ({
-    key: entry.key,
-    kind: entry.kind,
-    text: entry.kind === 'list' ? entry.items.join(', ') : entry.value,
-    raw: entry.raw,
-    scalarType: entry.scalarType,
-  }));
+  return entries.map((entry) => {
+    if (entry.kind === 'list') {
+      return { key: entry.key, kind: 'list' as const, text: '', items: [...entry.items] };
+    }
+    // Tags written as one comma-separated scalar (`tags: a, b`) are
+    // still tags: expose them as a list so each tag can be edited and
+    // removed on its own, exactly like a bracketed or block list.
+    if (entry.key.toLowerCase() === 'tags') {
+      return {
+        key: entry.key,
+        kind: 'list' as const,
+        text: '',
+        items: entry.value
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0),
+      };
+    }
+    return { key: entry.key, kind: 'scalar' as const, text: entry.value, items: [], raw: entry.raw, scalarType: entry.scalarType };
+  });
 }
 
 function toEntries(rows: Row[]): FrontMatterEntry[] {
@@ -56,10 +72,7 @@ function toEntries(rows: Row[]): FrontMatterEntry[] {
           key: row.key,
           kind: 'list' as const,
           value: '',
-          items: row.text
-            .split(',')
-            .map((item) => item.trim())
-            .filter((item) => item.length > 0),
+          items: row.items.map((item) => item.trim()).filter((item) => item.length > 0),
         }
       : {
           key: row.key,
@@ -78,6 +91,13 @@ function toEntries(rows: Row[]): FrontMatterEntry[] {
  * read-only with the reason rather than risk mangling them. Scalars keep
  * their YAML type (numbers, booleans, and null stay unquoted), and field
  * names and values suggest from what the library already uses.
+ *
+ * A list row — tags, or any list-valued field — shows one field per
+ * item, each with its own remove button, instead of one comma-separated
+ * string: editing or removing a single tag must not need caret surgery
+ * inside a joined list. Removals and additions are announced in a live
+ * region, and focus moves to the next field so a screen reader user is
+ * never stranded when the control they used disappears.
  */
 export default function NoteMetadataDialog({
   noteTitle,
@@ -91,7 +111,7 @@ export default function NoteMetadataDialog({
   onClose,
 }: NoteMetadataDialogProps) {
   const titleId = useId();
-  const listHintId = useId();
+  const groupLabelIdBase = useId();
   // A sidecar record has no front-matter block to parse or to fail
   // parsing: its rows are the record, always editable.
   const document = useMemo(
@@ -105,28 +125,108 @@ export default function NoteMetadataDialog({
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  // New-item text per list row, keyed by row index.
+  const [newItemTexts, setNewItemTexts] = useState<Record<number, string>>({});
+  const inputRefs = useRef(new Map<string, HTMLInputElement>());
+  const newKeyInputRef = useRef<HTMLInputElement>(null);
 
-  const tagsRow = rows.find((row) => row.key.toLowerCase() === 'tags');
-  const currentTags = tagsRow
-    ? tagsRow.text
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0)
-    : [];
+  const focusInput = (key: string) => {
+    // State updates land after this event handler returns, so focus
+    // after a tick: the replacement field exists by then.
+    window.setTimeout(() => inputRefs.current.get(key)?.focus(), 0);
+  };
+
+  const tagsRowIndex = rows.findIndex((row) => row.key.toLowerCase() === 'tags');
+  const tagsRow = tagsRowIndex === -1 ? undefined : rows[tagsRowIndex];
+  const currentTags = tagsRow && tagsRow.kind === 'list' ? tagsRow.items : [];
   const suggestions = suggestTags(libraryTags, currentTags);
 
   const updateRow = (index: number, text: string) =>
     setRows((current) => current.map((row, i) => (i === index ? { ...row, text } : row)));
 
-  const addTag = (tag: string) => {
-    const index = rows.findIndex((row) => row.key.toLowerCase() === 'tags');
-    if (index === -1) {
-      setRows((current) => [...current, { key: 'tags', kind: 'list', text: tag }]);
+  const updateItem = (rowIndex: number, itemIndex: number, value: string) =>
+    setRows((current) =>
+      current.map((row, i) =>
+        i === rowIndex ? { ...row, items: row.items.map((item, j) => (j === itemIndex ? value : item)) } : row,
+      ),
+    );
+
+  const describeItem = (row: Row, item: string): string =>
+    row.key.toLowerCase() === 'tags' ? `tag ${item}` : `${item} in ${row.key}`;
+
+  const removeItem = (rowIndex: number, itemIndex: number) => {
+    const row = rows[rowIndex];
+    if (!row) return;
+    const removed = row.items[itemIndex] ?? '';
+    const remaining = row.items.filter((_, j) => j !== itemIndex);
+    setRows((current) =>
+      current.map((currentRow, i) => (i === rowIndex ? { ...currentRow, items: remaining } : currentRow)),
+    );
+    setAnnouncement(
+      removed.trim()
+        ? `Removed ${describeItem(row, removed.trim())}.`
+        : `Removed an empty ${row.key.toLowerCase() === 'tags' ? 'tag' : `${row.key} value`}.`,
+    );
+    // Focus the item that slides into the removed one's place, the
+    // previous one, or the row's add field when none remain.
+    if (remaining.length === 0) focusInput(`row:${rowIndex}:add`);
+    else focusInput(`row:${rowIndex}:item:${Math.min(itemIndex, remaining.length - 1)}`);
+  };
+
+  const addItem = (rowIndex: number, value: string) => {
+    const cleaned = value.trim();
+    if (!cleaned) return;
+    const row = rows[rowIndex];
+    if (!row) return;
+    if (
+      row.key.toLowerCase() === 'tags' &&
+      row.items.some((item) => item.toLowerCase() === cleaned.toLowerCase())
+    ) {
+      setError(`The tag "${cleaned}" is already on this file.`);
+      return;
+    }
+    setError('');
+    setRows((current) =>
+      current.map((currentRow, i) =>
+        i === rowIndex ? { ...currentRow, items: [...currentRow.items, cleaned] } : currentRow,
+      ),
+    );
+    setNewItemTexts((current) => ({ ...current, [rowIndex]: '' }));
+    setAnnouncement(`Added ${describeItem(row, cleaned)}.`);
+  };
+
+  const removeRow = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    setRows((current) => current.filter((_, i) => i !== index));
+    setAnnouncement(`Removed field ${row.key}.`);
+    // Focus the next row's first field, the previous row's, or the new
+    // field name when no rows remain.
+    if (rows.length <= 1) {
+      window.setTimeout(() => newKeyInputRef.current?.focus(), 0);
+    } else if (index < rows.length - 1) {
+      const next = rows[index + 1];
+      focusInput(next.kind === 'list' ? `row:${index}:item:0` : `row:${index}:scalar`);
     } else {
-      const row = rows[index];
-      updateRow(index, row.text.trim() ? `${row.text.replace(/,\s*$/, '')}, ${tag}` : tag);
-      if (rows[index].kind !== 'list')
-        setRows((current) => current.map((item, i) => (i === index ? { ...item, kind: 'list' } : item)));
+      const previous = rows[index - 1];
+      focusInput(
+        previous.kind === 'list'
+          ? `row:${index - 1}:item:${Math.max(previous.items.length - 1, 0)}`
+          : `row:${index - 1}:scalar`,
+      );
+    }
+  };
+
+  const addTag = (tag: string) => {
+    const cleaned = tag.trim();
+    if (!cleaned) return;
+    if (tagsRowIndex === -1) {
+      setRows((current) => [...current, { key: 'tags', kind: 'list', text: '', items: [cleaned] }]);
+      setNewItemTexts((current) => ({ ...current, [-1]: '' }));
+      setAnnouncement(`Added tag ${cleaned}.`);
+    } else {
+      addItem(tagsRowIndex, cleaned);
     }
   };
 
@@ -134,7 +234,7 @@ export default function NoteMetadataDialog({
   const addValue = (index: number, value: string) => {
     const row = rows[index];
     if (row.kind === 'list') {
-      updateRow(index, row.text.trim() ? `${row.text.replace(/,\s*$/, '')}, ${value}` : value);
+      addItem(index, value);
     } else {
       updateRow(index, value);
     }
@@ -160,15 +260,27 @@ export default function NoteMetadataDialog({
     setError('');
     setRows((current) => [
       ...current,
-      { key, kind: key.toLowerCase() === 'tags' ? 'list' : 'scalar', text: newValue },
+      key.toLowerCase() === 'tags'
+        ? {
+            key,
+            kind: 'list' as const,
+            text: '',
+            items: newValue
+              .split(',')
+              .map((item) => item.trim())
+              .filter((item) => item.length > 0),
+          }
+        : { key, kind: 'scalar' as const, text: newValue, items: [] },
     ]);
     setNewKey('');
     setNewValue('');
+    setAnnouncement(`Added field ${key}.`);
   };
 
   return (
     <Modal titleId={titleId} title={title ?? `Note metadata — ${noteTitle}`} onClose={onClose}>
       {error ? <p role="alert">{error}</p> : null}
+      <p role="status">{announcement}</p>
       {!document.supported ? (
         <>
           <p>
@@ -192,45 +304,118 @@ export default function NoteMetadataDialog({
             const isTags = row.key.toLowerCase() === 'tags';
             const rowValues =
               row.kind === 'list'
-                ? row.text
-                    .split(',')
-                    .map((item) => item.trim())
-                    .filter((item) => item.length > 0)
+                ? row.items.map((item) => item.trim()).filter((item) => item.length > 0)
                 : [row.text.trim()].filter((item) => item.length > 0);
             const valueSuggestions = isTags ? [] : suggestValues(libraryFields, row.key, rowValues);
+            if (row.kind === 'list') {
+              const groupLabel = isTags ? 'Tags' : row.key;
+              const groupLabelId = `${groupLabelIdBase}-${index}`;
+              const itemLabel = (itemIndex: number) =>
+                isTags ? `Tag ${itemIndex + 1}` : `${row.key} ${itemIndex + 1}`;
+              return (
+                <div key={`${row.key}-${index}`} role="group" aria-labelledby={groupLabelId}>
+                  <span id={groupLabelId}>{groupLabel}</span>
+                  {row.items.length === 0 ? (
+                    <p>No {isTags ? 'tags' : 'values'} yet. Add one below.</p>
+                  ) : null}
+                  {row.items.map((item, itemIndex) => (
+                    <div key={`${row.key}-${index}-${itemIndex}`}>
+                      <label>
+                        {itemLabel(itemIndex)}
+                        <input
+                          ref={(element) => {
+                            if (element) inputRefs.current.set(`row:${index}:item:${itemIndex}`, element);
+                            else inputRefs.current.delete(`row:${index}:item:${itemIndex}`);
+                          }}
+                          value={item}
+                          onChange={(event) => updateItem(index, itemIndex, event.target.value)}
+                        />
+                      </label>{' '}
+                      <button
+                        type="button"
+                        onClick={() => removeItem(index, itemIndex)}
+                        aria-label={`Remove ${describeItem(row, item.trim() || itemLabel(itemIndex))}`}
+                      >
+                        Remove {item.trim() ? describeItem(row, item.trim()) : itemLabel(itemIndex)}
+                      </button>
+                    </div>
+                  ))}
+                  <div>
+                    <label>
+                      {isTags ? 'New tag' : `New ${row.key} value`}
+                      <input
+                        ref={(element) => {
+                          if (element) inputRefs.current.set(`row:${index}:add`, element);
+                          else inputRefs.current.delete(`row:${index}:add`);
+                        }}
+                        value={newItemTexts[index] ?? ''}
+                        onChange={(event) =>
+                          setNewItemTexts((current) => ({ ...current, [index]: event.target.value }))
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            addItem(index, newItemTexts[index] ?? '');
+                          }
+                        }}
+                      />
+                    </label>{' '}
+                    <button type="button" onClick={() => addItem(index, newItemTexts[index] ?? '')}>
+                      {isTags ? 'Add tag' : `Add to ${row.key}`}
+                    </button>
+                  </div>
+                  <p>
+                    Each {isTags ? 'tag' : 'value'} has its own field. Empty{' '}
+                    {isTags ? 'tags' : 'values'} are dropped when you apply.
+                  </p>
+                  {isTags && suggestions.length ? (
+                    <div>
+                      <span>Suggested tags: </span>
+                      {suggestions.map((tag) => (
+                        <button key={tag} type="button" onClick={() => addTag(tag)}>
+                          Add {tag}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {!isTags && valueSuggestions.length ? (
+                    <div>
+                      <span>Suggested values: </span>
+                      {valueSuggestions.map((value) => (
+                        <button key={value} type="button" onClick={() => addValue(index, value)}>
+                          Add {value}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <button type="button" onClick={() => removeRow(index)}>
+                    Remove {isTags ? 'all tags' : row.key}
+                  </button>
+                </div>
+              );
+            }
             return (
               <div key={`${row.key}-${index}`}>
                 <label>
                   {row.key}
                   <input
+                    ref={(element) => {
+                      if (element) inputRefs.current.set(`row:${index}:scalar`, element);
+                      else inputRefs.current.delete(`row:${index}:scalar`);
+                    }}
                     value={row.text}
-                    aria-describedby={row.kind === 'list' ? listHintId : undefined}
                     onChange={(event) => updateRow(index, event.target.value)}
                   />
-                </label>
-                {row.kind === 'list' ? <span id={listHintId}>Comma-separated list.</span> : null}{' '}
-                <button
-                  type="button"
-                  onClick={() => setRows((current) => current.filter((_, i) => i !== index))}
-                >
+                </label>{' '}
+                <button type="button" onClick={() => removeRow(index)}>
                   Remove {row.key}
                 </button>
-                {isTags && suggestions.length ? (
-                  <div>
-                    <span>Suggested tags: </span>
-                    {suggestions.map((tag) => (
-                      <button key={tag} type="button" onClick={() => addTag(tag)}>
-                        Add {tag}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
                 {!isTags && valueSuggestions.length ? (
                   <div>
                     <span>Suggested values: </span>
                     {valueSuggestions.map((value) => (
                       <button key={value} type="button" onClick={() => addValue(index, value)}>
-                        {row.kind === 'list' ? `Add ${value}` : `Use ${value}`}
+                        Use {value}
                       </button>
                     ))}
                   </div>
@@ -238,10 +423,54 @@ export default function NoteMetadataDialog({
               </div>
             );
           })}
+          {tagsRowIndex === -1 ? (
+            <div role="group" aria-labelledby={`${groupLabelIdBase}-empty`}>
+              <span id={`${groupLabelIdBase}-empty`}>Tags</span>
+              <p>No tags yet. Add one below.</p>
+              <div>
+                <label>
+                  New tag
+                  <input
+                    ref={(element) => {
+                      if (element) inputRefs.current.set('row:-1:add', element);
+                      else inputRefs.current.delete('row:-1:add');
+                    }}
+                    value={newItemTexts[-1] ?? ''}
+                    onChange={(event) =>
+                      setNewItemTexts((current) => ({ ...current, [-1]: event.target.value }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        addTag(newItemTexts[-1] ?? '');
+                      }
+                    }}
+                  />
+                </label>{' '}
+                <button type="button" onClick={() => addTag(newItemTexts[-1] ?? '')}>
+                  Add tag
+                </button>
+              </div>
+              {suggestions.length ? (
+                <div>
+                  <span>Suggested tags: </span>
+                  {suggestions.map((tag) => (
+                    <button key={tag} type="button" onClick={() => addTag(tag)}>
+                      Add {tag}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div>
             <label>
               New field name
-              <input value={newKey} onChange={(event) => setNewKey(event.target.value)} />
+              <input
+                ref={newKeyInputRef}
+                value={newKey}
+                onChange={(event) => setNewKey(event.target.value)}
+              />
             </label>
             <label>
               New field value

@@ -50,13 +50,167 @@ describe('note metadata dialog for files without front matter', () => {
       />,
     );
     expect(screen.getByRole('dialog', { name: 'Tags and metadata — Guide.pdf' })).toBeTruthy();
-    expect(screen.getByLabelText('tags')).toHaveValue('research');
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('research');
     expect(screen.getByLabelText('author')).toHaveValue('Sam');
-    fireEvent.change(screen.getByLabelText('tags'), { target: { value: 'research, captured' } });
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'captured' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Added tag captured.');
     fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
     expect(onApplyRecord).toHaveBeenCalledTimes(1);
     const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
     const tagsRow = applied.find((row) => row.key === 'tags');
     expect(tagsRow?.items).toEqual(['research', 'captured']);
+  });
+
+  it('edits one tag in place without touching the others', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({
+          tags: ['research', 'captured'],
+          fields: { author: 'Sam' },
+        })}
+        libraryTags={[]}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Tag 1'), { target: { value: 'fieldwork' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['fieldwork', 'captured']);
+    expect(applied.find((row) => row.key === 'author')).toBeTruthy();
+  });
+
+  it('removes one tag with its own button and announces it', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({
+          tags: ['research', 'captured'],
+          fields: { author: 'Sam' },
+        })}
+        libraryTags={[]}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag captured' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Removed tag captured.');
+    expect(screen.queryByLabelText('Tag 2')).toBeNull();
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('research');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['research']);
+  });
+
+  it('removes a metadata field with its own button and announces it', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' } })}
+        libraryTags={[]}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove author' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Removed field author.');
+    expect(screen.queryByLabelText('author')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.some((row) => row.key === 'author')).toBe(false);
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['research']);
+  });
+
+  it('removes one value from a list-valued field', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({
+          tags: [],
+          fields: { topics: ['a11y', 'wcag'] },
+        })}
+        libraryTags={[]}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove a11y in topics' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Removed a11y in topics.');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'topics')?.items).toEqual(['wcag']);
+  });
+
+  it('adds the first tag from the empty tags group', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({ tags: [], fields: { author: 'Sam' } })}
+        libraryTags={['captured']}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('No tags yet. Add one below.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'captured' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('captured');
+    expect(screen.getByRole('status')).toHaveTextContent('Added tag captured.');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['captured']);
+  });
+
+  it('edits a metadata field value in place', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' } })}
+        libraryTags={[]}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('author'), { target: { value: 'Jo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; value?: string }>;
+    expect(applied.find((row) => row.key === 'author')?.value).toBe('Jo');
+  });
+});
+
+describe('note metadata dialog for notes with comma-separated tags', () => {
+  it('shows each comma-separated tag as its own editable field', () => {
+    const onApply = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Note"
+        content={'---\ntags: research, captured\nauthor: Sam\n---\n# Hello\n'}
+        libraryTags={[]}
+        onApply={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('research');
+    expect(screen.getByLabelText('Tag 2')).toHaveValue('captured');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag captured' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApply.mock.calls[0][0] as string;
+    expect(applied).toContain('tags: [research]');
+    expect(applied).not.toContain('captured');
+    expect(applied).toContain('author: Sam');
   });
 });
