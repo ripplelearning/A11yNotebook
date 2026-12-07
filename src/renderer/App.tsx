@@ -8051,7 +8051,10 @@ export default function App() {
    * accurate. 1.9.34 changed the default for new choices only, so
    * that fix never reached anyone who had already dictated: they
    * kept the smaller model and its missed words. The first dictation
-   * after this release moves the saved choice to the larger model.
+   * after this release moves a saved choice to the larger model —
+   * but only when the smaller model actually downloaded: a saved
+   * choice whose files never downloaded keeps the re-ask guard
+   * instead (the chooser, with its notice).
    * The move is announced when the dictation is transcribed (see
    * transcribeRecording): announcing it here would race the
    * 'Dictating.' announcement, which cancels it — the shared
@@ -8063,7 +8066,16 @@ export default function App() {
    */
   const migrateSmallerModelToLarger = (): TranscriptionModelOption['id'] | undefined => {
     const saved = settingsRef.current.transcriptionModel;
-    if (saved !== 'smaller') return saved;
+    // Only a smaller model that actually downloaded moves: a saved
+    // choice whose files never downloaded keeps the re-ask guard —
+    // the chooser, with its notice — instead of silently switching
+    // to a model that has not downloaded either.
+    if (
+      saved !== 'smaller' ||
+      !(settingsRef.current.transcriptionModelsDownloaded ?? []).includes('smaller')
+    ) {
+      return saved;
+    }
     void persistSettings((prev) =>
       prev.transcriptionModel === 'smaller' ? { ...prev, transcriptionModel: 'larger' } : prev,
     );
