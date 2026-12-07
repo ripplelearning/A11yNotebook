@@ -1510,6 +1510,15 @@ export default function App() {
   const [noteAnnotations, setNoteAnnotations] = useState<NoteAnnotation[]>([]);
   const [userTemplates, setUserTemplates] = useState<NoteTemplate[]>([]);
   const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null);
+  // A status announcement queued to fire once a pending focus move has
+  // landed. A live-region update landing in the same tick as a focus
+  // change is announced only sometimes (see status-announcer.ts): the
+  // Calendar shortcut used to announce in its keydown handler, before
+  // the render and focus move, so on a slow render the update collided
+  // with the focus change and Tristen's 1.9.34 retest heard the previous
+  // view's name instead of the Calendar. Queueing the announcement here
+  // makes it land after the focus move, every time.
+  const pendingAnnouncementRef = useRef<string | null>(null);
   // Set when a closed note or file should hand focus back to the Notes and
   // Files grid: the path of the item to focus, or null for the grid's active
   // cell. Undefined means no grid focus is pending.
@@ -2633,13 +2642,18 @@ export default function App() {
 
   // Focus requests are applied after render so that targets which are about to
   // appear (such as the right pane) exist, and so they run after a closing dialog
-  // has restored focus.
+  // has restored focus. A queued announcement fires once focus has landed,
+  // so the live-region update never collides with the focus change it
+  // follows (see pendingAnnouncementRef).
   useEffect(() => {
     if (pendingFocus) {
       focusNow(pendingFocus);
       setPendingFocus(null);
+      const announcement = pendingAnnouncementRef.current;
+      pendingAnnouncementRef.current = null;
+      if (announcement) announceStatus(announcement);
     }
-  }, [pendingFocus, focusNow]);
+  }, [pendingFocus, focusNow, announceStatus]);
 
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
@@ -7257,6 +7271,7 @@ export default function App() {
       tasks: 'Tasks',
       assets: 'Cognitive Tools',
       reminders: 'Reminders',
+      calendar: 'Calendar',
     };
     if (labels[screen]) announceStatus(labels[screen]);
   };
@@ -8302,6 +8317,9 @@ export default function App() {
   const handleCommand = (commandId: CommandId) => {
     if (switchingRef.current || securityLockedRef.current) return;
     announceStatus.cancel();
+    // A queued post-focus announcement belongs to the command that
+    // queued it: a superseding command must not fire a stale one.
+    pendingAnnouncementRef.current = null;
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
@@ -8578,12 +8596,18 @@ export default function App() {
       }
       setCalendarTabOpen(true);
       setSelectedTab('calendar');
-      // Announce the destination in both cases: moving focus into the
-      // panel alone does not update the status bar, so without this the
-      // status keeps announcing the previous view. Every other view
-      // shortcut announces its destination through navigateScreen.
-      announceStatus('Calendar');
-      if (document.activeElement !== tabPanelRef.current) setPendingFocus('main');
+      // Announce the destination after the focus move, not in the same
+      // tick as it: a live-region update colliding with a focus change is
+      // announced only sometimes (see status-announcer.ts), and Tristen's
+      // 1.9.34 retest heard the previous view's name instead of the
+      // Calendar. The focus effect fires the queued announcement once the
+      // panel has focus. When focus is already in the panel there is no
+      // move to wait for, so announce at once, as before.
+      if (document.activeElement === tabPanelRef.current) announceStatus('Calendar');
+      else {
+        pendingAnnouncementRef.current = 'Calendar';
+        setPendingFocus('main');
+      }
       return;
     }
     if (commandId === 'show-assets') {
