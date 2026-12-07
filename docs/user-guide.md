@@ -448,6 +448,13 @@ without a place to continue. **Apply metadata** saves; **Cancel**
 throws your changes away. Tags are searchable and appear as tag
 suggestions for other files.
 
+A captured web page can also carry tags of its own — hashtags in the
+page's text, put there by the page's author. Those appear under
+**Tags from the file**, each with its own **Remove tag …** button.
+Removing one hides it from the Tags list; the captured page itself is
+not changed. The dialog lists the tags you removed there, and adding a
+tag with the same name shows it again.
+
 ### Mathematics
 
 Write maths as plain shorthand and the app turns it into MathML, which
