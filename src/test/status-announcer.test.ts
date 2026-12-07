@@ -172,7 +172,62 @@ describe('createStatusAnnouncer', () => {
     }
   });
 
-  it('the latest announcement wins over a status write that landed during the delay', () => {
+  it('drops a pending announcement when a newer status write lands during the delay', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      // The reader is how the announcer knows a newer write intervened:
+      // delivering now would overwrite it with a stale message (a
+      // Ctrl+Tab title, an undo confirmation), so the pending one is
+      // dropped instead.
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      announce('task');
+      state.set('Something else');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Something else');
+      expect(state.seen).toEqual(['Something else']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an announcement queued after a status write still delivers', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      state.set('Something else');
+      announce('task');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('task');
+      expect(state.seen).toEqual(['Something else', 'task']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a repeated announcement dropped by an intervening write does not lose the next fresh one', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      announce('task');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('task');
+      announce('task');
+      expect(state.value).toBe('');
+      state.set('Something else');
+      vi.advanceTimersByTime(100);
+      expect(state.value).toBe('Something else');
+      announce('other');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('other');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('without a reader the pending announcement still delivers over an intervening write', () => {
     vi.useFakeTimers();
     try {
       const state = createRecordingSetter('Ready');

@@ -30,11 +30,20 @@ import type { Dispatch, SetStateAction } from 'react';
  *   state is observable. A fresh message is set directly: the text
  *   change itself is what announces.
  * - The timer fired once and gave up when a dialog or menu was in the
- *   document, or when another status write had landed in the meantime.
- *   A cut/copy/paste confirmation is the answer to a user action, so it
- *   is retried while a dialog or menu is open (up to about 2 seconds,
- *   then delivered anyway) and the latest announcement always wins over
- *   an intervening status write, instead of either side silently losing.
+ *   document. A cut/copy/paste confirmation is the answer to a user
+ *   action, so it is retried while a dialog or menu is open (up to about
+ *   2 seconds, then delivered anyway) instead of being dropped.
+ *
+ * One thing the announcer must never do is overwrite a NEWER status
+ * write with a stale announcement: a pending announcement whose timer
+ * fires after a direct status write (a Ctrl+Tab title, an undo
+ * confirmation) would put old text back in the region. The caller
+ * passes a reader for the region text (the second argument); the
+ * announcer records the text when the announcement is queued, and drops
+ * the pending one if the region has changed since — the newer write
+ * wins. An announcement queued AFTER a write still delivers, because
+ * the write is already in the recorded text. Without a reader the
+ * announcer cannot tell, so it delivers unconditionally, as before.
  */
 export type StatusAnnouncer = ((message: string) => void) & { cancel: () => void };
 
@@ -47,11 +56,15 @@ const BLOCKED_RETRY_MS = 100;
 /** Retries before a still-blocked announcement is delivered anyway. */
 const BLOCKED_MAX_RETRIES = 20;
 
-export function createStatusAnnouncer(setMessage: Dispatch<SetStateAction<string>>): StatusAnnouncer {
+export function createStatusAnnouncer(
+  setMessage: Dispatch<SetStateAction<string>>,
+  getCurrent?: () => string,
+): StatusAnnouncer {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let lastDelivered = '';
-  let pending: { message: string; generation: number; blockedRetries: number } | null = null;
+  let pending: { message: string; generation: number; blockedRetries: number; base: string | null } | null =
+    null;
 
   const schedule = (delay: number) => {
     clearTimeout(timer);
@@ -61,6 +74,17 @@ export function createStatusAnnouncer(setMessage: Dispatch<SetStateAction<string
   const deliver = () => {
     const current = pending;
     if (!current || current.generation !== generation) return;
+    // A status write that landed after this announcement was queued is
+    // newer than it: delivering now would overwrite the newer message
+    // with a stale one. Drop the pending announcement instead. The base
+    // is the region text recorded when the announcement was queued —
+    // after our own clear for a repeat, before it for a fresh message —
+    // so an announcement queued after a write still delivers: the write
+    // is already in the base.
+    if (current.base !== null && getCurrent && getCurrent() !== current.base) {
+      pending = null;
+      return;
+    }
     // Do not announce over an open dialog or menu: the screen reader is
     // busy with it, and the announcement would be lost. But retry instead
     // of dropping: a dialog or menu is transient, and a confirmation the
@@ -85,7 +109,12 @@ export function createStatusAnnouncer(setMessage: Dispatch<SetStateAction<string
     // message already changes the text, which is what announces.
     const repeat = message === lastDelivered;
     if (repeat) setMessage('');
-    pending = { message, generation, blockedRetries: 0 };
+    pending = {
+      message,
+      generation,
+      blockedRetries: 0,
+      base: getCurrent ? (repeat ? '' : getCurrent()) : null,
+    };
     schedule(repeat ? REPEAT_DELAY_MS : SETTLE_DELAY_MS);
   }) as StatusAnnouncer;
   announce.cancel = () => {

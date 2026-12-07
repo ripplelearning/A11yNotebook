@@ -547,6 +547,8 @@ export default function App() {
   const [rightPaneOpen, setRightPaneOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [focusAnnouncement, setFocusAnnouncement] = useState('');
+  const focusAnnouncementRef = useRef(focusAnnouncement);
+  focusAnnouncementRef.current = focusAnnouncement;
   const focusModeRef = useRef(focusMode);
   focusModeRef.current = focusMode;
   // A Focus Mode announcement is transient: clear it once it has had time
@@ -600,6 +602,8 @@ export default function App() {
   // exists while the dialog is open, and closing it clears the search.
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Ready');
+  const statusMessageRef = useRef(statusMessage);
+  statusMessageRef.current = statusMessage;
   // One shared announcer for navigation and editor status messages: a
   // fresh message is set after a short delay (so it lands after any
   // focus move), and a repeated message clears the region first so it
@@ -611,11 +615,16 @@ export default function App() {
     // region inside it would never be announced: route the shared
     // announcer to the always-mounted focus-announcement region instead.
     // Cut/copy/paste confirmations were silent in Focus Mode for exactly
-    // this reason.
-    announceStatusRef.current = createStatusAnnouncer((update) => {
-      if (focusModeRef.current) setFocusAnnouncement(update);
-      else setStatusMessage(update);
-    });
+    // this reason. The reader tells the announcer what the routed region
+    // holds now, so a pending announcement never overwrites a newer
+    // status write that landed during its delay (see status-announcer.ts).
+    announceStatusRef.current = createStatusAnnouncer(
+      (update) => {
+        if (focusModeRef.current) setFocusAnnouncement(update);
+        else setStatusMessage(update);
+      },
+      () => (focusModeRef.current ? focusAnnouncementRef.current : statusMessageRef.current),
+    );
   }
   const announceStatus = announceStatusRef.current;
   const focusAnnouncementTimer = useRef<ReturnType<typeof setTimeout>>();
