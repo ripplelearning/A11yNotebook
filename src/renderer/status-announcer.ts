@@ -44,6 +44,19 @@ import type { Dispatch, SetStateAction } from 'react';
  * wins. An announcement queued AFTER a write still delivers, because
  * the write is already in the recorded text. Without a reader the
  * announcer cannot tell, so it delivers unconditionally, as before.
+ *
+ * The reader is render-lagged: it reads a ref that React updates only
+ * when the component re-renders, so a write made just before an
+ * announcement is queued may not show in the reader until after the
+ * announcement's timer fires. The announcer's own earlier delivery is
+ * the usual case — navigating twice in quick succession queues the
+ * second announcement while the first delivery is still unrendered, so
+ * the recorded base is stale and the re-render landing in between
+ * looks like a newer write. The announcer therefore also records the
+ * last text it wrote itself: if the region now holds exactly that,
+ * nothing newer wrote to it, and the pending announcement still
+ * delivers. A genuinely newer direct write holds different text from
+ * both the base and the announcer's last write, and still drops.
  */
 export type StatusAnnouncer = ((message: string) => void) & { cancel: () => void };
 
@@ -63,6 +76,8 @@ export function createStatusAnnouncer(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let lastDelivered = '';
+  /** The last text this announcer itself passed to setMessage, if any. */
+  let lastWritten: string | null = null;
   let pending: { message: string; generation: number; blockedRetries: number; base: string | null } | null =
     null;
 
@@ -80,10 +95,16 @@ export function createStatusAnnouncer(
     // is the region text recorded when the announcement was queued —
     // after our own clear for a repeat, before it for a fresh message —
     // so an announcement queued after a write still delivers: the write
-    // is already in the base.
-    if (current.base !== null && getCurrent && getCurrent() !== current.base) {
-      pending = null;
-      return;
+    // is already in the base. The reader is render-lagged, so a change
+    // to exactly the text this announcer itself last wrote is not a
+    // newer write at all: it is the announcer's own earlier delivery
+    // finally rendering, and the pending announcement still delivers.
+    if (current.base !== null && getCurrent) {
+      const now = getCurrent();
+      if (now !== current.base && now !== lastWritten) {
+        pending = null;
+        return;
+      }
     }
     // Do not announce over an open dialog or menu: the screen reader is
     // busy with it, and the announcement would be lost. But retry instead
@@ -100,6 +121,7 @@ export function createStatusAnnouncer(
     }
     pending = null;
     lastDelivered = current.message;
+    lastWritten = current.message;
     setMessage(current.message);
   };
 
@@ -108,7 +130,10 @@ export function createStatusAnnouncer(
     // Only a repeated message needs the region cleared first: a fresh
     // message already changes the text, which is what announces.
     const repeat = message === lastDelivered;
-    if (repeat) setMessage('');
+    if (repeat) {
+      setMessage('');
+      lastWritten = '';
+    }
     pending = {
       message,
       generation,
