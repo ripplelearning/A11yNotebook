@@ -95,6 +95,8 @@ async function launchSubSectionFocusApp(): Promise<LaunchedApp> {
   });
   return { app, page, paths };
 }
+
+async function focusCell(page: Page, name: string) {
   const cell = page.getByRole('gridcell', { name, exact: true });
   await expect(cell).toBeVisible({ timeout: 30000 });
   await cell.click();
