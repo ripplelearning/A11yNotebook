@@ -23,25 +23,45 @@ function createRecordingSetter(initial: string) {
 }
 
 describe('createStatusAnnouncer', () => {
-  it('re-announces the identical message on a second call: clear, set, clear, set', () => {
+  it('sets a fresh message directly after the settle delay, with no clear first', () => {
     vi.useFakeTimers();
     try {
       const state = createRecordingSetter('Ready');
       const announce = createStatusAnnouncer(state.set);
 
       announce('task');
-      // Cleared synchronously, so the live region text changes...
-      expect(state.value).toBe('');
+      expect(state.value).toBe('Ready');
+      expect(state.seen).toEqual([]);
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('task');
+      expect(state.seen).toEqual(['task']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-announces the identical message: clear, then set after the longer repeat delay', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set);
+
+      announce('task');
       vi.advanceTimersByTime(50);
       expect(state.value).toBe('task');
 
       announce('task');
-      // ...and cleared again, so the identical message announces a second time.
+      // Cleared synchronously, so the live region text changes...
+      expect(state.value).toBe('');
+      // ...and the re-set waits longer than the fresh-message delay, so
+      // a screen reader sampling the region can observe the empty state
+      // instead of coalescing the clear and the set into no change.
+      vi.advanceTimersByTime(50);
       expect(state.value).toBe('');
       vi.advanceTimersByTime(50);
       expect(state.value).toBe('task');
 
-      expect(state.seen).toEqual(['', 'task', '', 'task']);
+      expect(state.seen).toEqual(['task', '', 'task']);
     } finally {
       vi.useRealTimers();
     }
@@ -53,18 +73,37 @@ describe('createStatusAnnouncer', () => {
       const state = createRecordingSetter('Ready');
       const announce = createStatusAnnouncer(state.set);
 
-      announce('task');
+      announce('first');
       vi.advanceTimersByTime(20);
-      announce('task');
+      announce('second');
       vi.advanceTimersByTime(50);
-      expect(state.seen).toEqual(['', '', 'task']);
-      expect(state.value).toBe('task');
+      expect(state.seen).toEqual(['second']);
+      expect(state.value).toBe('second');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('does not set the message while a dialog is open', () => {
+  it('a superseded repeat never delivers: only the newer message lands', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set);
+
+      announce('task');
+      vi.advanceTimersByTime(50);
+      announce('task');
+      expect(state.value).toBe('');
+      announce('other');
+      vi.advanceTimersByTime(100);
+      expect(state.seen).toEqual(['task', '', 'other']);
+      expect(state.value).toBe('other');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers while a dialog is open and delivers once it closes, instead of dropping', () => {
     vi.useFakeTimers();
     try {
       const dialog = document.createElement('div');
@@ -74,9 +113,13 @@ describe('createStatusAnnouncer', () => {
         const state = createRecordingSetter('Ready');
         const announce = createStatusAnnouncer(state.set);
         announce('task');
-        expect(state.value).toBe('');
-        vi.advanceTimersByTime(50);
-        expect(state.value).toBe('');
+        vi.advanceTimersByTime(500);
+        expect(state.value).toBe('Ready');
+        expect(state.seen).toEqual([]);
+        dialog.remove();
+        vi.advanceTimersByTime(100);
+        expect(state.value).toBe('task');
+        expect(state.seen).toEqual(['task']);
       } finally {
         dialog.remove();
       }
@@ -85,7 +128,106 @@ describe('createStatusAnnouncer', () => {
     }
   });
 
-  it('keeps a newer message that landed during the delay instead of clobbering it', () => {
+  it('delivers anyway when a dialog stays open past the retry bound, instead of losing the message', () => {
+    vi.useFakeTimers();
+    try {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      document.body.appendChild(dialog);
+      try {
+        const state = createRecordingSetter('Ready');
+        const announce = createStatusAnnouncer(state.set);
+        announce('task');
+        vi.advanceTimersByTime(2100);
+        expect(state.value).toBe('task');
+        expect(state.seen).toEqual(['task']);
+      } finally {
+        dialog.remove();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers while a menu is open and delivers once it closes', () => {
+    vi.useFakeTimers();
+    try {
+      const menu = document.createElement('div');
+      menu.setAttribute('role', 'menu');
+      document.body.appendChild(menu);
+      try {
+        const state = createRecordingSetter('Ready');
+        const announce = createStatusAnnouncer(state.set);
+        announce('task');
+        vi.advanceTimersByTime(50);
+        expect(state.value).toBe('Ready');
+        menu.remove();
+        vi.advanceTimersByTime(100);
+        expect(state.value).toBe('task');
+      } finally {
+        menu.remove();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a pending announcement when a newer status write lands during the delay', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      // The reader is how the announcer knows a newer write intervened:
+      // delivering now would overwrite it with a stale message (a
+      // Ctrl+Tab title, an undo confirmation), so the pending one is
+      // dropped instead.
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      announce('task');
+      state.set('Something else');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Something else');
+      expect(state.seen).toEqual(['Something else']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an announcement queued after a status write still delivers', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      state.set('Something else');
+      announce('task');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('task');
+      expect(state.seen).toEqual(['Something else', 'task']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a repeated announcement dropped by an intervening write does not lose the next fresh one', () => {
+    vi.useFakeTimers();
+    try {
+      const state = createRecordingSetter('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.value);
+      announce('task');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('task');
+      announce('task');
+      expect(state.value).toBe('');
+      state.set('Something else');
+      vi.advanceTimersByTime(100);
+      expect(state.value).toBe('Something else');
+      announce('other');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('other');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('without a reader the pending announcement still delivers over an intervening write', () => {
     vi.useFakeTimers();
     try {
       const state = createRecordingSetter('Ready');
@@ -93,7 +235,8 @@ describe('createStatusAnnouncer', () => {
       announce('task');
       state.set('Something else');
       vi.advanceTimersByTime(50);
-      expect(state.value).toBe('Something else');
+      expect(state.value).toBe('task');
+      expect(state.seen).toEqual(['Something else', 'task']);
     } finally {
       vi.useRealTimers();
     }
@@ -107,8 +250,8 @@ describe('createStatusAnnouncer', () => {
       announce('task');
       announce.cancel();
       vi.advanceTimersByTime(100);
-      expect(state.value).toBe('');
-      expect(state.seen).toEqual(['']);
+      expect(state.value).toBe('Ready');
+      expect(state.seen).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

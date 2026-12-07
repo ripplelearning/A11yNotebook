@@ -55,6 +55,8 @@ import TutorialDialog, { readTutorialState, writeTutorialState } from './compone
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
+import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
+import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
 import UpdateDialog from './components/UpdateDialog';
 import MarkdownDocument from './features/vault/MarkdownDocument';
 import { sanitizeNoteHtml } from './features/vault/sanitize-html';
@@ -546,6 +548,8 @@ export default function App() {
   const [rightPaneOpen, setRightPaneOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [focusAnnouncement, setFocusAnnouncement] = useState('');
+  const focusAnnouncementRef = useRef(focusAnnouncement);
+  focusAnnouncementRef.current = focusAnnouncement;
   const focusModeRef = useRef(focusMode);
   focusModeRef.current = focusMode;
   // A Focus Mode announcement is transient: clear it once it has had time
@@ -599,12 +603,29 @@ export default function App() {
   // exists while the dialog is open, and closing it clears the search.
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Ready');
-  // One shared announcer for navigation and editor status messages: the
-  // clear-then-set delay makes identical messages announce every time,
-  // which a plain setStatusMessage cannot do (see status-announcer.ts).
+  const statusMessageRef = useRef(statusMessage);
+  statusMessageRef.current = statusMessage;
+  // One shared announcer for navigation and editor status messages: a
+  // fresh message is set after a short delay (so it lands after any
+  // focus move), and a repeated message clears the region first so it
+  // announces every time, which a plain setStatusMessage cannot do
+  // (see status-announcer.ts).
   const announceStatusRef = useRef<StatusAnnouncer | null>(null);
   if (announceStatusRef.current === null) {
-    announceStatusRef.current = createStatusAnnouncer(setStatusMessage);
+    // In Focus Mode the status bar is hidden (display: none), so a live
+    // region inside it would never be announced: route the shared
+    // announcer to the always-mounted focus-announcement region instead.
+    // Cut/copy/paste confirmations were silent in Focus Mode for exactly
+    // this reason. The reader tells the announcer what the routed region
+    // holds now, so a pending announcement never overwrites a newer
+    // status write that landed during its delay (see status-announcer.ts).
+    announceStatusRef.current = createStatusAnnouncer(
+      (update) => {
+        if (focusModeRef.current) setFocusAnnouncement(update);
+        else setStatusMessage(update);
+      },
+      () => (focusModeRef.current ? focusAnnouncementRef.current : statusMessageRef.current),
+    );
   }
   const announceStatus = announceStatusRef.current;
   const focusAnnouncementTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -6511,10 +6532,11 @@ export default function App() {
       if (request.context === 'reader-link' && request.href) await window.a11yNotebook?.vault.openUrl(request.href);
       else if (request.path) await window.a11yNotebook?.vault.openExternal(request.path);
     } else if (commandId === 'context-copy-link' && request.href) {
-      try {
-        await navigator.clipboard.writeText(request.href);
+      // The renderer's own clipboard API is denied by the permission
+      // handler: copy through the main-process bridge instead.
+      if (await writeSystemClipboardText(request.href)) {
         announceStatus('Link copied.');
-      } catch {
+      } else {
         announceStatus('Could not copy the link.');
       }
     } else if (commandId === 'context-reveal' && request.context === 'tab' && request.tabId) {
@@ -6621,12 +6643,18 @@ export default function App() {
     } else if (commandId === 'library-paste') {
       pasteLibraryEntry(request.path);
     } else if (commandId === 'context-cut' || commandId === 'context-copy') {
-      try {
-        await navigator.clipboard.writeText(request.selection ?? '');
-      } catch {
+      // The renderer's own clipboard API is denied by the permission
+      // handler: write through the main-process bridge instead, or the
+      // copy silently fails and only "Clipboard access is unavailable."
+      // is ever heard.
+      if (!(await writeSystemClipboardText(request.selection ?? ''))) {
         setStatusMessage('Clipboard access is unavailable.');
         return;
       }
+      // The clipboard write is programmatic, so no copy/cut event fires
+      // for the window listeners: announce here, naming the selected
+      // words (the keyboard path announces through those listeners).
+      const preview = clipboardPreview(request.selection ?? '');
       if (commandId === 'context-cut') {
         if (request.invoker instanceof HTMLTextAreaElement || request.invoker instanceof HTMLInputElement) {
           request.invoker.setRangeText('', request.selectionStart ?? 0, request.selectionEnd ?? 0, 'start');
@@ -6635,12 +6663,18 @@ export default function App() {
           request.selectionRange.deleteContents();
           request.invoker.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
         }
+        announceStatus(preview ? `Cut "${preview}".` : 'Nothing selected to cut.');
+      } else {
+        announceStatus(preview ? `Copied "${preview}".` : 'Nothing selected to copy.');
       }
     } else if (commandId === 'context-paste') {
       try {
         request.invoker.focus();
+        let pasted = '';
         if (request.invoker instanceof HTMLTextAreaElement || request.invoker instanceof HTMLInputElement) {
-          const text = await navigator.clipboard.readText();
+          const text = await readSystemClipboardText();
+          if (text === null) throw new Error('Clipboard access is unavailable.');
+          pasted = text;
           request.invoker.setRangeText(
             text,
             request.selectionStart ?? request.selectionEnd ?? 0,
@@ -6649,12 +6683,24 @@ export default function App() {
           );
           request.invoker.dispatchEvent(new Event('input', { bubbles: true }));
         } else {
-          const clipboardItems = await navigator.clipboard.read();
+          // The renderer's clipboard-items API is denied by the permission
+          // handler like the rest of navigator.clipboard: fall back to
+          // plain text through the main-process bridge, so a rich-text
+          // paste still pastes the words instead of failing outright.
+          let clipboardItems: ClipboardItem[] = [];
+          try {
+            clipboardItems = await navigator.clipboard.read();
+          } catch {
+            clipboardItems = [];
+          }
           const clipboardItem = clipboardItems[0];
           const contentType = clipboardItem?.types.includes('text/html') ? 'text/html' : 'text/plain';
           const blob = clipboardItem ? await clipboardItem.getType(contentType) : null;
-          const value = blob ? await blob.text() : await navigator.clipboard.readText();
+          const bridged = blob ? null : await readSystemClipboardText();
+          if (!blob && bridged === null) throw new Error('Clipboard access is unavailable.');
+          const value = blob ? await blob.text() : (bridged ?? '');
           const html = contentType === 'text/html';
+          pasted = html ? htmlPlainText(value) : value;
           const currentSelection = document.getSelection();
           if (request.selectionRange && currentSelection) {
             const range = request.selectionRange;
@@ -6675,6 +6721,10 @@ export default function App() {
               html ? sanitizeNoteHtml(value, request.path) : value,
             );
         }
+        // The paste is programmatic, so no paste event fires for the
+        // window listeners: announce here, naming the pasted words.
+        const pastedPreview = clipboardPreview(pasted);
+        announceStatus(pastedPreview ? `Pasted "${pastedPreview}".` : 'Nothing to paste.');
       } catch {
         setStatusMessage('Clipboard access is unavailable.');
       }
@@ -9136,6 +9186,13 @@ export default function App() {
       window.removeEventListener('contextmenu', contextListener);
     };
   }, []);
+
+  // Spoken confirmations for text cut/copy/paste in note editors: the
+  // native clipboard events are the only seam that covers the keyboard,
+  // the context menu, and the native Edit menu at once (see
+  // text-clipboard-announcer.ts). Library grids and the spreadsheet
+  // announce through their own handlers.
+  useEffect(() => registerTextClipboardAnnouncements(announceStatus), [announceStatus]);
 
   // Commands chosen from the native Windows menu.
   const menuCommandHandlerRef = useRef(handleCommand);

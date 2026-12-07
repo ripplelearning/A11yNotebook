@@ -124,10 +124,9 @@ describe('repeated task announcements', () => {
 
       area.setSelectionRange(16, 16);
       fireEvent.keyDown(area, { key: 'Enter' });
-      // The region is cleared synchronously; the announcement lands after
-      // the delay. Without the clear, the second Enter below would set the
-      // identical text and the screen reader would stay silent.
-      expect(status.textContent).toBe('');
+      // A fresh message is set directly after the delay, with no clear
+      // first: the text change itself is what announces.
+      expect(status.textContent).toBe('Ready');
       await act(async () => {
         vi.advanceTimersByTime(50);
       });
@@ -137,7 +136,14 @@ describe('repeated task announcements', () => {
       fireEvent.change(area, { target: { value: '- [ ] first task\n- [ ] second task' } });
       area.setSelectionRange(34, 34);
       fireEvent.keyDown(area, { key: 'Enter' });
-      // The region must clear again, or the identical "task" never re-announces.
+      // The identical "task" must clear first, or the screen reader
+      // would see no text change and stay silent — and the re-set waits
+      // longer than the fresh-message delay, so the empty state is
+      // observable.
+      expect(status.textContent).toBe('');
+      await act(async () => {
+        vi.advanceTimersByTime(50);
+      });
       expect(status.textContent).toBe('');
       await act(async () => {
         vi.advanceTimersByTime(50);
