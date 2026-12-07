@@ -1867,7 +1867,7 @@ export default function App() {
   // nothing in Tristen's retest. Set alongside the queued
   // announcement in the show-calendar command; consumed by the
   // effect below once the view has rendered.
-  const calendarHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const calendarHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingCalendarHeadingFocusRef = useRef(false);
   const rightPaneRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLElement>(null);

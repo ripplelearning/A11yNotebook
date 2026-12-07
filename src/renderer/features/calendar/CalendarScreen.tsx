@@ -90,7 +90,7 @@ export default function CalendarScreen({
    * aria-label, which changes in the same commit as the focus move
    * and can be announced stale by the screen reader.
    */
-  headingRef?: RefObject<HTMLHeadingElement | null>;
+  headingRef?: RefObject<HTMLHeadingElement>;
   /** Increment to open the New appointment dialog (for example, from Ctrl+N). */
   createRequest?: number;
   /** Open an existing appointment's dialog (for example, from a search result). */
