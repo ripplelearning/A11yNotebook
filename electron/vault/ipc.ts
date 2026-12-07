@@ -3477,28 +3477,41 @@ export function setupVaultIpc(
   // library operations. The file formats mirror the write side
   // (src/shared/system-clipboard.ts): Windows reads FileNameW
   // (CF_HDROP, real DROPFILES struct or the bare list), macOS the
-  // filenames pasteboard type, and every platform falls back to
-  // text/uri-list.
+  // filenames pasteboard type, and every platform falls back to the
+  // text/uri-list form the async clipboard read surfaces for the same
+  // copy. Electron 44 only offers the async clipboard API, so the
+  // read goes through clipboard.read() item by item.
   ipcMain.handle(IPC_CHANNELS.vaultReadSystemClipboard, async (event) => {
     assertTrusted(event, isTrustedSender);
     const paths: string[] = [];
-    if (process.platform === 'win32') {
-      const raw = clipboard.readBuffer('FileNameW');
-      if (raw.length) paths.push(...parseDropFilesPayload(raw));
-    } else if (process.platform === 'darwin') {
-      const plist = clipboard.read('NSFilenamesPboardType');
-      if (plist) paths.push(...parseFilenamesPlist(plist));
+    let fileNameW: Buffer | null = null;
+    let plist = '';
+    let uriList = '';
+    let html = '';
+    let imagePng: string | undefined;
+    for (const item of await clipboard.read()) {
+      for (const type of item.types) {
+        const blob = await item.getType(type);
+        if (!blob) continue;
+        if (type === 'FileNameW') fileNameW = Buffer.from(await blob.arrayBuffer());
+        else if (type === 'NSFilenamesPboardType') plist = await blob.text();
+        else if (type === 'text/uri-list') uriList = await blob.text();
+        else if (type === 'text/html') html = await blob.text();
+        else if (type === 'image/png' && !imagePng)
+          imagePng = Buffer.from(await blob.arrayBuffer()).toString('base64');
+      }
     }
-    if (!paths.length) {
-      const uriList = clipboard.read('text/uri-list');
-      if (uriList) paths.push(...parseUriList(uriList));
-    }
-    const image = clipboard.readImage();
-    const imagePng = image.isEmpty() ? undefined : image.toPNG().toString('base64');
+    if (fileNameW?.length) paths.push(...parseDropFilesPayload(fileNameW));
+    if (!paths.length && plist) paths.push(...parseFilenamesPlist(plist));
+    if (!paths.length && uriList) paths.push(...parseUriList(uriList));
+    let text = await clipboard.readText();
+    // A file-manager copy can surface its uri list as plain text too;
+    // that is not pastable content, so it never reaches the text flow.
+    if (text && uriList && text.trim() === uriList.trim()) text = '';
     return {
       paths,
-      text: clipboard.readText(),
-      html: clipboard.readHTML(),
+      text,
+      html,
       ...(imagePng ? { imagePng } : {}),
     };
   });
