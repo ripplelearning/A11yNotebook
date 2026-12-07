@@ -1856,6 +1856,21 @@ export default function App() {
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const tabPanelRef = useRef<HTMLElement>(null);
+  // The Calendar view's own heading, focused when the Calendar opens
+  // from the keyboard (Ctrl+5): the heading mounts with the view, so
+  // the name the screen reader announces for it is the Calendar's,
+  // never the previous view's. Focusing the tab panel instead kept
+  // announcing "Notes and Files in [notebook]": the panel is one
+  // persistent element whose aria-label changes in the same commit as
+  // the focus move, and the screen reader can announce the pre-change
+  // name. The live region already said "Calendar" — the focus
+  // announcement was the wrong one, which is why PR #314's
+  // announcement re-timing and PR #322's announcer guard changed
+  // nothing in Tristen's retest. Set alongside the queued
+  // announcement in the show-calendar command; consumed by the
+  // effect below once the view has rendered.
+  const calendarHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pendingCalendarHeadingFocusRef = useRef(false);
   const rightPaneRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLElement>(null);
   const tabs = [
@@ -2653,6 +2668,32 @@ export default function App() {
       if (announcement) announceStatus(announcement);
     }
   }, [pendingFocus, focusNow, announceStatus]);
+
+  // A requested Calendar-heading focus lands once the Calendar view
+  // has rendered: the heading mounts with the view, so focusing it
+  // announces "Calendar in [library]" instead of the tab panel's
+  // pre-change name (see calendarHeadingRef). When the heading is
+  // absent — no library, or a switch in flight — the panel takes
+  // focus, as before. The queued announcement fires once focus has
+  // landed, so the live-region update never collides with the focus
+  // change it follows (see pendingAnnouncementRef). A request for a
+  // view that is no longer selected drops its announcement too: a
+  // superseded "Calendar" must not overwrite the newer view's name.
+  useEffect(() => {
+    if (!pendingCalendarHeadingFocusRef.current) return;
+    pendingCalendarHeadingFocusRef.current = false;
+    const announcement = pendingAnnouncementRef.current;
+    pendingAnnouncementRef.current = null;
+    if (selectedTab !== 'calendar') return;
+    const heading = calendarHeadingRef.current;
+    if (heading) {
+      heading.focus();
+      setActiveRegion('main');
+    } else {
+      focusNow('main');
+    }
+    if (announcement) announceStatus(announcement);
+  }, [selectedTab, focusNow, announceStatus]);
 
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
@@ -8409,8 +8450,12 @@ export default function App() {
     if (switchingRef.current || securityLockedRef.current) return;
     announceStatus.cancel();
     // A queued post-focus announcement belongs to the command that
-    // queued it: a superseding command must not fire a stale one.
+    // queued it: a superseding command must not fire a stale one. The
+    // Calendar-heading focus request goes with it: a superseding
+    // command must not yank focus into the Calendar heading after the
+    // user has moved on.
     pendingAnnouncementRef.current = null;
+    pendingCalendarHeadingFocusRef.current = false;
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
@@ -8691,13 +8736,27 @@ export default function App() {
       // tick as it: a live-region update colliding with a focus change is
       // announced only sometimes (see status-announcer.ts), and Tristen's
       // 1.9.34 retest heard the previous view's name instead of the
-      // Calendar. The focus effect fires the queued announcement once the
-      // panel has focus. When focus is already in the panel there is no
-      // move to wait for, so announce at once, as before.
-      if (document.activeElement === tabPanelRef.current) announceStatus('Calendar');
+      // Calendar. The focus effect fires the queued announcement once
+      // focus has landed. Focus lands on the Calendar view's own
+      // heading, not the tab panel: the panel is one persistent element
+      // whose aria-label changes in the same commit as the focus move,
+      // and the screen reader announced its pre-change name ("Notes and
+      // Files in [notebook]") — the focus announcement, not the live
+      // region, which is why re-timing the announcement alone (PR #314)
+      // changed nothing in her 1.9.35 retest. When focus is already
+      // where it would land — the panel, or the Calendar heading from
+      // an earlier Ctrl+5 — there is no move to wait for, so announce
+      // at once, as before. (The heading case matters on a re-press:
+      // selectedTab is already 'calendar', so no render runs and the
+      // focus effect would never fire the queued announcement.)
+      if (
+        document.activeElement === tabPanelRef.current ||
+        document.activeElement === calendarHeadingRef.current
+      )
+        announceStatus('Calendar');
       else {
         pendingAnnouncementRef.current = 'Calendar';
-        setPendingFocus('main');
+        pendingCalendarHeadingFocusRef.current = true;
       }
       return;
     }
@@ -10199,6 +10258,7 @@ export default function App() {
                   title={viewTitles.calendar}
                   key={`${vault.path}:${vaultGenerationRef.current}`}
                   vaultPath={vault.path}
+                  headingRef={calendarHeadingRef}
                   // Appointment links only open the note, like reminders:
                   // they never write into it, so notes without a managed
                   // provenance record are linkable here too.

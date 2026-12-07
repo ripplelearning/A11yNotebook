@@ -14,15 +14,19 @@ import {
 } from './helpers';
 
 /**
- * Ctrl+5 announces the Calendar (1.9.34 retest): pressing it from the
- * Notes and Files grid opened the Calendar view, but NVDA announced
- * "Notes and files in [notebook]" — the announcement fired in the
- * keydown handler, in the same tick as the focus move to the panel, and
- * the screen reader announced the focus change instead. The fix orders
- * the announcement after the focus lands, so the status line must
- * settle on "Calendar" and focus must be the Calendar tab panel, not
- * the grid. Ctrl+6 Reminders and Ctrl+7 Cognitive Tools are checked
- * too — they share the view-switch path.
+ * Ctrl+5 announces the Calendar (1.9.34 retest, still open in 1.9.35):
+ * pressing it from the Notes and Files grid opened the Calendar view,
+ * but NVDA announced "Notes and files in [notebook]" — the focus
+ * announcement, not the live region. The tab panel is one persistent
+ * element whose aria-label changes in the same commit as the focus
+ * move onto it, and the screen reader announced its pre-change name;
+ * the live region already said "Calendar", which is why re-timing the
+ * announcement (PR #314) and the announcer guard (PR #322) changed
+ * nothing. The fix lands focus on the Calendar view's own heading,
+ * which mounts with the view, so its name is the Calendar's. The
+ * status line must settle on "Calendar" and focus must be the
+ * Calendar heading, not the tab panel. Ctrl+6 Reminders and Ctrl+7
+ * Cognitive Tools are checked too — they share the view-switch path.
  */
 
 function localDateString(date: Date): string {
@@ -89,13 +93,11 @@ test('Ctrl+5 from the Notes and Files grid announces Calendar, not the grid', as
       timeout: 30000,
     });
     await expect(statusLine(page)).toHaveText('Calendar', { timeout: 30000 });
-    const focus = await page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null;
-      if (!el) return null;
-      return { role: el.getAttribute('role'), ariaLabel: el.getAttribute('aria-label') };
-    });
-    expect(focus?.role).toBe('tabpanel');
-    expect(focus?.ariaLabel).toBe('Calendar in library');
+    // Focus lands on the Calendar view's own heading, which mounts with
+    // the view — never on the tab panel, whose aria-label changes in the
+    // same commit as the focus move and was announced stale.
+    await expect(page.getByRole('heading', { name: 'Calendar in library' })).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Calendar in library' })).not.toBeFocused();
 
     // The same view switch works for Reminders and Cognitive Tools.
     await pressShortcut(page, 'Control+6');

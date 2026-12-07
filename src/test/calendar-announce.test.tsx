@@ -94,7 +94,7 @@ function statusText() {
 }
 
 describe('calendar view announcements', () => {
-  it('Ctrl+5 from the Notes and Files grid announces Calendar and lands focus on the panel', async () => {
+  it('Ctrl+5 from the Notes and Files grid announces Calendar and lands focus on the Calendar heading', async () => {
     setup();
     await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     // Navigate by shortcut so the status bar holds the notes-files label,
@@ -114,7 +114,15 @@ describe('calendar view announcements', () => {
     shortcut('5');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
     await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
-    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+    // Focus lands on the Calendar view's own heading, which mounts with
+    // the view: its name is the Calendar's, never the previous view's.
+    // It must NOT land on the tab panel — the panel is one persistent
+    // element whose aria-label changes in the same commit as the focus
+    // move, and the screen reader announced its pre-change name
+    // ("Notes and Files in Research") instead of the Calendar.
+    const heading = within(screen.getByRole('tabpanel')).getByRole('heading', { name: 'Calendar in Study' });
+    expect(document.activeElement).toBe(heading);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
   });
 
   it('the menu Calendar command announces Calendar too', async () => {
@@ -127,22 +135,26 @@ describe('calendar view announcements', () => {
     menu('show-calendar');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
     await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
-    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+    expect(document.activeElement).toBe(
+      within(screen.getByRole('tabpanel')).getByRole('heading', { name: 'Calendar in Study' }),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
   });
 
-  it('pressing Ctrl+5 again with focus already on the panel announces Calendar again', async () => {
+  it('pressing Ctrl+5 again with focus already on the Calendar heading announces Calendar again', async () => {
     setup();
     await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     shortcut('5');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
     await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
-    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+    const heading = within(screen.getByRole('tabpanel')).getByRole('heading', { name: 'Calendar in Study' });
+    expect(document.activeElement).toBe(heading);
 
     shortcut('5');
     // The re-announce clears the region first, then sets it again.
     expect(statusText()).toBe('');
     await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
-    expect(document.activeElement).toBe(screen.getByRole('tabpanel', { name: 'Calendar in Study' }));
+    expect(document.activeElement).toBe(heading);
   });
 
   it('Ctrl+6 announces Reminders and Ctrl+7 announces Cognitive Tools', async () => {
