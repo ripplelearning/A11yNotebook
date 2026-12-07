@@ -22,6 +22,34 @@ function createRecordingSetter(initial: string) {
   };
 }
 
+/**
+ * A stand-in for React state read through a render-lagged ref, the way
+ * App reads statusMessageRef: set() applies immediately, but the reader
+ * only sees the new value once flush() runs (the component re-render).
+ */
+function createLaggedState(initial: string) {
+  let value = initial;
+  let flushed = initial;
+  const seen: string[] = [];
+  const set: Dispatch<SetStateAction<string>> = (update) => {
+    value = typeof update === 'function' ? update(value) : update;
+    seen.push(value);
+  };
+  return {
+    set,
+    seen,
+    get value() {
+      return value;
+    },
+    get flushed() {
+      return flushed;
+    },
+    flush() {
+      flushed = value;
+    },
+  };
+}
+
 describe('createStatusAnnouncer', () => {
   it('sets a fresh message directly after the settle delay, with no clear first', () => {
     vi.useFakeTimers();
@@ -167,6 +195,53 @@ describe('createStatusAnnouncer', () => {
       } finally {
         menu.remove();
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('delivers when the reader lags behind the announcer’s own earlier delivery', () => {
+    vi.useFakeTimers();
+    try {
+      // The reader is render-lagged, the way App's statusMessageRef is:
+      // a write lands in state immediately, but the reader only sees it
+      // once the component re-renders. Navigating twice in quick
+      // succession queues the second announcement while the first
+      // delivery is still unrendered, so its recorded base is stale —
+      // and the re-render landing in between must not look like a newer
+      // write, or the second announcement is dropped (the 1.9.35
+      // calendar-announce main-CI failure: the region stuck on
+      // "Notebooks in Study" instead of "Notes and Files in Research").
+      const state = createLaggedState('Opened library Study.');
+      const announce = createStatusAnnouncer(state.set, () => state.flushed);
+      announce('Notebooks in Study');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Notebooks in Study');
+      expect(state.flushed).toBe('Opened library Study.');
+      announce('Notes and Files in Research');
+      state.flush();
+      expect(state.flushed).toBe('Notebooks in Study');
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Notes and Files in Research');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still drops a genuinely newer direct write when the reader lags', () => {
+    vi.useFakeTimers();
+    try {
+      // The same lag, but the intervening write is a direct one the
+      // announcer never made: once the render lands, the pending
+      // announcement must still drop instead of overwriting it.
+      const state = createLaggedState('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.flushed);
+      announce('task');
+      state.set('Something else');
+      state.flush();
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Something else');
+      expect(state.seen).toEqual(['Something else']);
     } finally {
       vi.useRealTimers();
     }
