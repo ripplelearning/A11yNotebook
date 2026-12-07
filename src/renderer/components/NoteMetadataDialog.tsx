@@ -21,13 +21,22 @@ interface NoteMetadataDialogProps {
    * applied through onApplyRecord instead of rewritten into content.
    */
   initialEntries?: FrontMatterEntry[];
+  /**
+   * Tags the file itself carries — hashtags in a captured page's
+   * text, put there by the original author. The dialog cannot rewrite
+   * them out of the file, so removing one records it in
+   * removedFileTags instead, and the index hides it.
+   */
+  fileTags?: string[];
+  /** File tags already removed in an earlier edit. */
+  removedFileTags?: string[];
   /** Overrides the default `Note metadata — ${noteTitle}` title. */
   title?: string;
   libraryTags: string[];
   /** Library field names with their values; suggestions are hidden when absent. */
   libraryFields?: Record<string, string[]>;
   onApply?: (content: string) => void;
-  onApplyRecord?: (entries: FrontMatterEntry[]) => void;
+  onApplyRecord?: (entries: FrontMatterEntry[], removedTags?: string[]) => void;
   onClose: () => void;
 }
 
@@ -98,11 +107,18 @@ function toEntries(rows: Row[]): FrontMatterEntry[] {
  * inside a joined list. Removals and additions are announced in a live
  * region, and focus moves to the next field so a screen reader user is
  * never stranded when the control they used disappears.
+ *
+ * Tags the file itself carries (hashtags in a captured page's text)
+ * are shown in their own group with the same remove treatment: the
+ * dialog cannot rewrite them out of the file, so a removal is
+ * recorded and the search index hides the tag instead.
  */
 export default function NoteMetadataDialog({
   noteTitle,
   content,
   initialEntries,
+  fileTags = [],
+  removedFileTags = [],
   title,
   libraryTags,
   libraryFields = {},
@@ -126,9 +142,15 @@ export default function NoteMetadataDialog({
   const [newValue, setNewValue] = useState('');
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  // File tags the user removed, lowercased: the record the index
+  // hides them from. Starts from the earlier removals, if any.
+  const [removedFileTagsState, setRemovedFileTagsState] = useState<string[]>(() => [
+    ...new Set(removedFileTags.map((tag) => tag.toLocaleLowerCase())),
+  ]);
   // New-item text per list row, keyed by row index.
   const [newItemTexts, setNewItemTexts] = useState<Record<number, string>>({});
   const inputRefs = useRef(new Map<string, HTMLInputElement>());
+  const fileTagButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const newKeyInputRef = useRef<HTMLInputElement>(null);
 
   const focusInput = (key: string) => {
@@ -141,6 +163,42 @@ export default function NoteMetadataDialog({
   const tagsRow = tagsRowIndex === -1 ? undefined : rows[tagsRowIndex];
   const currentTags = tagsRow && tagsRow.kind === 'list' ? tagsRow.items : [];
   const suggestions = suggestTags(libraryTags, currentTags);
+  // File tags still showing: the file's own tags minus the removed
+  // ones, each with its own remove button below.
+  const visibleFileTags = fileTags.filter(
+    (tag) => !removedFileTagsState.some((removed) => removed === tag.toLocaleLowerCase()),
+  );
+  const removedFileTagsShown = removedFileTagsState.filter((removed) =>
+    fileTags.some((tag) => tag.toLocaleLowerCase() === removed),
+  );
+
+  const removeFileTag = (tag: string) => {
+    const lowered = tag.toLocaleLowerCase();
+    const remaining = visibleFileTags.filter((item) => item.toLocaleLowerCase() !== lowered);
+    setRemovedFileTagsState((current) =>
+      current.some((item) => item === lowered) ? current : [...current, lowered],
+    );
+    setAnnouncement(`Removed tag ${tag}.`);
+    // Focus the next file tag's remove button, or the Tags group's
+    // add field when none remain.
+    window.setTimeout(() => {
+      const next = remaining[0];
+      if (next) {
+        fileTagButtonRefs.current.get(next.toLocaleLowerCase())?.focus();
+      } else if (tagsRowIndex === -1) {
+        inputRefs.current.get('row:-1:add')?.focus();
+      } else {
+        inputRefs.current.get(`row:${tagsRowIndex}:add`)?.focus();
+      }
+    }, 0);
+  };
+
+  /** Adding a tag with the same name shows a removed file tag again. */
+  const unremoveFileTag = (tag: string) => {
+    const lowered = tag.trim().toLocaleLowerCase();
+    if (!lowered) return;
+    setRemovedFileTagsState((current) => current.filter((item) => item !== lowered));
+  };
 
   const updateRow = (index: number, text: string) =>
     setRows((current) => current.map((row, i) => (i === index ? { ...row, text } : row)));
@@ -187,6 +245,9 @@ export default function NoteMetadataDialog({
       return;
     }
     setError('');
+    // A tag added with the same name as a removed file tag shows
+    // that file tag again.
+    if (row.key.toLowerCase() === 'tags') unremoveFileTag(cleaned);
     setRows((current) =>
       current.map((currentRow, i) =>
         i === rowIndex ? { ...currentRow, items: [...currentRow.items, cleaned] } : currentRow,
@@ -222,6 +283,7 @@ export default function NoteMetadataDialog({
     const cleaned = tag.trim();
     if (!cleaned) return;
     if (tagsRowIndex === -1) {
+      unremoveFileTag(cleaned);
       setRows((current) => [...current, { key: 'tags', kind: 'list', text: '', items: [cleaned] }]);
       setNewItemTexts((current) => ({ ...current, [-1]: '' }));
       setAnnouncement(`Added tag ${cleaned}.`);
@@ -258,6 +320,9 @@ export default function NoteMetadataDialog({
       return;
     }
     setError('');
+    if (key.toLowerCase() === 'tags') {
+      for (const item of newValue.split(',')) unremoveFileTag(item);
+    }
     setRows((current) => [
       ...current,
       key.toLowerCase() === 'tags'
@@ -423,6 +488,38 @@ export default function NoteMetadataDialog({
               </div>
             );
           })}
+          {fileTags.length || removedFileTagsShown.length ? (
+            <div role="group" aria-labelledby={`${groupLabelIdBase}-file-tags`}>
+              <span id={`${groupLabelIdBase}-file-tags`}>Tags from the file</span>
+              <p>
+                These tags come from the file itself. Removing one hides it from the Tags list; the file is not
+                changed.
+              </p>
+              {visibleFileTags.length === 0 ? <p>No tags from the file are showing.</p> : null}
+              {visibleFileTags.map((tag) => (
+                <div key={tag}>
+                  <span>#{tag}</span>{' '}
+                  <button
+                    type="button"
+                    ref={(element) => {
+                      if (element) fileTagButtonRefs.current.set(tag.toLocaleLowerCase(), element);
+                      else fileTagButtonRefs.current.delete(tag.toLocaleLowerCase());
+                    }}
+                    onClick={() => removeFileTag(tag)}
+                    aria-label={`Remove tag ${tag}`}
+                  >
+                    Remove tag {tag}
+                  </button>
+                </div>
+              ))}
+              {removedFileTagsShown.length ? (
+                <p>
+                  Removed from the file: {removedFileTagsShown.map((tag) => `#${tag}`).join(', ')}. Add a tag with
+                  the same name to show it again.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {tagsRowIndex === -1 ? (
             <div role="group" aria-labelledby={`${groupLabelIdBase}-empty`}>
               <span id={`${groupLabelIdBase}-empty`}>Tags</span>
@@ -494,7 +591,7 @@ export default function NoteMetadataDialog({
             <button
               type="button"
               onClick={() => {
-                if (onApplyRecord) onApplyRecord(toEntries(rows));
+                if (onApplyRecord) onApplyRecord(toEntries(rows), removedFileTagsState);
                 else onApply?.(serializeFrontMatter(toEntries(rows), document.body));
               }}
             >

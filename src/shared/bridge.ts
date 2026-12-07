@@ -206,6 +206,8 @@ export interface VaultBridge {
   /** Tags and metadata for a file that cannot carry front matter; null when the file has none stored. */
   getFileMetadata(path: string): Promise<FileMetadataRecord | null>;
   saveFileMetadata(path: string, record: FileMetadataRecord): Promise<void>;
+  /** Tags the file itself carries, before any sidecar change; what the metadata dialog can offer for removal. */
+  getFileTags(path: string): Promise<string[]>;
   /**
    * Header re-assignments for a spreadsheet, keyed by sheet name;
    * null when the file has none stored. Optional while older preload

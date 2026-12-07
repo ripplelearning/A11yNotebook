@@ -7,6 +7,13 @@
 // as the image descriptions store. A record's rows reuse the
 // front-matter row model (a `tags` list plus arbitrary fields), so the
 // metadata dialog edits both stores with one UI.
+//
+// A captured page can also carry tags of its own — hashtags in the
+// page text, put there by the original author — which the dialog
+// cannot rewrite out of the file. `removedTags` lists the file's own
+// tags the user removed in the dialog: the search index hides them,
+// so a removal sticks in the Tags list even though the page text
+// still contains them. Adding the same tag again un-removes it.
 
 import type { FrontMatterEntry } from './front-matter';
 
@@ -17,6 +24,11 @@ export const FILE_METADATA_FILENAME = 'file-metadata.json';
 export interface FileMetadataRecord {
   tags: string[];
   fields: Record<string, string | string[]>;
+  /**
+   * The file's own tags the user removed: matched lowercased against
+   * the tags the file itself carries, and hidden by the search index.
+   */
+  removedTags: string[];
 }
 
 const MAX_TAGS = 100;
@@ -59,6 +71,22 @@ export function normalizeFileMetadata(value: unknown): FileMetadataRecord | null
       tags.push(cleaned);
     }
   }
+  // Removed file tags are match keys only, so they are stored
+  // lowercased; an unknown or malformed list rejects the record,
+  // exactly like a malformed tags list.
+  const removedTags: string[] = [];
+  if (record.removedTags !== undefined) {
+    if (!Array.isArray(record.removedTags) || record.removedTags.length > MAX_TAGS) return null;
+    const seen = new Set<string>();
+    for (const tag of record.removedTags) {
+      const cleaned = cleanTag(tag);
+      if (cleaned === null) return null;
+      const lowered = cleaned.toLocaleLowerCase();
+      if (seen.has(lowered)) continue;
+      seen.add(lowered);
+      removedTags.push(lowered);
+    }
+  }
   const fields: Record<string, string | string[]> = {};
   if (record.fields !== undefined) {
     if (!record.fields || typeof record.fields !== 'object' || Array.isArray(record.fields)) return null;
@@ -84,12 +112,16 @@ export function normalizeFileMetadata(value: unknown): FileMetadataRecord | null
       }
     }
   }
-  return { tags, fields };
+  return { tags, fields, removedTags };
 }
 
-/** True when a record holds nothing worth storing. */
+/**
+ * True when a record holds nothing worth storing — including a
+ * removal: a record that only hides file tags must still be stored,
+ * or the removal would be lost and the tags would come back.
+ */
 export function isEmptyFileMetadata(record: FileMetadataRecord): boolean {
-  return record.tags.length === 0 && Object.keys(record.fields).length === 0;
+  return record.tags.length === 0 && Object.keys(record.fields).length === 0 && record.removedTags.length === 0;
 }
 
 /**
@@ -128,5 +160,7 @@ export function entriesToFileMetadata(entries: FrontMatterEntry[]): FileMetadata
         ? entry.items.map((item) => item.trim()).filter((item) => item.length > 0)
         : entry.value;
   }
-  return { tags, fields };
+  // Rows never carry file-tag removals: the dialog passes those beside
+  // the entries, and the caller attaches them to the saved record.
+  return { tags, fields, removedTags: [] };
 }

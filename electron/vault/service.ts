@@ -362,6 +362,15 @@ export function createVaultService(
   }
 
   /**
+   * The tags one file itself carries, before any sidecar change:
+   * what the metadata dialog can offer for removal.
+   */
+  async function getFileTags(relative: string): Promise<string[]> {
+    if (!searchIndex || disposed) throw new Error('Open a library first.');
+    return searchIndex.getFileTags(relative);
+  }
+
+  /**
    * Library front-matter index for metadata suggestions: every field name
    * used by Markdown/text notes, with the values used for it. Grouped
    * case-insensitively with deterministic display casing, values sorted,
@@ -3087,6 +3096,7 @@ export function createVaultService(
     resolveMetadata,
     search,
     getTags,
+    getFileTags,
     getFrontMatterIndex,
     refreshSearchIndex,
     startWatcher,
