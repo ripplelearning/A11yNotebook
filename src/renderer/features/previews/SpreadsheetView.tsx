@@ -360,10 +360,14 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   }, [sheetIndex]);
 
   // A sheet remembers its own header re-assignment; switching sheets
-  // restores each sheet's own, keyed by sheet name.
+  // restores each sheet's own, keyed by sheet name. The dependency is
+  // the name, not the sheet object: a cell edit replaces the sheet
+  // object, and re-reading the overrides on every edit would render
+  // the whole grid once more for no change.
+  const sheetName = sheet?.name ?? '';
   useEffect(() => {
-    setHeaderOverrides(headerOverridesRef.current.get(sheet?.name ?? '') ?? {});
-  }, [path, sheet, sheetIndex]);
+    setHeaderOverrides(headerOverridesRef.current.get(sheetName) ?? {});
+  }, [path, sheetName, sheetIndex]);
 
   // Keep DOM focus on the active cell while the grid owns focus: arrow
   // moves, commits, and sheet switches all land there. The editor input
