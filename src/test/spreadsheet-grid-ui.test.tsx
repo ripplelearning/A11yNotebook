@@ -47,7 +47,7 @@ function stubVault(overrides: Record<string, unknown> = {}) {
 function renderSheet() {
   const announce = vi.fn();
   const sheetRef = { current: null as { nextSheet: () => boolean; previousSheet: () => boolean } | null };
-  render(
+  const { unmount } = render(
     <AttachmentView
       preview={{ path: 'Sheets/Budget.xlsx', kind: '.xlsx', text: '' }}
       alt=""
@@ -58,7 +58,7 @@ function renderSheet() {
       onSpreadsheetFileCreated={vi.fn()}
     />,
   );
-  return { announce, sheetRef };
+  return { announce, sheetRef, unmount };
 }
 
 /**
@@ -122,7 +122,9 @@ describe('spreadsheet grid', () => {
     expect(await screen.findByRole('grid', { name: 'Budget — 3 rows' })).toBeInTheDocument();
     const a1 = screen.getByLabelText('Rent, A1');
     expect(a1).toHaveAttribute('tabindex', '0');
-    expect(a1.getAttribute('role')).toBe('gridcell');
+    // The corner cell is the column header for column A.
+    expect(a1.getAttribute('role')).toBe('columnheader');
+    expect(screen.getByLabelText('300, B2').getAttribute('role')).toBe('gridcell');
     expect(screen.getByLabelText('1200, B1')).toHaveAttribute('tabindex', '-1');
     expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
   });
@@ -380,7 +382,7 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(f2Editor, { key: 'ArrowLeft' });
     expect(screen.getByRole('textbox')).toBe(f2Editor);
     expect(document.activeElement).toBe(f2Editor);
-    expect(screen.getByRole('gridcell', { name: '1200, B1' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '1200, B1' })).toBeInTheDocument();
     fireEvent.keyDown(f2Editor, { key: 'Escape' });
     expect(screen.getByLabelText('1200, B1')).toBeInTheDocument();
   });
@@ -625,19 +627,51 @@ describe('spreadsheet headers', () => {
       .join(', ');
   }
 
-  it('hides the letter header row and row-number column from assistive technology, so a cell announces only its name', async () => {
+  /** The header cells a cell points at, by their text, in headers-attribute order. */
+  function cellHeaders(name: string): string[] {
+    const cell = screen.getByLabelText(name);
+    const ids = cell.getAttribute('headers');
+    if (!ids) return [];
+    return ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? '');
+  }
+
+  it('hides the letter header row and row-number column from assistive technology, and exposes the sheet’s own headers', async () => {
     stubVault();
     renderSheet();
     const grid = await screen.findByRole('grid', { name: 'Budget — 3 rows' });
-    expect(within(grid).queryByRole('columnheader')).not.toBeInTheDocument();
-    expect(within(grid).queryByRole('rowheader')).not.toBeInTheDocument();
-    // The letters and numbers still show on screen.
+    // The letter header row and the row-number column are visual only:
+    // their thead and row-number cells are aria-hidden, so a screen
+    // reader never hears a letter or number on top of a cell's own
+    // coordinate.
+    expect(grid.querySelector('thead')).toHaveAttribute('aria-hidden', 'true');
     expect(within(grid).getByText('C')).toBeInTheDocument();
     expect(within(grid).getByText('1')).toBeInTheDocument();
+    // The sheet's own headers are real columnheaders and rowheaders:
+    // row 1 heads the columns, column A heads the rows, the corner
+    // cell is the column header for column A.
+    expect(within(grid).getAllByRole('columnheader')).toHaveLength(3);
+    expect(within(grid).getAllByRole('rowheader')).toHaveLength(2);
+    expect(screen.getByLabelText('Rent, A1').getAttribute('role')).toBe('columnheader');
+    expect(screen.getByLabelText('Food, A2').getAttribute('role')).toBe('rowheader');
     // A body cell carries no header description: its announcement is
     // exactly "[contents], C1".
     expect(cellDescription('300, B2')).toBeUndefined();
     expect(screen.getByLabelText('300, B2')).toHaveAttribute('aria-label', '300, B2');
+  });
+
+  it('points each data cell at the header cells that head it, so the header text is announced on entering the cell', async () => {
+    stubVault();
+    renderSheet();
+    await screen.findByLabelText('Rent, A1');
+    // A data cell points at its column header, then its row header.
+    expect(cellHeaders('300, B2')).toEqual(['1200', 'Food']);
+    expect(cellHeaders('1500, B3, formula')).toEqual(['1200', 'Total']);
+    // A header-row cell points at the corner for its row header, and
+    // a header-column cell at the corner for its column header.
+    expect(cellHeaders('1200, B1')).toEqual(['Rent']);
+    expect(cellHeaders('Food, A2')).toEqual(['Rent']);
+    // The corner heads both directions, so it points nowhere.
+    expect(cellHeaders('Rent, A1')).toEqual([]);
   });
 
   it('detects the first text row and column as headers and identifies them to the screen reader', async () => {
@@ -737,6 +771,42 @@ describe('spreadsheet headers', () => {
     await screen.findByLabelText('Rent, A1');
     expect(cellDescription('300, B2')).toBe('Column header');
     expect(cellDescription('1200, B1')).toBeUndefined();
+  });
+
+  it('restores a stored header assignment on open, and saves a new assignment for the next open', async () => {
+    const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+    stubVault({
+      getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1 } })),
+      saveSpreadsheetHeaders,
+    });
+    const { announce, unmount } = renderSheet();
+    // The stored assignment is in force from the open: row 2 is the
+    // header row, column A is still the automatic header column.
+    await screen.findByLabelText('Rent, A1');
+    expect(cellDescription('300, B2')).toBe('Column header');
+    expect(cellDescription('Rent, A1')).toBe('Row header');
+    expect(cellHeaders('1200, B1')).toEqual(['300', 'Rent']);
+    // Re-assigning the header column saves the whole per-sheet map.
+    const c1 = screen.getByLabelText('Note, C1');
+    fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Set column C as header column' }));
+    expect(announce).toHaveBeenCalledWith('Column C is now the header column.');
+    expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
+      Budget: { row: 1, column: 2 },
+    });
+    // Closing and reopening the file restores the saved assignment:
+    // row 2 heads the columns, column C heads the rows.
+    unmount();
+    stubVault({
+      getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1, column: 2 } })),
+      saveSpreadsheetHeaders: vi.fn(async () => undefined),
+    });
+    renderSheet();
+    await screen.findByLabelText('Rent, A1');
+    expect(cellDescription('Note, C1')).toBe('Row header');
+    expect(cellDescription('empty, C2')).toBe('Column header, Row header');
+    expect(cellDescription('Food, A2')).toBe('Column header');
+    expect(cellHeaders('1200, B1')).toEqual(['300', 'Note']);
   });
 });
 

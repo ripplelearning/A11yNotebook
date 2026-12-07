@@ -14,7 +14,9 @@ import {
   clampPosition,
   describeCell,
   describeSelection,
+  headerCellIdentity,
   headerFlags,
+  headersForCell,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -31,6 +33,10 @@ import {
   type HeaderOverrides,
 } from '../../../shared/spreadsheet-grid';
 import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
+import {
+  isEmptyHeaderOverrides,
+  type SpreadsheetHeadersBySheet,
+} from '../../../shared/spreadsheet-headers';
 
 export interface SpreadsheetSheetApi {
   /** Switch to the next sheet, wrapping around. False when no spreadsheet is open. */
@@ -86,11 +92,13 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   // the cell in edit mode and the arrows move the caret inside it.
   const [editOrigin, setEditOrigin] = useState<'type' | 'f2' | null>(null);
   const [saving, setSaving] = useState(false);
-  // A header re-assignment from the cell context menu, per sheet, for
-  // this session only: no per-sheet settings store exists for
-  // spreadsheets (the writers keep rows, merges, and widths), so a
-  // re-assignment does not survive closing the file — but the automatic
-  // first row and column with text are re-detected on every open.
+  // A header re-assignment from the cell context menu, per sheet.
+  // Assignments persist in the `.a11ynotebook/spreadsheet-headers.json`
+  // sidecar, keyed by sheet name, so a re-assigned header row or
+  // column is still in force when the file is closed and reopened;
+  // a renamed sheet falls back to the automatic headers. The
+  // in-memory map below is that sidecar's entry for this file, keyed
+  // the same way, and is written back on every change.
   const [headerOverrides, setHeaderOverrides] = useState<HeaderOverrides>({});
   const headerOverridesRef = useRef(new Map<string, HeaderOverrides>());
   // The cell the context menu was opened for, with its screen position.
@@ -100,6 +108,9 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const headerDescriptionId = useId();
   const columnHeaderId = `${headerDescriptionId}-column-header`;
   const rowHeaderId = `${headerDescriptionId}-row-header`;
+  // Ids for the sheet's own header cells, so a data cell can point at
+  // them with its headers attribute.
+  const headerCellIdPrefix = `${headerDescriptionId}-header-cell`;
   const workbookRef = useRef<SpreadsheetWorkbook | null>(null);
   workbookRef.current = workbook;
   // The smallest grid this sheet displays: a sheet that loads empty
@@ -189,10 +200,23 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
       setError('The local spreadsheet reader is unavailable.');
       return;
     }
-    void vault
-      .readSpreadsheet(path)
-      .then((loaded) => {
+    void Promise.all([
+      vault.readSpreadsheet(path),
+      // The stored header assignments load alongside the workbook so
+      // a re-assigned header row or column is in force from the first
+      // render. A missing bridge method (older builds) or a failed
+      // read falls back to the automatic headers instead of failing
+      // the open: the assignments are a preference, not the data.
+      vault.getSpreadsheetHeaders?.(path).catch(() => null) ?? Promise.resolve(null),
+    ])
+      .then(([loaded, stored]) => {
         if (cancelled) return;
+        if (stored) {
+          for (const [sheetName, overrides] of Object.entries(stored)) {
+            headerOverridesRef.current.set(sheetName, overrides);
+          }
+          setHeaderOverrides(stored[loaded.sheets[0]?.name ?? ''] ?? {});
+        }
         setWorkbook(loaded);
         setSheetIndex(0);
         setSelection(FIRST_CELL);
@@ -335,11 +359,15 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     setEditOrigin(null);
   }, [sheetIndex]);
 
-  // A sheet remembers its own header re-assignment while the file is
-  // open; switching sheets restores each sheet's own.
+  // A sheet remembers its own header re-assignment; switching sheets
+  // restores each sheet's own, keyed by sheet name. The dependency is
+  // the name, not the sheet object: a cell edit replaces the sheet
+  // object, and re-reading the overrides on every edit would render
+  // the whole grid once more for no change.
+  const sheetName = sheet?.name ?? '';
   useEffect(() => {
-    setHeaderOverrides(headerOverridesRef.current.get(`${path}:${sheetIndex}`) ?? {});
-  }, [path, sheetIndex]);
+    setHeaderOverrides(headerOverridesRef.current.get(sheetName) ?? {});
+  }, [path, sheetName, sheetIndex]);
 
   // Keep DOM focus on the active cell while the grid owns focus: arrow
   // moves, commits, and sheet switches all land there. The editor input
@@ -370,9 +398,31 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     [announce, normalizeSelectionValue],
   );
 
+  /**
+   * Write the in-memory header assignments for this file back to the
+   * sidecar, so they survive closing and reopening it. A failed write
+   * is announced instead of failing silently: the assignment would
+   * then last only until the file is closed. Missing bridge support
+   * (older builds) keeps the assignment in memory only.
+   */
+  const persistHeaderOverrides = async () => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.saveSpreadsheetHeaders) return;
+    const bySheet: SpreadsheetHeadersBySheet = {};
+    for (const [sheetName, overrides] of headerOverridesRef.current) {
+      if (!isEmptyHeaderOverrides(overrides)) bySheet[sheetName] = overrides;
+    }
+    try {
+      await bridge.saveSpreadsheetHeaders(path, bySheet);
+    } catch {
+      announce('The header setting could not be saved. It will last only until this file is closed.');
+    }
+  };
+
   const storeHeaderOverrides = (next: HeaderOverrides) => {
-    headerOverridesRef.current.set(`${path}:${sheetIndex}`, next);
+    headerOverridesRef.current.set(sheet?.name ?? '', next);
     setHeaderOverrides(next);
+    void persistHeaderOverrides();
   };
 
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
@@ -1316,10 +1366,16 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                     // through its description, not its name: the name
                     // stays exactly "[contents], C1", and the
                     // description adds "Column header" or "Row header"
-                    // after it. A real columnheader or rowheader role
-                    // would be announced for every cell in that column
-                    // or row instead — the same extra readout the
-                    // letter header row used to cause.
+                    // after it. It is also a real columnheader or
+                    // rowheader, and every data cell points at the
+                    // header cells that head it through its headers
+                    // attribute, so a screen reader announces the
+                    // header text — "Rent", not just the word "Column
+                    // header" — on entering the cell. The letter header
+                    // row and row-number column stay aria-hidden above,
+                    // so their letters and numbers never add a second
+                    // readout on top of the coordinate the cell's own
+                    // label already carries.
                     const flags = headerFlags(headerRow, headerColumn, rowIndex, columnIndex);
                     const describedBy =
                       flags.columnHeader || flags.rowHeader
@@ -1327,11 +1383,67 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                             .filter(Boolean)
                             .join(' ')
                         : undefined;
+                    const identity = headerCellIdentity(
+                      headerRow,
+                      headerColumn,
+                      rowIndex,
+                      columnIndex,
+                      headerCellIdPrefix,
+                    );
+                    const headers = headersForCell(
+                      rowIndex,
+                      columnIndex,
+                      headerRow,
+                      headerColumn,
+                      headerCellIdPrefix,
+                    );
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
+                    const contents = isEditing ? (
+                      <input
+                        ref={editorRef}
+                        aria-label={label}
+                        aria-describedby={describedBy}
+                        value={editText}
+                        onChange={(event) => setEditText(event.target.value)}
+                        onKeyDown={onEditorKeyDown}
+                        onBlur={() => commitEdit('stay')}
+                      />
+                    ) : (
+                      (cell?.text ?? '')
+                    );
+                    const cellRef = (el: HTMLTableCellElement | null) => {
+                      if (el) cellRefs.current.set(`${rowIndex}:${columnIndex}`, el);
+                      else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
+                    };
+                    if (identity) {
+                      return (
+                        <td
+                          key={columnIndex}
+                          role={identity.role}
+                          id={identity.id}
+                          headers={headers}
+                          tabIndex={isActive ? 0 : -1}
+                          aria-selected={inSelection}
+                          aria-label={label}
+                          aria-describedby={describedBy}
+                          data-row={rowIndex}
+                          data-column={columnIndex}
+                          className="spreadsheet-header-cell"
+                          colSpan={span?.columnSpan}
+                          rowSpan={span?.rowSpan}
+                          ref={cellRef}
+                          onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
+                          onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
+                        >
+                          {contents}
+                        </td>
+                      );
+                    }
                     return (
                       <td
                         key={columnIndex}
                         role="gridcell"
+                        headers={headers}
                         tabIndex={isActive ? 0 : -1}
                         aria-selected={inSelection}
                         aria-label={label}
@@ -1339,29 +1451,13 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
                         aria-colindex={columnIndex + 1}
                         data-row={rowIndex}
                         data-column={columnIndex}
-                        className={flags.columnHeader || flags.rowHeader ? 'spreadsheet-header-cell' : undefined}
                         colSpan={span?.columnSpan}
                         rowSpan={span?.rowSpan}
-                        ref={(el) => {
-                          if (el) cellRefs.current.set(`${rowIndex}:${columnIndex}`, el);
-                          else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
-                        }}
+                        ref={cellRef}
                         onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
                         onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
                       >
-                        {isEditing ? (
-                          <input
-                            ref={editorRef}
-                            aria-label={label}
-                            aria-describedby={describedBy}
-                            value={editText}
-                            onChange={(event) => setEditText(event.target.value)}
-                            onKeyDown={onEditorKeyDown}
-                            onBlur={() => commitEdit('stay')}
-                          />
-                        ) : (
-                          (cell?.text ?? '')
-                        )}
+                        {contents}
                       </td>
                     );
                   })}

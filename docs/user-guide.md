@@ -1441,9 +1441,19 @@ size, for example "Entire sheet selected. A1 to C3, 3 rows by 3
 columns." When a workbook has more than one sheet, pick the sheet from the **Sheet** list, or press
 **Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Each
 cell announces its value first and then its coordinate, for example
-"Rent, A1". Column letters continue past Z — AA, AB, and so on — so a
-column grown past the first 50 columns still has its own coordinate,
-for example AY1, and no two columns share a letter.
+"Rent, A1". The first row and column with text are the sheet's
+headers: when you move into a cell, the screen reader also announces
+the column header and the row header for that cell, for example the
+column header "Amount" and the row header "Rent". To use a different
+row or column as the headers, open the context menu on a cell
+(Shift+F10, Applications key, or right-click) and choose **Set row N
+as header row** or **Set column X as header column**; **Reset
+automatic headers** goes back to the first row and column with text.
+A header choice is saved with the spreadsheet, per sheet, so it is
+still in force when you close and reopen the file. Column letters
+continue past Z — AA, AB, and so on — so a column grown past the
+first 50 columns still has its own coordinate, for example AY1, and
+no two columns share a letter.
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
 typing — typing replaces the cell with what you type. To start a cell

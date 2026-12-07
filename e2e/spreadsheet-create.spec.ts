@@ -136,7 +136,7 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
     await expect(mainGrid).toBeVisible({ timeout: 30000 });
     await openGridEntry(page, 'Budget.a11ysheet');
     await expect(
-      page.getByRole('gridcell', { name: '42, A1', exact: true }),
+      page.getByRole('columnheader', { name: '42, A1', exact: true }),
     ).toBeVisible({ timeout: 30000 });
     expect(pageErrors).toEqual([]);
   } finally {
