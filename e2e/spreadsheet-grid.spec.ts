@@ -206,15 +206,14 @@ test('screen-reader chords never type into a cell, while plain typing still edit
     await page.keyboard.up('Insert');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, 'Rent, A1')).toBeFocused();
-    // Releasing the modifier restores typing, and a shifted symbol —
-    // no screen-reader command uses one — still starts editing.
+    // Releasing the modifier restores typing. A shifted symbol is
+    // covered in the unit tests instead: Playwright's injected
+    // Shift+digit delivers key "4" with shiftKey set, not the "$" a
+    // real keyboard produces, so the E2E harness cannot assert the
+    // shifted-symbol case.
     await page.keyboard.press('c');
     const typed = page.getByRole('textbox', { name: 'Rent, A1' });
     await expect(typed).toHaveValue('c');
-    await page.keyboard.press('Escape');
-    await expect(cell(page, 'Rent, A1')).toBeFocused();
-    await page.keyboard.press('Shift+4');
-    await expect(page.getByRole('textbox', { name: 'Rent, A1' })).toHaveValue('$');
     await page.keyboard.press('Escape');
     expect(pageErrors).toEqual([]);
   } finally {
