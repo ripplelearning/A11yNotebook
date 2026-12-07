@@ -606,7 +606,9 @@ describe('persistent vault search', () => {
     const service = await open(root);
     expect(await service.getTags()).toEqual(['othertag']);
     expect(await service.search({ text: '', tag: 'authortag' })).toEqual([]);
-    expect(await service.getFileTags('Seeded/Page.webpage.html')).toEqual(['othertag']);
+    // getFileTags still lists the removed tag: the dialog needs it
+    // to show what was removed.
+    expect(await service.getFileTags('Seeded/Page.webpage.html')).toEqual(['authortag', 'othertag']);
     expect(await service.getFileTags('Seeded/Missing.html')).toEqual([]);
     // Re-adding the tag as a sidecar tag shows it again.
     await writeFile(

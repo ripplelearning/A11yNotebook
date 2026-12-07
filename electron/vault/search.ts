@@ -645,15 +645,14 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
    * The tags the file itself carries, before any sidecar change:
    * what the metadata dialog can offer for removal. Sidecar tags
    * are not included — the dialog already shows those from its own
-   * record — and already-removed file tags are not listed twice.
+   * record. Already-removed file tags are included too: the dialog
+   * needs them to list what was removed.
    */
   async function getFileTags(relative: string): Promise<string[]> {
     await queue;
     if (disposed) throw new Error('Search index is closed.');
     const doc = documents.get(relative);
-    if (!doc) return [];
-    const removed = new Set(sidecarRecords.get(relative)?.removedTags ?? []);
-    return doc.tags.filter((tag) => !removed.has(tag.toLocaleLowerCase()));
+    return doc ? [...doc.tags] : [];
   }
 
   return {
