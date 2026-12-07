@@ -7723,9 +7723,8 @@ export default function App() {
 
   /**
    * Download (once) and load the chosen model, announcing progress.
-   * The caller handles a failure: the live-chunk path must not open
-   * the failure dialog once per slice, and the whole-recording path
-   * keeps the recording and opens it once.
+   * The caller handles a failure: the whole-recording path keeps
+   * the recording and opens the failure dialog once.
    */
   const ensureDictationModel = async (
     modelId: TranscriptionModelOption['id'],

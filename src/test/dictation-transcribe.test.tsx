@@ -811,14 +811,12 @@ describe('dictation transcription', () => {
     const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
     await vi.waitFor(() => expect(textbox.value).toContain('Hello world.'));
     expect(transcriberMocks.transcribe).toHaveBeenCalledWith(expect.any(Blob), 'larger');
-    expect(
-      saveSettings.mock.calls.some(
-        (call) =>
-          typeof call[0] === 'object' &&
-          call[0] !== null &&
-          (call[0] as { transcriptionModel?: string }).transcriptionModel === 'larger',
+    // The saved choice moved to the larger model.
+    await vi.waitFor(() =>
+      expect(saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ transcriptionModel: 'larger' }),
       ),
-    ).toBe(true);
+    );
   });
 
   it('announces dictation start, microphone off and on, and stop', async () => {
