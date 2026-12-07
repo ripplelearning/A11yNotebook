@@ -1,40 +1,57 @@
 /**
  * The OS clipboard payload for copying files, in the per-platform format
- * a file manager writes when the user copies a file: Windows takes the
- * FileNameW buffer (CF_HDROP), macOS the filenames pasteboard type, and
- * Linux a text/uri-list of file:// URLs. The paste E2E helper
- * (e2e/helpers.ts: copyFileToClipboard) stages an Explorer/Finder copy
- * through this same builder, so the staged copy is byte-for-byte what
- * the app writes, and is verified by the paste specs on each platform's
- * CI runner.
+ * a file manager writes when the user copies a file: Windows and Linux
+ * take a text/uri-list of file:// URLs, macOS the filenames pasteboard
+ * type. The paste E2E helper (e2e/helpers.ts: copyFileToClipboard)
+ * stages an Explorer/Finder copy through this same builder, so the
+ * staged copy is byte-for-byte what the app writes, and is verified by
+ * the paste specs on each platform's CI runner.
  *
- * On Windows the FileNameW bytes must be a real CF_HDROP payload: a
- * 20-byte DROPFILES struct (pFiles, the byte offset of the file list;
- * pt, the drop point; fNC; fWide, true for Unicode paths) followed by
- * a double-NUL-terminated list of UTF-16LE paths. 1.9.34 wrote only the
- * bare NUL-separated path list, with no struct and only a single
- * trailing NUL. Chromium's own clipboard read-back parses that lenient
- * string list, so the copy E2E test passed and pasting into an email
- * message attached the file — but File Explorer reads CF_HDROP with
- * DragQueryFile, which takes pFiles from the first four bytes. For a
- * path starting "C:\..." those bytes are 0x003A0043, an offset far past
- * the end of the buffer, so Explorer finds no files and the paste
- * silently does nothing, in a plain folder and in a Drive folder alike.
- * A Drive sync folder takes the same CF_HDROP as any other Explorer
- * folder, so a well-formed payload pastes there too.
+ * On Windows the payload must be text/uri-list, NOT a hand-rolled
+ * FileNameW buffer. Electron maps text/uri-list to the operating
+ * system's native "copied files" format — CF_HDROP on Windows — and
+ * builds the DROPFILES struct itself, so the copy pastes into File
+ * Explorer (including a Drive folder, which takes the same CF_HDROP as
+ * any other Explorer folder) and is readable back through Chromium's
+ * clipboard as file paths. A FileNameW blob cannot do both jobs: 1.9.34
+ * wrote the bare NUL-separated path list, which Chromium parses
+ * leniently, so the copy E2E test passed and mail attach worked — but
+ * Explorer's DragQueryFile reads pFiles from the first four bytes and
+ * found no files, so the paste silently did nothing. Writing a real
+ * DROPFILES struct instead (the first attempt at this fix) corrupts
+ * the other side: Chromium parses the FileNameW blob as a bare
+ * filename list, so the struct's first bytes become the first
+ * "filename" — Windows CI read the clipboard back as file:///%14
+ * (0x14 is pFiles) and every paste test lost the file. text/uri-list
+ * is the one form both sides understand.
  *
- * Pure string/Buffer work only, so the renderer-side tests can cover it
+ * Pure string work only, so the renderer-side tests can cover it
  * without Electron: the main process turns the payload into one
  * ClipboardItem and writes it.
  */
 
 export type SystemClipboardPayload =
-  | { format: 'FileNameW'; data: Buffer }
   | { format: 'NSFilenamesPboardType'; data: string }
   | { format: 'text/uri-list'; data: string };
 
 function escapePlistText(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * A file:// URL for an absolute Windows path: backslashes become
+ * slashes, each segment is percent-encoded, and the drive letter stays
+ * unencoded so the URL is file:///C:/... — the form pathToFileURL
+ * produces. Encoding the drive letter would give file://C%3A/...,
+ * where C%3A reads as the host instead of the drive.
+ */
+function fileUrlForWindowsPath(filePath: string): string {
+  const segments = filePath.replace(/\\/g, '/').split('/');
+  if (!/^[A-Za-z]:$/.test(segments[0] ?? '')) return fileUrlForPath(filePath.replace(/\\/g, '/'));
+  const encoded = segments
+    .map((segment, index) => (index === 0 ? segment : encodeURIComponent(segment)))
+    .join('/');
+  return `file:///${encoded}`;
 }
 
 /**
@@ -64,19 +81,13 @@ export function buildSystemClipboardPayload(
 ): SystemClipboardPayload | null {
   if (filePaths.length === 0) return null;
   if (platform === 'win32') {
-    // A DROPFILES struct (20 bytes) followed by the file list: each
-    // path NUL-terminated, with one extra NUL ending the list. pFiles
-    // is the offset of the list from the start of the struct; pt is the
-    // drop point, unused for a clipboard copy; fNC is false; fWide is
-    // true because the paths are UTF-16LE.
-    const header = Buffer.alloc(20);
-    header.writeUInt32LE(20, 0); // pFiles
-    header.writeUInt32LE(0, 4); // pt.x
-    header.writeUInt32LE(0, 8); // pt.y
-    header.writeUInt32LE(0, 12); // fNC
-    header.writeUInt32LE(1, 16); // fWide
-    const fileList = Buffer.from(`${filePaths.join('\0')}\0\0`, 'utf16le');
-    return { format: 'FileNameW', data: Buffer.concat([header, fileList]) };
+    // Electron maps text/uri-list to CF_HDROP and builds the DROPFILES
+    // struct itself (see the module comment: a hand-rolled FileNameW
+    // buffer satisfies Explorer or Chromium, never both).
+    return {
+      format: 'text/uri-list',
+      data: `${filePaths.map((file) => fileUrlForWindowsPath(file)).join('\r\n')}\r\n`,
+    };
   }
   if (platform === 'darwin') {
     const items = filePaths.map((file) => `<string>${escapePlistText(file)}</string>`).join('\n');

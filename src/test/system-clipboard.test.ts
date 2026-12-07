@@ -8,33 +8,23 @@ describe('buildSystemClipboardPayload', () => {
     expect(buildSystemClipboardPayload([], 'linux')).toBeNull();
   });
 
-  it('encodes a Windows file as a DROPFILES struct followed by a double-NUL-terminated UTF-16LE path list', () => {
+  it('writes Windows files as a CRLF-terminated uri list of file URLs, never FileNameW', () => {
     const payload = buildSystemClipboardPayload(['C:\\Study\\Research\\Idea.md'], 'win32');
-    expect(payload?.format).toBe('FileNameW');
-    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    // The 20-byte DROPFILES header: pFiles is the offset of the file
-    // list, pt is the unused drop point, fNC is false, fWide is true
-    // for UTF-16LE paths. Explorer's DragQueryFile reads pFiles from
-    // these bytes, so a bare path list with no header pastes nothing.
-    expect(payload.data.readUInt32LE(0)).toBe(20);
-    expect(payload.data.readUInt32LE(4)).toBe(0);
-    expect(payload.data.readUInt32LE(8)).toBe(0);
-    expect(payload.data.readUInt32LE(12)).toBe(0);
-    expect(payload.data.readUInt32LE(16)).toBe(1);
-    expect(payload.data.subarray(20)).toEqual(Buffer.from('C:\\Study\\Research\\Idea.md\0\0', 'utf16le'));
+    expect(payload?.format).toBe('text/uri-list');
+    if (payload?.format !== 'text/uri-list') throw new Error('Expected a uri-list payload.');
+    // A hand-rolled FileNameW buffer cannot satisfy both sides: the
+    // bare string list pastes nowhere in Explorer, and a DROPFILES
+    // struct is parsed by Chromium as a filename list whose first
+    // entry is the struct header (Windows CI read it back as
+    // file:///%14). Electron maps text/uri-list to a real CF_HDROP.
+    expect(payload.data).toBe('file:///C:/Study/Research/Idea.md\r\n');
   });
 
-  it('reads the Windows payload back the way DragQueryFile does', () => {
-    const payload = buildSystemClipboardPayload(['C:\\A.txt', 'C:\\B.txt'], 'win32');
-    expect(payload?.format).toBe('FileNameW');
-    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    const pFiles = payload.data.readUInt32LE(0);
-    const fWide = payload.data.readUInt32LE(16);
-    expect(fWide).toBe(1);
-    const list = payload.data.subarray(pFiles).toString('utf16le').split('\0').filter(Boolean);
-    expect(list).toEqual(['C:\\A.txt', 'C:\\B.txt']);
-    // The list ends with a double NUL, not a single one.
-    expect(payload.data.subarray(payload.data.length - 4)).toEqual(Buffer.from('\0\0', 'utf16le'));
+  it('writes several Windows files as one uri list, percent-encoding each path', () => {
+    const payload = buildSystemClipboardPayload(['C:\\A B.txt', 'C:\\D#E.txt'], 'win32');
+    expect(payload?.format).toBe('text/uri-list');
+    if (payload?.format !== 'text/uri-list') throw new Error('Expected a uri-list payload.');
+    expect(payload.data).toBe('file:///C:/A%20B.txt\r\nfile:///C:/D%23E.txt\r\n');
   });
 
   it('writes macOS files as a filenames plist, escaping XML text', () => {

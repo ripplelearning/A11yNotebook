@@ -233,24 +233,22 @@ export async function switchView(page: Page, shortcut: string, content: () => Pr
  *
  * The Windows payload is built through the same shared builder the app
  * uses to copy a library item (src/shared/system-clipboard.ts), so the
- * staged copy is byte-for-byte what the app writes: a DROPFILES struct
- * followed by a double-NUL-terminated UTF-16LE path list. The bare
- * NUL-separated string list this helper used to stage is not a valid
- * CF_HDROP payload — Explorer's DragQueryFile reads the struct header
- * and finds no files in it — so staging it tested a copy Explorer
- * itself could never have made.
+ * staged copy is byte-for-byte what the app writes: a text/uri-list
+ * that Electron maps to a real CF_HDROP. A hand-rolled FileNameW
+ * buffer must not be staged here: Chromium parses it as a bare
+ * filename list, so a DROPFILES struct stages a first "file" of
+ * %14 and the paste finds nothing.
  */
 export async function copyFileToClipboard(app: ElectronApplication, filePath: string): Promise<void> {
   const win32Payload =
     process.platform === 'win32' ? buildSystemClipboardPayload([filePath], 'win32') : null;
-  if (win32Payload && win32Payload.format !== 'FileNameW') {
-    throw new Error('Expected a FileNameW payload.');
+  if (win32Payload && win32Payload.format !== 'text/uri-list') {
+    throw new Error('Expected a text/uri-list payload.');
   }
   await app.evaluate(
-    ({ clipboard, ClipboardItem }, { file, win32Bytes }: { file: string; win32Bytes: number[] | null }) => {
+    ({ clipboard, ClipboardItem }, { file, win32UriList }: { file: string; win32UriList: string | null }) => {
       if (process.platform === 'win32') {
-        const payload = new Blob([new Uint8Array(win32Bytes ?? [])], { type: 'application/octet-stream' });
-        return clipboard.write([new ClipboardItem({ FileNameW: payload })]);
+        return clipboard.write([new ClipboardItem({ 'text/uri-list': win32UriList ?? '' })]);
       }
       if (process.platform === 'darwin') {
         const escaped = file.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -262,7 +260,7 @@ export async function copyFileToClipboard(app: ElectronApplication, filePath: st
       }
       return clipboard.write([new ClipboardItem({ 'text/uri-list': `file://${file}\r\n` })]);
     },
-    { file: filePath, win32Bytes: win32Payload ? Array.from(win32Payload.data) : null },
+    { file: filePath, win32UriList: win32Payload ? win32Payload.data : null },
   );
 }
 
