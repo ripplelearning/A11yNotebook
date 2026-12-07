@@ -27,6 +27,14 @@ import {
  * announced — so the tests below cover add → edit → remove for both
  * tags and a metadata field, and verify the result survives an app
  * relaunch.
+ *
+ * 1.9.35 retest: removing ALL tags from a captured web page did not
+ * stick in the Tags list. The index had merged the sidecar tags onto
+ * the cached document once and never took them back, and the page's
+ * own tags (hashtags in the text, put there by the original author)
+ * never appeared in the dialog at all. The remove-all test below
+ * covers both: sidecar tags and author tags removed in the dialog,
+ * the Tags list empty afterwards, and still empty after a relaunch.
  */
 
 async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Page; paths: SeedPaths }> {
@@ -216,6 +224,93 @@ test('sidecar tags and fields survive add, edit, remove, and an app relaunch', a
     await expect(dialog.getByLabel('Tag 2')).toHaveCount(0);
     await expect(dialog.getByLabel('author')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app2 ?? app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  }
+});
+
+/** A library with only one captured page, so the Tags list is exactly its tags. */
+async function launchRemoveAllApp(): Promise<{ app: ElectronApplication; page: Page; paths: SeedPaths }> {
+  const paths = seedLibrary([
+    {
+      name: 'Seeded',
+      files: [
+        {
+          name: 'Page.webpage.html',
+          content: '<h1>Captured page</h1><p>Some #authorOne #authorTwo text.</p>',
+        },
+      ],
+    },
+  ]);
+  writeFileSync(
+    path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'),
+    JSON.stringify(
+      {
+        'Seeded/Page.webpage.html': { tags: ['research'], fields: {} },
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  const { app, page } = await launchApp(paths.userDataDir);
+  await waitForApp(page);
+  await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
+  await dismissTutorial(page);
+  await openNotebook(page, 'Seeded');
+  return { app, page, paths };
+}
+
+test('removing all tags from a captured web page clears the Tags list across a relaunch', async () => {
+  const launched = await launchRemoveAllApp();
+  const { app, paths } = launched;
+  let { page } = launched;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let app2: ElectronApplication | null = null;
+  try {
+    const tagsSection = page.locator('section[aria-label="Tags"]');
+    await expect(tagsSection.getByRole('button', { name: '#research' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#authorone' })).toBeVisible();
+    await expect(tagsSection.getByRole('button', { name: '#authortwo' })).toBeVisible();
+    // Remove the sidecar tag and both author tags from the page text.
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    let dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('research');
+    await dialog.getByRole('button', { name: 'Remove tag research' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed tag research.');
+    await dialog.getByRole('button', { name: 'Remove tag authorone' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed tag authorone.');
+    await dialog.getByRole('button', { name: 'Remove tag authortwo' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed tag authortwo.');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('File metadata updated.');
+    // The Tags list is empty at once: the section only renders when
+    // there is a tag to show.
+    await expect(tagsSection).toHaveCount(0);
+    // The removal is stored: the record keeps the hidden author
+    // tags so they stay hidden, with no tags of its own left.
+    const saved = JSON.parse(
+      readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'), 'utf8'),
+    ) as Record<string, { tags: string[]; removedTags: string[] }>;
+    expect(saved['Seeded/Page.webpage.html'].tags).toEqual([]);
+    expect(saved['Seeded/Page.webpage.html'].removedTags).toEqual(['authorone', 'authortwo']);
+    // Relaunch: the Tags list is still empty, and reopening the
+    // dialog shows the removal rather than the tags.
+    await app.close();
+    ({ app: app2, page: page } = await relaunchMetadataApp(paths));
+    await expect(page.locator('section[aria-label="Tags"]')).toHaveCount(0);
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveCount(0);
+    await expect(dialog.getByText('Removed from the file: #authorone, #authortwo.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('section[aria-label="Tags"]')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
     try {

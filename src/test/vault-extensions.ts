@@ -74,6 +74,7 @@ export function vaultExtensions() {
     saveImageAlt: vi.fn(async () => undefined),
     getFileMetadata: vi.fn(async () => null),
     saveFileMetadata: vi.fn(async () => undefined),
+    getFileTags: vi.fn(async () => []),
     getSettings: vi.fn(async () => ({ ...DEFAULT_SETTINGS, showCommandButtons: true, templatesSeeded: true })),
     saveSettings: vi.fn(async () => undefined),
     getReminders: vi.fn(async () => []),

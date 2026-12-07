@@ -4111,6 +4111,18 @@ export function setupVaultIpc(
     await vault.refreshSearchIndex().catch(() => undefined);
   });
   /**
+   * Tags the file itself carries, before any sidecar change: the
+   * metadata dialog offers them for removal, and the index hides
+   * the removed ones. An unknown path has no file tags.
+   */
+  ipcMain.handle(IPC_CHANNELS.vaultFileTags, async (event, relative: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relative !== 'string') throw new Error('Invalid file path.');
+    const vault = requireService();
+    await vault.resolveEntry(relative);
+    return vault.getFileTags(relative);
+  });
+  /**
    * Header re-assignments for a spreadsheet, keyed by sheet name.
    * The record is validated before anything is written, and a file
    * with no assignments left deletes its entry instead of storing

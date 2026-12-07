@@ -42,7 +42,7 @@ describe('note metadata dialog for files without front matter', () => {
       <NoteMetadataDialog
         noteTitle="Guide.pdf"
         title="Tags and metadata — Guide.pdf"
-        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' } })}
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' }, removedTags: [] })}
         libraryTags={['research', 'captured']}
         libraryFields={{ author: ['Sam', 'Jo'] }}
         onApplyRecord={onApplyRecord}
@@ -71,6 +71,7 @@ describe('note metadata dialog for files without front matter', () => {
         initialEntries={fileMetadataToEntries({
           tags: ['research', 'captured'],
           fields: { author: 'Sam' },
+          removedTags: [],
         })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
@@ -93,6 +94,7 @@ describe('note metadata dialog for files without front matter', () => {
         initialEntries={fileMetadataToEntries({
           tags: ['research', 'captured'],
           fields: { author: 'Sam' },
+          removedTags: [],
         })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
@@ -114,7 +116,7 @@ describe('note metadata dialog for files without front matter', () => {
       <NoteMetadataDialog
         noteTitle="Guide.pdf"
         title="Tags and metadata — Guide.pdf"
-        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' } })}
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' }, removedTags: [] })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
         onClose={vi.fn()}
@@ -138,6 +140,7 @@ describe('note metadata dialog for files without front matter', () => {
         initialEntries={fileMetadataToEntries({
           tags: [],
           fields: { topics: ['a11y', 'wcag'] },
+          removedTags: [],
         })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
@@ -157,7 +160,7 @@ describe('note metadata dialog for files without front matter', () => {
       <NoteMetadataDialog
         noteTitle="Guide.pdf"
         title="Tags and metadata — Guide.pdf"
-        initialEntries={fileMetadataToEntries({ tags: [], fields: { author: 'Sam' } })}
+        initialEntries={fileMetadataToEntries({ tags: [], fields: { author: 'Sam' }, removedTags: [] })}
         libraryTags={['captured']}
         onApplyRecord={onApplyRecord}
         onClose={vi.fn()}
@@ -179,7 +182,7 @@ describe('note metadata dialog for files without front matter', () => {
       <NoteMetadataDialog
         noteTitle="Guide.pdf"
         title="Tags and metadata — Guide.pdf"
-        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' } })}
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: { author: 'Sam' }, removedTags: [] })}
         libraryTags={[]}
         onApplyRecord={onApplyRecord}
         onClose={vi.fn()}
@@ -189,6 +192,67 @@ describe('note metadata dialog for files without front matter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
     const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; value?: string }>;
     expect(applied.find((row) => row.key === 'author')?.value).toBe('Jo');
+  });
+
+  it('removes a tag the file itself carries and passes it beside the entries', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Page.webpage.html"
+        title="Tags and metadata — Page.webpage.html"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: {}, removedTags: [] })}
+        fileTags={['authortag', 'othertag']}
+        libraryTags={['research', 'authortag', 'othertag']}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Tags from the file')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag authortag' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Removed tag authortag.');
+    expect(screen.queryByRole('button', { name: 'Remove tag authortag' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove tag othertag' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    expect(onApplyRecord).toHaveBeenCalledTimes(1);
+    expect(onApplyRecord.mock.calls[0][1]).toEqual(['authortag']);
+  });
+
+  it('shows already-removed file tags and restores one when it is added again', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Page.webpage.html"
+        title="Tags and metadata — Page.webpage.html"
+        initialEntries={fileMetadataToEntries({ tags: [], fields: {}, removedTags: ['authortag'] })}
+        fileTags={['authortag', 'othertag']}
+        removedFileTags={['authortag']}
+        libraryTags={['othertag']}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Remove tag authortag' })).toBeNull();
+    expect(screen.getByText(/Removed from the file: #authortag/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'authortag' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('authortag');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    expect(onApplyRecord.mock.calls[0][1]).toEqual([]);
+  });
+
+  it('hides the file-tags group when the file carries no tags', () => {
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: {}, removedTags: [] })}
+        fileTags={[]}
+        libraryTags={['research']}
+        onApplyRecord={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('Tags from the file')).toBeNull();
   });
 });
 

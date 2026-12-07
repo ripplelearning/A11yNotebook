@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createVaultService } from '../../electron/vault/service';
@@ -250,7 +250,7 @@ describe('persistent vault search', () => {
     const first = await open(root);
     await first.dispose();
     const cache = JSON.parse(await readFile(path.join(root, '.a11ynotebook', 'search-index.json'), 'utf8'));
-    expect(cache.version).toBe(4);
+    expect(cache.version).toBe(5);
     expect(cache.root).toBe(root);
     await writeFile(path.join(root, 'old.md'), '# Fresh text');
     await rm(path.join(root, 'gone.md'));
@@ -538,6 +538,122 @@ describe('persistent vault search', () => {
     expect(tags).toContain('research');
     expect(tags).toContain('captured');
     expect(tags).not.toContain('orphan');
+  });
+
+  it('drops removed sidecar tags from the Tags list in-session and after a relaunch', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    await writeFile(
+      path.join(root, 'Seeded', 'Page.webpage.html'),
+      '<h1>Captured page</h1><p>Some #authorTag text.</p>',
+    );
+    const sidecarPath = path.join(root, '.a11ynotebook', 'file-metadata.json');
+    await writeFile(
+      sidecarPath,
+      JSON.stringify({ 'Seeded/Page.webpage.html': { tags: ['research', 'captured'], fields: {} } }),
+    );
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['authortag', 'captured', 'research']);
+    // Remove-all: an empty record deletes the sidecar entry, exactly
+    // like the save-file-metadata handler does.
+    await writeFile(sidecarPath, JSON.stringify({}));
+    await service.refreshSearchIndex();
+    expect(await service.getTags()).toEqual(['authortag']);
+    expect(await service.search({ text: '', tag: 'research' })).toEqual([]);
+    // Relaunch: the removal survives the reload instead of coming
+    // back from the persisted search cache.
+    await service.dispose();
+    const relaunched = await open(root);
+    expect(await relaunched.getTags()).toEqual(['authortag']);
+  });
+
+  it('drops one removed sidecar tag and keeps the other', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    await writeFile(path.join(root, 'Seeded', 'Page.webpage.html'), '<h1>Captured page</h1><p>Text.</p>');
+    const sidecarPath = path.join(root, '.a11ynotebook', 'file-metadata.json');
+    await writeFile(
+      sidecarPath,
+      JSON.stringify({ 'Seeded/Page.webpage.html': { tags: ['research', 'captured'], fields: {} } }),
+    );
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['captured', 'research']);
+    await writeFile(
+      sidecarPath,
+      JSON.stringify({ 'Seeded/Page.webpage.html': { tags: ['research'], fields: {} } }),
+    );
+    await service.refreshSearchIndex();
+    expect(await service.getTags()).toEqual(['research']);
+  });
+
+  it('hides removed file tags from the Tags list and search until they are added again', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    await writeFile(
+      path.join(root, 'Seeded', 'Page.webpage.html'),
+      '<h1>Captured page</h1><p>Some #authorTag and #otherTag text.</p>',
+    );
+    const sidecarPath = path.join(root, '.a11ynotebook', 'file-metadata.json');
+    await writeFile(
+      sidecarPath,
+      JSON.stringify({
+        'Seeded/Page.webpage.html': { tags: [], fields: {}, removedTags: ['authortag'] },
+      }),
+    );
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['othertag']);
+    expect(await service.search({ text: '', tag: 'authortag' })).toEqual([]);
+    // getFileTags still lists the removed tag: the dialog needs it
+    // to show what was removed.
+    expect(await service.getFileTags('Seeded/Page.webpage.html')).toEqual(['authortag', 'othertag']);
+    expect(await service.getFileTags('Seeded/Missing.html')).toEqual([]);
+    // Re-adding the tag as a sidecar tag shows it again.
+    await writeFile(
+      sidecarPath,
+      JSON.stringify({
+        'Seeded/Page.webpage.html': { tags: ['authorTag'], fields: {}, removedTags: [] },
+      }),
+    );
+    await service.refreshSearchIndex();
+    expect(await service.getTags()).toEqual(['authortag', 'othertag']);
+  });
+
+  it('rebuilds a version 4 cache instead of reusing its merged sidecar tags', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    const pagePath = path.join(root, 'Seeded', 'Page.webpage.html');
+    await writeFile(pagePath, '<h1>Captured page</h1><p>Some #authorTag text.</p>');
+    const stat = await lstat(pagePath);
+    // A 1.9.35 cache: the document carries the merged tags, as that
+    // build stored them — including sidecar tags since removed.
+    await writeFile(
+      path.join(root, '.a11ynotebook', 'search-index.json'),
+      JSON.stringify({
+        version: 4,
+        root,
+        documents: [
+          {
+            path: 'Seeded/Page.webpage.html',
+            title: 'Captured page',
+            kind: 'note',
+            notebook: 'Seeded',
+            tags: ['authortag', 'captured', 'research'],
+            text: 'Captured page Some #authorTag text.',
+            size: stat.size,
+            mtime: stat.mtimeMs,
+            ctime: stat.ctimeMs,
+            ino: stat.ino,
+          },
+        ],
+      }),
+    );
+    await writeFile(path.join(root, '.a11ynotebook', 'file-metadata.json'), JSON.stringify({}));
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['authortag']);
   });
 
   it('returns sorted unique tag facets across all indexed documents without a search result cap', async () => {

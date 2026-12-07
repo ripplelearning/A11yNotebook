@@ -572,6 +572,8 @@ export default function App() {
     path: string;
     name: string;
     record: FileMetadataRecord;
+    /** Tags the file itself carries, before any sidecar change. */
+    fileTags: string[];
   } | null>(null);
   // Source template path per filled note, from the template-links
   // sidecar: null once loaded means the note has no source template.
@@ -8393,8 +8395,9 @@ export default function App() {
       return;
     }
     try {
-      const record = (await bridge.getFileMetadata?.(targetPath)) ?? { tags: [], fields: {} };
-      setFileMetadataTarget({ path: targetPath, name: entry.name, record });
+      const record = (await bridge.getFileMetadata?.(targetPath)) ?? { tags: [], fields: {}, removedTags: [] };
+      const fileTags = (await bridge.getFileTags?.(targetPath)) ?? [];
+      setFileMetadataTarget({ path: targetPath, name: entry.name, record, fileTags });
       setMetadataTarget(null);
       setActiveDialog('file-metadata');
     } catch {
@@ -11065,17 +11068,21 @@ export default function App() {
           noteTitle={fileMetadataTarget.name}
           title={`Tags and metadata — ${fileMetadataTarget.name}`}
           initialEntries={fileMetadataToEntries(fileMetadataTarget.record)}
+          fileTags={fileMetadataTarget.fileTags}
+          removedFileTags={fileMetadataTarget.record.removedTags}
           libraryTags={tags}
           libraryFields={metadataIndex}
           onClose={() => setActiveDialog(null)}
-          onApplyRecord={async (entries) => {
+          onApplyRecord={async (entries, removedTags) => {
             const bridge = window.a11yNotebook?.vault;
             if (!bridge?.saveFileMetadata) {
               setStatusMessage('Saving file metadata is unavailable in this build.');
               return;
             }
             try {
-              await bridge.saveFileMetadata(fileMetadataTarget.path, entriesToFileMetadata(entries));
+              const record = entriesToFileMetadata(entries);
+              record.removedTags = removedTags ?? [];
+              await bridge.saveFileMetadata(fileMetadataTarget.path, record);
               const nextTags = await bridge.getTags();
               setTags(nextTags);
             } catch {
