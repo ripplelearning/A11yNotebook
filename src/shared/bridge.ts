@@ -365,9 +365,9 @@ export interface UpdaterBridge {
  * System clipboard access through the main process. The renderer's
  * own clipboard API is denied by the main-process permission handler
  * (only audio-only microphone capture is granted), so spreadsheet
- * copy and paste reach the real system clipboard through here
- * instead — pasting into Excel or another app, and pasting from one,
- * both work.
+ * copy and paste and the editor context menu's cut, copy, and paste
+ * reach the real system clipboard through here instead — pasting into
+ * Excel or another app, and pasting from one, both work.
  */
 export interface ClipboardBridge {
   /** Plain text currently on the system clipboard; '' when it holds no text. */
