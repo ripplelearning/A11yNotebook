@@ -80,10 +80,9 @@ describe('parseDropFilesPayload', () => {
     expect(parseDropFilesPayload(data)).toEqual(['C:\\A.txt', 'C:\\B.txt']);
   });
 
-  it('falls back to the bare list the app and the E2E helper write', () => {
-    const payload = buildSystemClipboardPayload(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx'], 'win32');
-    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    expect(parseDropFilesPayload(payload.data)).toEqual(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx']);
+  it('falls back to a bare NUL-separated UTF-16LE list with no DROPFILES header', () => {
+    const bare = Buffer.from('C:\\Study\\Report.txt\0C:\\Study\\Notes.docx\0', 'utf16le');
+    expect(parseDropFilesPayload(bare)).toEqual(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx']);
   });
 
   it('returns no paths for an empty buffer', () => {

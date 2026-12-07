@@ -87,11 +87,11 @@ export interface SystemClipboardContents {
  * The file paths in a Windows FileNameW (CF_HDROP) buffer. A real
  * Explorer copy writes the DROPFILES struct — a 20-byte header (pFiles
  * at 0, fWide at 16) followed by a double-NUL-terminated list — so
- * read the list from the pFiles offset in the header's encoding. The
- * app's own 1.9.34 copy and the paste E2E helper write the bare
- * NUL-separated UTF-16LE list with no header, so a buffer whose first
- * four bytes are not a plausible offset falls back to reading the
- * whole buffer as that bare list.
+ * read the list from the pFiles offset in the header's encoding. Some
+ * writers still put the bare NUL-separated UTF-16LE list with no
+ * header on the clipboard (the app's own 1.9.34 copy did), so a buffer
+ * whose first four bytes are not a plausible offset falls back to
+ * reading the whole buffer as that bare list.
  */
 export function parseDropFilesPayload(data: Buffer): string[] {
   if (data.length >= 20) {
