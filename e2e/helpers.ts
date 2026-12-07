@@ -224,9 +224,9 @@ export async function switchView(page: Page, shortcut: string, content: () => Pr
  * Put a real file on the OS clipboard, the way Explorer or Finder does
  * when the user copies a file: the app's paste handler reads it back
  * through the paste event's files and Electron's getPathForFile. The
- * clipboard format is per-platform: Windows takes the FileNameW buffer,
- * macOS the filenames pasteboard type, and Linux the uri list a file
- * manager writes. This Electron version's clipboard API writes
+ * clipboard format is per-platform: Windows and Linux take the
+ * text/uri-list of file:// URLs (Chromium maps it to a real CF_HDROP
+ * on Windows), and macOS takes the filenames pasteboard type. This Electron version's clipboard API writes
  * ClipboardItems (no writeBuffer), so each format is written as one
  * item under its platform MIME type. The formats are verified by the
  * paste E2E spec on each platform's CI runner.
