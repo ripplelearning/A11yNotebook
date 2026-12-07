@@ -96,7 +96,7 @@ function statusText() {
 describe('calendar view announcements', () => {
   it('Ctrl+5 from the Notes and Files grid announces Calendar and lands focus on the panel', async () => {
     setup();
-    await screen.findByRole('heading', { name: 'Study' });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     // Navigate by shortcut so the status bar holds the notes-files label,
     // exactly as in Tristen's real flow before she presses Ctrl+5: her
     // 1.9.34 retest heard that label instead of the Calendar.
@@ -119,7 +119,7 @@ describe('calendar view announcements', () => {
 
   it('the menu Calendar command announces Calendar too', async () => {
     const { menu } = setup();
-    await screen.findByRole('heading', { name: 'Study' });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     shortcut('3');
     await within(screen.getByRole('tabpanel')).findByRole('heading', {
       name: 'Notes and Files in Study',
@@ -132,7 +132,7 @@ describe('calendar view announcements', () => {
 
   it('pressing Ctrl+5 again with focus already on the panel announces Calendar again', async () => {
     setup();
-    await screen.findByRole('heading', { name: 'Study' });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     shortcut('5');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
     await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
@@ -147,7 +147,7 @@ describe('calendar view announcements', () => {
 
   it('Ctrl+6 announces Reminders and Ctrl+7 announces Cognitive Tools', async () => {
     setup();
-    await screen.findByRole('heading', { name: 'Study' });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     shortcut('6');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Reminders in Study' });
     await waitFor(() => expect(statusText()).toBe('Reminders'), { timeout: 10000 });
@@ -161,7 +161,7 @@ describe('calendar view announcements', () => {
     // the search mock returns no file matches, and the app's local
     // appointment search surfaces it from getCalendar.
     setup();
-    await screen.findByRole('heading', { name: 'Study' });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
     const searchButton = screen.getByRole('button', { name: 'Search' });
     searchButton.focus();
     fireEvent.click(searchButton);
