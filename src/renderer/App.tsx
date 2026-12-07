@@ -8740,10 +8740,17 @@ export default function App() {
       // and the screen reader announced its pre-change name ("Notes and
       // Files in [notebook]") — the focus announcement, not the live
       // region, which is why re-timing the announcement alone (PR #314)
-      // changed nothing in her 1.9.35 retest. When focus is already in
-      // the panel there is no move to wait for, so announce at once, as
-      // before.
-      if (document.activeElement === tabPanelRef.current) announceStatus('Calendar');
+      // changed nothing in her 1.9.35 retest. When focus is already
+      // where it would land — the panel, or the Calendar heading from
+      // an earlier Ctrl+5 — there is no move to wait for, so announce
+      // at once, as before. (The heading case matters on a re-press:
+      // selectedTab is already 'calendar', so no render runs and the
+      // focus effect would never fire the queued announcement.)
+      if (
+        document.activeElement === tabPanelRef.current ||
+        document.activeElement === calendarHeadingRef.current
+      )
+        announceStatus('Calendar');
       else {
         pendingAnnouncementRef.current = 'Calendar';
         pendingCalendarHeadingFocusRef.current = true;
