@@ -69,9 +69,17 @@ async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Pa
 async function relaunchMetadataApp(paths: SeedPaths): Promise<{ app: ElectronApplication; page: Page }> {
   const { app, page } = await launchApp(paths.userDataDir);
   await waitForApp(page);
-  await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
   await dismissTutorial(page);
-  await openNotebook(page, 'Seeded');
+  // A relaunch restores the last notebook directly ("Items in
+  // Seeded"), so the notebook row may already be open: wait for
+  // either the restored notebook grid or the library root, and only
+  // double-click into the notebook from the root.
+  const items = page.getByText('Items in Seeded', { exact: true });
+  const cell = page.getByRole('gridcell', { name: 'Seeded' });
+  await expect(items.or(cell)).toBeVisible({ timeout: 30000 });
+  if ((await items.count()) === 0) {
+    await openNotebook(page, 'Seeded');
+  }
   return { app, page };
 }
 
