@@ -210,11 +210,14 @@ test('capital letters type into a cell, while screen-reader chords never do', as
     // Typing a capital is just Shift+letter — no NVDA key involved —
     // so it starts editing with the capital, including the C and R
     // that the NVDA header commands use with the Insert key held.
-    await page.keyboard.press('Shift+c');
+    // (Shift+KeyC, not Shift+c: Playwright injects the unshifted key
+    // for a single-character name, so only the physical-key form
+    // delivers a real capital to the page.)
+    await page.keyboard.press('Shift+KeyC');
     await expect(page.getByRole('textbox', { name: 'Rent, A1' })).toHaveValue('C');
     await page.keyboard.press('Escape');
     await expect(cell(page, 'Rent, A1')).toBeFocused();
-    await page.keyboard.press('Shift+r');
+    await page.keyboard.press('Shift+KeyR');
     await expect(page.getByRole('textbox', { name: 'Rent, A1' })).toHaveValue('R');
     await page.keyboard.press('Escape');
     await expect(cell(page, 'Rent, A1')).toBeFocused();
@@ -223,10 +226,10 @@ test('capital letters type into a cell, while screen-reader chords never do', as
     // Insert (NVDA) key, so holding it plus a shifted letter is a
     // chord, not typing — the grid must leave the cell alone.
     await page.keyboard.down('Insert');
-    await page.keyboard.press('Shift+c');
+    await page.keyboard.press('Shift+KeyC');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, 'Rent, A1')).toBeFocused();
-    await page.keyboard.press('Shift+r');
+    await page.keyboard.press('Shift+KeyR');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, 'Rent, A1')).toBeFocused();
     await page.keyboard.press('c');
