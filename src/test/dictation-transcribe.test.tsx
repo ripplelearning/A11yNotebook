@@ -234,6 +234,17 @@ async function expectStatus(text: string): Promise<void> {
   expect(await within(bar).findByText(text)).toBeInTheDocument();
 }
 
+/**
+ * The status line when a dictation inserts its words. Tests that start
+ * with a saved smaller model that downloaded see the migration form
+ * (1.9.35): the first dictation moves the saved choice to the larger
+ * model, because the smaller model missed most words, and says so with
+ * the inserted result. Tests that start with the larger model, or with
+ * no saved choice, see the plain 'Dictation inserted.'.
+ */
+const MIGRATED_INSERTED =
+  'Dictation inserted. The transcription model is now the larger model. The smaller model missed most words.';
+
 describe('dictation transcription', () => {
   it('inserts the transcribed words on first use and records that the model downloaded', async () => {
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [] }));
@@ -335,7 +346,7 @@ describe('dictation transcription', () => {
     expect(transcriberMocks.transcribe).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry transcription' }));
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
     const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
     expect(textbox.value).toContain('Hello world.');
     // The download was retried; the microphone was not used again.
@@ -369,7 +380,7 @@ describe('dictation transcription', () => {
     expect(within(dialog).getByText(/Details: Inference failed\./)).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry transcription' }));
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
     const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
     expect(textbox.value).toContain('Hello world.');
     // The model was already loaded, so only the transcription re-ran.
@@ -423,7 +434,7 @@ describe('dictation transcription', () => {
     expect(textbox.value).toContain('typed words');
 
     resolveLoad();
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
     // The typed words survive: the insertion reads the latest content,
     // not the snapshot from when dictation started.
     expect(textbox.value).toContain('typed words');
@@ -460,7 +471,7 @@ describe('dictation transcription', () => {
     await screen.findByRole('heading', { name: 'Other', level: 2 });
 
     resolveLoad();
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
     // The words went into Idea, not Other.
     fireEvent.keyDown(document.body, { key: 'V', ctrlKey: true, shiftKey: true });
     fireEvent.click(await screen.findByRole('treeitem', { name: /Idea\.md/ }));
@@ -501,7 +512,7 @@ describe('dictation transcription', () => {
     await stopDictation();
     await expectStatus('Downloading the transcription model: 50% complete.');
     resolveLoad();
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
   });
 
   it('asks for the model again after a download failure, instead of trusting the failed choice', async () => {
@@ -597,7 +608,7 @@ describe('dictation transcription', () => {
     );
 
     await stopDictation();
-    await expectStatus('Dictation inserted.');
+    await expectStatus(MIGRATED_INSERTED);
   });
 
   it('does not ask when only one microphone is available', async () => {
@@ -805,9 +816,7 @@ describe('dictation transcription', () => {
     expect(screen.queryByRole('dialog', { name: 'Choose a transcription model' })).not.toBeInTheDocument();
 
     await stopDictation();
-    await expectStatus(
-      'Dictation inserted. The transcription model is now the larger model. The smaller model missed most words.',
-    );
+    await expectStatus(MIGRATED_INSERTED);
     const textbox = screen.getByRole('textbox', { name: 'Markdown source' }) as HTMLTextAreaElement;
     await vi.waitFor(() => expect(textbox.value).toContain('Hello world.'));
     expect(transcriberMocks.transcribe).toHaveBeenCalledWith(expect.any(Blob), 'larger');
