@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   dateKeyFromParts,
   expandAppointments,
@@ -72,6 +72,7 @@ export default function CalendarScreen({
   isCurrent,
   onOpenEntry,
   announce,
+  headingRef,
   createRequest = 0,
   openRequest = null,
 }: {
@@ -82,6 +83,14 @@ export default function CalendarScreen({
   isCurrent: () => boolean;
   onOpenEntry: (path: string) => Promise<void>;
   announce: (message: string) => void;
+  /**
+   * The view heading, focused when the Calendar opens from the
+   * keyboard (Ctrl+5): the heading mounts with the view, so its name
+   * is never the previous view's name, unlike the tab panel's
+   * aria-label, which changes in the same commit as the focus move
+   * and can be announced stale by the screen reader.
+   */
+  headingRef?: RefObject<HTMLHeadingElement | null>;
   /** Increment to open the New appointment dialog (for example, from Ctrl+N). */
   createRequest?: number;
   /** Open an existing appointment's dialog (for example, from a search result). */
@@ -428,7 +437,9 @@ export default function CalendarScreen({
 
   return (
     <section>
-      <h1>{title}</h1>
+      <h1 ref={headingRef} tabIndex={-1}>
+        {title}
+      </h1>
       {loading && <p>Loading calendar…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

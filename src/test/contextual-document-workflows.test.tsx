@@ -127,11 +127,13 @@ describe('contextual shell document workflows', () => {
     ['2', 'Notebooks in Study', 'search'],
     ['3', 'Notes and Files in Study', 'search'],
     ['4', 'Tasks in Study', 'search'],
-    // The Calendar command moves focus into the calendar panel by design
-    // (App.tsx show-calendar sets pending focus to main), so focus ends
-    // on the panel rather than staying on Search; the repeat press itself
-    // steals nothing.
-    ['5', 'Calendar in Study', 'panel'],
+    // The Calendar command moves focus into the calendar view by
+    // design, onto the Calendar heading (App.tsx show-calendar): the
+    // heading mounts with the view, so its name is the Calendar's,
+    // unlike the tab panel, whose aria-label changes in the same
+    // commit as the focus move and was announced stale. The repeat
+    // press itself steals nothing.
+    ['5', 'Calendar in Study', 'calendar-heading'],
     ['6', 'Reminders in Study', 'search'],
     ['7', 'Cognitive Tools in Study', 'search'],
   ])(
@@ -155,6 +157,8 @@ describe('contextual shell document workflows', () => {
       expect(screen.getByRole('tabpanel')).toBe(panel);
       if (focusTarget === 'panel') {
         expect(panel).toHaveFocus();
+      } else if (focusTarget === 'calendar-heading') {
+        expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
       } else {
         expect(search).toHaveFocus();
       }
