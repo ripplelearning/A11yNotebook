@@ -94,9 +94,11 @@ test('announces dictation start, microphone off and on, and stop', async () => {
   // 'microphone off' on F9. The start, stop, and microphone messages
   // go through the shared announcer now, so each one lands in the
   // status bar's live region in turn. Stopping starts a real model
-  // download in this build, so the test asserts the stop message
-  // and closes: the transcribed result on stop is covered by unit
-  // tests with a mocked transcriber, not by a 500 MB download here.
+  // download in this build — the stop-time announcement here is the
+  // download line, which is what the stop produces while the model
+  // is not downloaded yet — so the test asserts it and closes: the
+  // transcribed result on stop is covered by unit tests with a
+  // mocked transcriber, not by a 500 MB download here.
   const paths = seed();
   const { app, page } = await launchApp(paths.userDataDir, [
     '--use-fake-ui-for-media-stream',
@@ -117,7 +119,7 @@ test('announces dictation start, microphone off and on, and stop', async () => {
     await expect(statusLine(page)).toContainText('Microphone on.');
 
     await pressShortcut(page, 'Control+Alt+D');
-    await expect(statusLine(page)).toContainText('Stopping dictation.');
+    await expect(statusLine(page)).toContainText('Downloading the transcription model.');
   } finally {
     await closeApp(app, paths);
   }

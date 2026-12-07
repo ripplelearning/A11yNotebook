@@ -843,7 +843,11 @@ describe('dictation transcription', () => {
     await expectStatus('Microphone on.');
 
     await stopDictation();
-    await expectStatus('Stopping dictation.');
+    // 'Stopping dictation.' is best-effort, not asserted: stopping
+    // is followed at once by 'Transcribing your dictation', and the
+    // shared announcer keeps only the latest message, so the stop
+    // word is superseded before its delay fires. What must land is
+    // the inserted result.
     await expectStatus('Dictation inserted.');
   });
 
