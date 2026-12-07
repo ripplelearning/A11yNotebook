@@ -3492,7 +3492,10 @@ export function setupVaultIpc(
     for (const item of await clipboard.read()) {
       for (const type of item.types) {
         const blob = await item.getType(type);
-        if (!blob) continue;
+        // getType can return a ClipboardBookmark for bookmark types;
+        // the types read here are never bookmarks, so skip anything
+        // that is not a Blob rather than assuming the shape.
+        if (!blob || !(blob instanceof Blob)) continue;
         if (type === 'FileNameW') fileNameW = Buffer.from(await blob.arrayBuffer());
         else if (type === 'NSFilenamesPboardType') plist = await blob.text();
         else if (type === 'text/uri-list') uriList = await blob.text();
