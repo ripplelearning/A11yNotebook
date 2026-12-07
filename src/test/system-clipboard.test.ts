@@ -8,20 +8,23 @@ describe('buildSystemClipboardPayload', () => {
     expect(buildSystemClipboardPayload([], 'linux')).toBeNull();
   });
 
-  it('encodes a Windows file as a NUL-terminated UTF-16LE FileNameW buffer', () => {
+  it('writes Windows files as a CRLF-terminated uri list of file URLs, never FileNameW', () => {
     const payload = buildSystemClipboardPayload(['C:\\Study\\Research\\Idea.md'], 'win32');
-    expect(payload?.format).toBe('FileNameW');
-    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    // The same construction the paste E2E helper uses to stage an
-    // Explorer copy: the path plus one NUL, UTF-16LE.
-    expect(payload.data).toEqual(Buffer.from('C:\\Study\\Research\\Idea.md\0', 'utf16le'));
+    expect(payload?.format).toBe('text/uri-list');
+    if (payload?.format !== 'text/uri-list') throw new Error('Expected a uri-list payload.');
+    // A hand-rolled FileNameW buffer cannot satisfy both sides: the
+    // bare string list pastes nowhere in Explorer, and a DROPFILES
+    // struct is parsed by Chromium as a filename list whose first
+    // entry is the struct header (Windows CI read it back as
+    // file:///%14). Electron maps text/uri-list to a real CF_HDROP.
+    expect(payload.data).toBe('file:///C:/Study/Research/Idea.md\r\n');
   });
 
-  it('separates several Windows files with NULs', () => {
-    const payload = buildSystemClipboardPayload(['C:\\A.txt', 'C:\\B.txt'], 'win32');
-    expect(payload?.format).toBe('FileNameW');
-    if (payload?.format !== 'FileNameW') throw new Error('Expected a FileNameW payload.');
-    expect(payload.data).toEqual(Buffer.from('C:\\A.txt\0C:\\B.txt\0', 'utf16le'));
+  it('writes several Windows files as one uri list, percent-encoding each path', () => {
+    const payload = buildSystemClipboardPayload(['C:\\A B.txt', 'C:\\D#E.txt'], 'win32');
+    expect(payload?.format).toBe('text/uri-list');
+    if (payload?.format !== 'text/uri-list') throw new Error('Expected a uri-list payload.');
+    expect(payload.data).toBe('file:///C:/A%20B.txt\r\nfile:///C:/D%23E.txt\r\n');
   });
 
   it('writes macOS files as a filenames plist, escaping XML text', () => {

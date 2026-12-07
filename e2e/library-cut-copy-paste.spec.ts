@@ -244,12 +244,13 @@ test('Ctrl+Z after a copy paste removes the duplicate', async () => {
 /**
  * Read the system clipboard back through the main process and return the
  * file payload the app wrote there, or undefined when the clipboard
- * carries no file payload yet. The platform format is FileNameW on
- * Windows, NSFilenamesPboardType on macOS, and text/uri-list on Linux;
- * the read side surfaces raw platform formats under the osclipboard
- * form, so the match is on the format name inside the type string
- * rather than on the exact type. FileNameW is UTF-16LE; the plist and
- * uri-list are UTF-8 text.
+ * carries no file payload yet. The platform format is text/uri-list on
+ * Windows and Linux and NSFilenamesPboardType on macOS; the read side
+ * surfaces raw platform formats under the osclipboard form, so the match
+ * is on the format name inside the type string rather than on the exact
+ * type. A FileNameW buffer is never written any more — Chromium parses
+ * one as a bare filename list — but a raw one is still decoded as
+ * UTF-16LE if it ever appears; the plist and uri-list are UTF-8 text.
  */
 async function readSystemClipboardFiles(app: ElectronApplication): Promise<string | undefined> {
   const formats = await app.evaluate(async ({ clipboard }) => {
@@ -267,17 +268,17 @@ async function readSystemClipboardFiles(app: ElectronApplication): Promise<strin
   });
   const wanted =
     process.platform === 'win32'
-      ? 'FileNameW'
+      ? 'text/uri-list'
       : process.platform === 'darwin'
         ? 'NSFilenamesPboardType'
         : 'text/uri-list';
   // Chromium normalizes file clipboard data to text/uri-list when it is
-  // read back through the async Clipboard API, so on Windows (and
-  // possibly macOS) the raw format name never appears in the read-back
-  // types even though the write put FileNameW / the plist on the
-  // clipboard. Fall back to the normalized form; the content check
-  // below still proves the payload carries the copied file's path.
-  // The exact raw bytes are covered by the unit tests instead.
+  // read back through the async Clipboard API, so on macOS the raw
+  // format name never appears in the read-back types even though the
+  // write put the plist on the clipboard. Fall back to the normalized
+  // form; the content check below still proves the payload carries the
+  // copied file's path. The exact raw bytes are covered by the unit
+  // tests instead.
   const entry =
     Object.entries(formats).find(([type]) => type.includes(wanted)) ??
     Object.entries(formats).find(([type]) => type.includes('text/uri-list'));
