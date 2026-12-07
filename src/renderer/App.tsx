@@ -173,7 +173,6 @@ import { saveRecording } from './features/audio/save-recording';
 import {
   audioInputDevices,
   audioMimeType,
-  DICTATION_LIVE_CHUNK_MS,
   isAudioPath,
   TRANSCRIPTION_MODELS,
   transcriptNoteContent,
@@ -962,31 +961,8 @@ export default function App() {
   const dictationRecorderRef = useRef<AudioRecorder | null>(null);
   const dictationTranscriberRef = useRef<LocalTranscriber | null>(null);
   const dictationStartPendingRef = useRef(false);
-  /**
-   * One live dictation session's chunk state. The recorder hands over
-   * a slice of audio every DICTATION_LIVE_CHUNK_MS while dictating,
-   * and each slice is transcribed in order through `chain` and its
-   * words inserted at the caret as they arrive — so dictation is
-   * live instead of waiting for the stop. `discarded` is set when
-   * the session ends by leaving the note: slices already inserted
-   * stay in the note (they are already visible text), but anything
-   * still transcribing must not land afterwards, and the untranscribed
-   * tail is dropped, as before. `modelFailed` records that the model
-   * could not be downloaded in this session, so later slices do not
-   * each re-attempt a download that just failed.
-   */
-  interface DictationLiveSession {
-    modelId: TranscriptionModelOption['id'];
-    noteId: string | null;
-    chain: Promise<void>;
-    chunksSeen: number;
-    chunksInserted: number;
-    chunksFailed: number;
-    modelFailed: boolean;
-    modelError: unknown;
-    discarded: boolean;
-  }
-  const dictationLiveSessionRef = useRef<DictationLiveSession | null>(null);
+  /** Set when this session moved the saved model smaller → larger (see migrateSmallerModelToLarger): transcribeRecording announces the move with the inserted result. */
+  const dictationModelMigratedRef = useRef(false);
   // The note the active dictation session belongs to: leaving it (note
   // closed, another note or view, reading mode, focus out of the text
   // field) ends the session, so the session can only ever write into
@@ -7471,8 +7447,6 @@ export default function App() {
 
   const openLibraryRef = useRef(openLibrary);
   openLibraryRef.current = openLibrary;
-  const navigateScreenRef = useRef(navigateScreen);
-  navigateScreenRef.current = navigateScreen;
 
   // Read the wake focus target once on launch. The main process serves
   // it one-shot, so a second read returns null; the ref guard also
@@ -7518,7 +7492,17 @@ export default function App() {
       return;
     }
     setReminderTabOpen(true);
-    navigateScreenRef.current('reminders');
+    // Navigate without the navigation announcement: the focus effect
+    // below announces the specific due reminder once its row has focus,
+    // and a 'Reminders' announcement queued here would race it — the
+    // announcer's 50 ms timer can fire before the row-focus effect runs
+    // on a slow machine, and its stale-write guard then drops the
+    // specific message (the guard reads the region through a ref that
+    // only updates when React commits a render, so a delivery whose
+    // render has not committed yet leaves the guard comparing a stale
+    // base). The focus effect announces 'Reminders' instead when the
+    // row cannot take focus.
+    setSelectedTab('reminders');
     setPendingWakeFocusId(wakeFocus.reminderId);
     setWakeFocus(null);
   }, [wakeFocus, vault, securityLocked, reminderState.loaded, reminderState.reminders]);
@@ -7532,15 +7516,29 @@ export default function App() {
     if (!pendingWakeFocusId || selectedTab !== 'reminders') return;
     const id = pendingWakeFocusId;
     setPendingWakeFocusId(null);
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
+      // A dialog keeps focus: announce the destination instead of the
+      // specific reminder — the dialog itself presents that.
+      announceStatus('Reminders');
+      return;
+    }
     const row = Array.from(document.querySelectorAll('[data-reminder-id]')).find(
       (element) => element.getAttribute('data-reminder-id') === id,
     );
-    if (!(row instanceof HTMLElement)) return;
+    if (!(row instanceof HTMLElement)) {
+      announceStatus('Reminders');
+      return;
+    }
     row.focus();
     const item = reminderState.reminders.find((entry) => entry.id === id);
-    if (item) setStatusMessage(`Due reminder: ${item.title}, ${new Date(item.scheduledAt).toLocaleString()}`);
-  }, [pendingWakeFocusId, selectedTab, reminderState.reminders]);
+    // Announce through the shared announcer, not a direct status write:
+    // the delayed set lands after the focus move, so the screen reader
+    // hears it instead of the row's own announcement (see
+    // status-announcer.ts). The wake effect navigates without
+    // announcing, so no navigation announcement competes with this one.
+    if (item) announceStatus(`Due reminder: ${item.title}, ${new Date(item.scheduledAt).toLocaleString()}`);
+    else announceStatus('Reminders');
+  }, [pendingWakeFocusId, selectedTab, reminderState.reminders, announceStatus]);
 
   // Focus a task or reminder opened from a search result once its view
   // has rendered. Task and reminder rows already carry data-task-id /
@@ -7747,9 +7745,8 @@ export default function App() {
 
   /**
    * Download (once) and load the chosen model, announcing progress.
-   * The caller handles a failure: the live-chunk path must not open
-   * the failure dialog once per slice, and the whole-recording path
-   * keeps the recording and opens it once.
+   * The caller handles a failure: the whole-recording path keeps
+   * the recording and opens the failure dialog once.
    */
   const ensureDictationModel = async (
     modelId: TranscriptionModelOption['id'],
@@ -7789,85 +7786,21 @@ export default function App() {
   };
 
   /**
-   * Transcribe one live slice of a dictation while the user is still
-   * speaking, and insert its words at the caret. Slices run strictly
-   * in order through the session's chain, so words never land out of
-   * order when a slice is slow to transcribe. A slice that fails —
-   * or a model that failed to download — is counted, not retried
-   * here: the stop-time finish either re-runs the whole recording
-   * when nothing was inserted at all, or reports the partial result.
-   * A slice is skipped when its session was discarded (the note was
-   * closed, or the user left it) while it was transcribing.
+   * Transcribe a finished dictation recording, on stop, and insert
+   * its words at the caret. Transcription runs on the whole
+   * recording, not on live slices: live chunking was tried in 1.9.34
+   * and removed in 1.9.35, because a MediaRecorder timeslice after
+   * the first carries no WebM header and cannot be decoded on its
+   * own — verified in Electron's Chromium, where every slice after
+   * the first fails decodeAudioData, so transcribing slices dropped
+   * every word past the first ten seconds. The whole recording
+   * decodes fine, so stop-time transcription is the accurate path.
+   * The result is announced through the shared announcer, not a
+   * plain status set: a plain set stays silent when the message
+   * matches the previous one, and a live-region update landing in
+   * the same tick as the stop keypress or the editor re-focus is
+   * announced only sometimes (see status-announcer.ts).
    */
-  const transcribeDictationChunk = async (
-    chunk: Blob,
-    session: DictationLiveSession,
-  ): Promise<void> => {
-    if (session.discarded) return;
-    if (session.modelFailed) {
-      session.chunksFailed += 1;
-      return;
-    }
-    let transcriber: LocalTranscriber;
-    try {
-      transcriber = await ensureDictationModel(session.modelId);
-    } catch (error) {
-      session.modelFailed = true;
-      session.modelError = error;
-      session.chunksFailed += 1;
-      return;
-    }
-    let text: string;
-    try {
-      text = await transcriber.transcribe(chunk, session.modelId);
-    } catch {
-      session.chunksFailed += 1;
-      return;
-    }
-    if (session.discarded || !text) return;
-    if (session.noteId && insertTextAtCaret(text, session.noteId)) {
-      session.chunksInserted += 1;
-    }
-  };
-
-  /**
-   * Finish a dictation recording stopped with Ctrl+Alt+D. The final
-   * slice arrives before the stop event, so by the time this runs the
-   * live slices already cover the whole recording: wait for them to
-   * drain, then report the result. When no slice ever arrived — a
-   * very short dictation, or a recorder that never emitted one — or
-   * when every slice failed, transcribe the whole recording instead,
-   * as dictation did before live chunks: that path still keeps the
-   * recording and offers Retry on failure.
-   */
-  const finishDictationRecording = async (
-    recording: FinishedRecording,
-    session: DictationLiveSession,
-  ) => {
-    await session.chain;
-    if (session.discarded) return;
-    if (session.chunksSeen === 0) {
-      await transcribeRecording(recording, session.modelId, session.noteId);
-      return;
-    }
-    if (session.chunksInserted === 0) {
-      if (session.modelFailed) {
-        // The download already failed once in this session: re-running
-        // it would only fail the same way, so report that failure
-        // directly instead of downloading again.
-        handleDictationDownloadFailure(recording, session.modelId, session.noteId, session.modelError);
-        return;
-      }
-      await transcribeRecording(recording, session.modelId, session.noteId);
-      return;
-    }
-    if (session.chunksFailed > 0) {
-      setStatusMessage('Dictation inserted, but part of it could not be transcribed.');
-    } else {
-      setStatusMessage('Dictation inserted.');
-    }
-  };
-
   const transcribeRecording = async (
     recording: FinishedRecording,
     modelId: TranscriptionModelOption['id'],
@@ -7883,7 +7816,7 @@ export default function App() {
       handleDictationDownloadFailure(recording, modelId, noteId, error);
       return;
     }
-    setStatusMessage('Transcribing your dictation. This runs on your machine.');
+    announceStatus('Transcribing your dictation. This runs on your machine.');
     try {
       const text = await transcriber.transcribe(recording.blob, modelId);
       // The model ran, so its files are here — even when it heard
@@ -7891,13 +7824,21 @@ export default function App() {
       // session, where the explicit load above was skipped.
       markTranscriptionModelDownloaded(modelId);
       if (!text) {
-        setStatusMessage('Nothing was transcribed. Try speaking closer to the microphone.');
+        announceStatus('Nothing was transcribed. Try speaking closer to the microphone.');
         return;
       }
       if (noteId && insertTextAtCaret(text, noteId)) {
-        setStatusMessage('Dictation inserted.');
+        // A model moved smaller → larger this session says so with
+        // the result, so the change is heard, not silent.
+        const migrated = dictationModelMigratedRef.current;
+        dictationModelMigratedRef.current = false;
+        announceStatus(
+          migrated
+            ? 'Dictation inserted. The transcription model is now the larger model. The smaller model missed most words.'
+            : 'Dictation inserted.',
+        );
       } else {
-        setStatusMessage(
+        announceStatus(
           'Dictation was transcribed, but the note is no longer open, so it was not inserted.',
         );
       }
@@ -7938,7 +7879,7 @@ export default function App() {
             ondataavailable: null,
             onstop: null,
             onerror: null,
-            start: (timesliceMs?: number) => mediaRecorder.start(timesliceMs),
+            start: () => mediaRecorder.start(),
             stop: () => mediaRecorder.stop(),
             pause: () => mediaRecorder.pause(),
             resume: () => mediaRecorder.resume(),
@@ -7999,7 +7940,7 @@ export default function App() {
           if (name === 'NotAllowedError' || message === 'Permission denied') {
             setDictationMicBlockedModel(modelId);
           } else {
-            setStatusMessage(`Dictation stopped: ${message || 'Microphone is unavailable.'}`);
+            announceStatus(`Dictation stopped: ${message || 'Microphone is unavailable.'}`);
           }
           return;
         }
@@ -8025,25 +7966,9 @@ export default function App() {
     // started before the first recording finishes would overwrite the
     // ref, and the first words would land in the second note.
     const noteId = dictationNoteIdRef.current;
-    // The live session: each recorded slice is transcribed in order
-    // through its chain while dictating, instead of waiting for the
-    // stop. The session object is captured here, not read from the
-    // ref at stop time, for the same reason as the note id.
-    const session: DictationLiveSession = {
-      modelId,
-      noteId,
-      chain: Promise.resolve(),
-      chunksSeen: 0,
-      chunksInserted: 0,
-      chunksFailed: 0,
-      modelFailed: false,
-      modelError: null,
-      discarded: false,
-    };
-    dictationLiveSessionRef.current = session;
     const recorder = createRealRecorder(
       (recording) => {
-        void finishDictationRecording(recording, session);
+        void transcribeRecording(recording, modelId, noteId);
       },
       (message, errorName) => {
         setDictationActive(false);
@@ -8056,26 +7981,16 @@ export default function App() {
           setDictationMicBlockedModel(modelId);
           return;
         }
-        setStatusMessage(`Dictation stopped: ${message}`);
+        announceStatus(`Dictation stopped: ${message}`);
       },
       deviceId,
     );
     dictationRecorderRef.current = recorder;
-    await recorder.start({
-      timesliceMs: DICTATION_LIVE_CHUNK_MS,
-      onChunk: (chunk) => {
-        session.chunksSeen += 1;
-        // Strictly in order: a slow slice must not let a later one
-        // overtake it and scramble the words in the note.
-        session.chain = session.chain
-          .then(() => transcribeDictationChunk(chunk, session))
-          .catch(() => undefined);
-      },
-    });
+    await recorder.start();
     if (recorder.status === 'recording') {
       setDictationActive(true);
       setDictationMuted(false);
-      setStatusMessage('Dictating. Press Ctrl+Alt+D again to stop, or F9 to turn the microphone off.');
+      announceStatus('Dictating. Press Ctrl+Alt+D again to stop, or F9 to turn the microphone off.');
     }
   };
 
@@ -8091,18 +8006,16 @@ export default function App() {
   const endDictationOnTransition = useCallback(
     (reason: 'closed' | 'left') => {
       if (!dictationActive) return;
-      // Words already transcribed live stay in the note — they are
-      // already visible text the user has seen — but anything still
-      // transcribing must not land after the session ends, and the
-      // untranscribed tail is dropped, not transcribed.
-      if (dictationLiveSessionRef.current) {
-        dictationLiveSessionRef.current.discarded = true;
-      }
+      // No transcription follows, so a model move this session goes
+      // unannounced rather than surfacing on a later dictation.
+      dictationModelMigratedRef.current = false;
       dictationRecorderRef.current?.stop({ discardFinishedRecording: true });
       dictationRecorderRef.current = null;
       setDictationActive(false);
       setDictationMuted(false);
-      setStatusMessage(
+      // The ref form, not the announceStatus const: this callback's
+      // deps are [dictationActive], and the announcer is ref-stable.
+      announceStatusRef.current?.(
         reason === 'closed'
           ? 'Dictation stopped. The note was closed, so the recording was not saved.'
           : 'Dictation stopped. You left the note, so the recording was not saved.',
@@ -8151,6 +8064,50 @@ export default function App() {
     return () => window.removeEventListener('focusin', listener);
   }, []);
 
+  /**
+   * One-time move from the smaller transcription model to the larger
+   * one (1.9.35). The smaller model was the preselected default in
+   * 1.9.33, so a saved 'smaller' choice is usually the default, not
+   * an informed pick — and the 1.9.33 retest found it about 5%
+   * accurate. 1.9.34 changed the default for new choices only, so
+   * that fix never reached anyone who had already dictated: they
+   * kept the smaller model and its missed words. The first dictation
+   * after this release moves a saved choice to the larger model —
+   * but only when the smaller model actually downloaded: a saved
+   * choice whose files never downloaded keeps the re-ask guard
+   * instead (the chooser, with its notice).
+   * The move is announced when the dictation is transcribed (see
+   * transcribeRecording): announcing it here would race the
+   * 'Dictating.' announcement, which cancels it — the shared
+   * announcer keeps only the latest message. The larger model
+   * downloads at transcribe time, as a first-use choice does, so
+   * the move is trusted for this session without re-asking. The
+   * smaller model stays one tap away in Settings for anyone who
+   * prefers it.
+   */
+  const migrateSmallerModelToLarger = (): TranscriptionModelOption['id'] | undefined => {
+    const saved = settingsRef.current.transcriptionModel;
+    // Only a smaller model that actually downloaded moves: a saved
+    // choice whose files never downloaded keeps the re-ask guard —
+    // the chooser, with its notice — instead of silently switching
+    // to a model that has not downloaded either.
+    if (
+      saved !== 'smaller' ||
+      !(settingsRef.current.transcriptionModelsDownloaded ?? []).includes('smaller')
+    ) {
+      return saved;
+    }
+    void persistSettings((prev) =>
+      prev.transcriptionModel === 'smaller' ? { ...prev, transcriptionModel: 'larger' } : prev,
+    );
+    // Confirmed in this session, like a choice just made in the
+    // chooser: dictation goes straight to the microphone instead of
+    // re-asking for a model whose files have not downloaded yet.
+    transcriptionModelConfirmedRef.current = 'larger';
+    dictationModelMigratedRef.current = true;
+    return 'larger';
+  };
+
   const toggleDictationMicrophone = () => {
     // F9 does nothing when dictation is not active: no announcement,
     // no state change. The command's description promises this, and a
@@ -8165,17 +8122,17 @@ export default function App() {
     if (dictationMuted) {
       if (recorder.resume()) {
         setDictationMuted(false);
-        setStatusMessage('Microphone on.');
+        announceStatus('Microphone on.');
       } else {
-        setStatusMessage('The microphone could not be turned back on.');
+        announceStatus('The microphone could not be turned back on.');
       }
       return;
     }
     if (recorder.pause()) {
       setDictationMuted(true);
-      setStatusMessage('Microphone off.');
+      announceStatus('Microphone off.');
     } else {
-      setStatusMessage('The microphone could not be turned off.');
+      announceStatus('The microphone could not be turned off.');
     }
   };
 
@@ -8184,26 +8141,31 @@ export default function App() {
       dictationRecorderRef.current?.stop();
       setDictationActive(false);
       setDictationMuted(false);
-      setStatusMessage('Stopping dictation.');
+      announceStatus('Stopping dictation.');
       return;
     }
     if (!currentNote || mode !== 'edit') {
-      setStatusMessage('Open a note in edit mode to dictate.');
+      announceStatus('Open a note in edit mode to dictate.');
       return;
     }
     if (currentNoteProtected || currentNoteEditLocked) {
-      setStatusMessage('This note cannot be edited, so dictation is unavailable here.');
+      announceStatus('This note cannot be edited, so dictation is unavailable here.');
       return;
     }
-    if (!settings.transcriptionModel) {
+    // A saved smaller model moves to the larger one (see
+    // migrateSmallerModelToLarger): the model id below is the
+    // effective one for every check that follows, not the stale
+    // settings value — the save lands asynchronously.
+    const modelId = migrateSmallerModelToLarger();
+    if (!modelId) {
       dictationStartPendingRef.current = true;
       setTranscriptionModelChoiceNotice(null);
       setTranscriptionModelChoiceOpen(true);
       return;
     }
     if (
-      !hasDownloadedTranscriptionModel(settings.transcriptionModel) &&
-      transcriptionModelConfirmedRef.current !== settings.transcriptionModel
+      !hasDownloadedTranscriptionModel(modelId) &&
+      transcriptionModelConfirmedRef.current !== modelId
     ) {
       // The choice was saved — on an earlier run, or in Settings —
       // but its files never downloaded, so dictating now would record
@@ -8220,7 +8182,7 @@ export default function App() {
       setTranscriptionModelChoiceOpen(true);
       return;
     }
-    void chooseMicrophoneForDictation(settings.transcriptionModel);
+    void chooseMicrophoneForDictation(modelId);
   };
 
   const chooseTranscriptionModel = async (optionId: TranscriptionModelOption['id']) => {
@@ -8261,7 +8223,7 @@ export default function App() {
   const discardDictationTranscription = () => {
     dictationFailedRecordingRef.current = null;
     setDictationTranscribeFailed(null);
-    setStatusMessage('Recording discarded.');
+    announceStatus('Recording discarded.');
   };
 
   const saveAudioNote = async (recording: FinishedRecording, notebookPath: string) => {
@@ -11381,7 +11343,7 @@ export default function App() {
           }}
           onCancel={() => {
             setDictationMicBlockedModel(null);
-            setStatusMessage('Dictation is off. The microphone is blocked.');
+            announceStatus('Dictation is off. The microphone is blocked.');
           }}
         />
       ) : null}
@@ -11406,7 +11368,7 @@ export default function App() {
             dictationMicrophonePendingRef.current = null;
             setMicrophoneChoiceOpen(false);
             setMicrophoneChoiceDevices([]);
-            setStatusMessage('Dictation is off.');
+            announceStatus('Dictation is off.');
           }}
         />
       ) : null}

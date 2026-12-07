@@ -221,19 +221,6 @@ export const TRANSCRIPTION_MODELS: TranscriptionModelOption[] = [
 /** The dialog preselects the larger model (see TRANSCRIPTION_MODELS). */
 export const DEFAULT_TRANSCRIPTION_MODEL_ID: TranscriptionModelOption['id'] = 'larger';
 
-/**
- * How often live dictation transcribes while the user is still
- * speaking, in milliseconds. Whisper is not a streaming engine:
- * it transcribes finished audio, so the recorder hands over a
- * chunk of audio this often and each chunk's words are inserted as
- * they are transcribed. Ten seconds balances latency against
- * accuracy: shorter chunks give the model too little context and
- * misdetect the language more often, while longer chunks make the
- * user wait longer to see their words. True word-by-word live
- * transcription is not possible with this offline engine.
- */
-export const DICTATION_LIVE_CHUNK_MS = 10_000;
-
 export type TranscriptionStatus =
   | 'idle'
   | 'downloading'

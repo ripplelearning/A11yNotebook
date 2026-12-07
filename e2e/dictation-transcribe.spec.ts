@@ -88,6 +88,43 @@ test('the model chooser preselects the larger model', async () => {
   }
 });
 
+test('announces dictation start, microphone off and on, and stop', async () => {
+  // 1.9.34 retest: dictation no longer announced 'dictation started'
+  // or 'dictation stopped' on Ctrl+Alt+D, nor 'microphone on' or
+  // 'microphone off' on F9. The start, stop, and microphone messages
+  // go through the shared announcer now, so each one lands in the
+  // status bar's live region in turn. Stopping starts a real model
+  // download in this build — the stop-time announcement here is the
+  // download line, which is what the stop produces while the model
+  // is not downloaded yet — so the test asserts it and closes: the
+  // transcribed result on stop is covered by unit tests with a
+  // mocked transcriber, not by a 500 MB download here.
+  const paths = seed();
+  const { app, page } = await launchApp(paths.userDataDir, [
+    '--use-fake-ui-for-media-stream',
+    '--use-fake-device-for-media-stream',
+  ]);
+  try {
+    await waitForApp(page);
+    await dismissTutorial(page);
+    await openNoteInEditMode(page);
+    await pressShortcut(page, 'Control+Alt+D');
+    await chooseModel(page);
+    await chooseMicrophoneIfAsked(page);
+    await expect(statusLine(page)).toContainText('Dictating.');
+
+    await pressShortcut(page, 'F9');
+    await expect(statusLine(page)).toContainText('Microphone off.');
+    await pressShortcut(page, 'F9');
+    await expect(statusLine(page)).toContainText('Microphone on.');
+
+    await pressShortcut(page, 'Control+Alt+D');
+    await expect(statusLine(page)).toContainText('Downloading the transcription model.');
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
 test('a saved model choice that never downloaded asks again after a relaunch', async () => {
   const paths = seed();
   const fakeMedia = [

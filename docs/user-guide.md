@@ -1379,12 +1379,14 @@ in the attachment preview, where you can play it back.
 **Dictate into a note.** With a note open in edit mode, press
 **Ctrl+Alt+D** (Edit menu, then **Dictate**, or the Dictate button among
 the editor command buttons) to start, and the same shortcut again to
-stop. While you speak, the words are transcribed in chunks about every
-ten seconds and appear in the note where the cursor is, so you can see
-them as you go — you do not have to stop to see anything. Dictation is
-not word-by-word live: each chunk is transcribed once it is recorded,
-so there is a short delay. If part of a dictation could not be
-transcribed, the status says so when you stop.
+stop. The recorded part is transcribed and the text goes in where the
+cursor is. Dictation works in chunks — speak, stop, and the text appears
+— rather than word-by-word as you speak. The status announces each step:
+when dictation starts, when the microphone is turned off or on with F9,
+and when the words are inserted. If a saved Smaller model is still
+chosen, the first dictation moves it to the Larger model and says so
+when the words are inserted, because the Smaller model misses most
+words.
 
 **Choose a transcription model.** The first time you dictate or
 transcribe, a dialog asks which model to download: the **Smaller model**
