@@ -5,6 +5,8 @@ import {
   fileUrlToPath,
   parseDropFilesPayload,
   parseFilenamesPlist,
+  parseOsClipboardFormatName,
+  parsePlainTextPaths,
   parseUriList,
 } from '../shared/system-clipboard';
 
@@ -85,8 +87,60 @@ describe('parseDropFilesPayload', () => {
     expect(parseDropFilesPayload(bare)).toEqual(['C:\\Study\\Report.txt', 'C:\\Study\\Notes.docx']);
   });
 
+  it('reads a single FileNameW path: the bare UTF-16LE list a real Explorer copy writes', () => {
+    const bare = Buffer.from('C:\\Users\\Tristen\\Report.txt\0', 'utf16le');
+    expect(parseDropFilesPayload(bare)).toEqual(['C:\\Users\\Tristen\\Report.txt']);
+  });
+
   it('returns no paths for an empty buffer', () => {
     expect(parseDropFilesPayload(Buffer.alloc(0))).toEqual([]);
+  });
+});
+
+describe('parseOsClipboardFormatName', () => {
+  it('extracts the raw platform format name from the osclipboard MIME', () => {
+    expect(parseOsClipboardFormatName('electron application/osclipboard;format="FileNameW"')).toBe('FileNameW');
+    expect(parseOsClipboardFormatName('electron application/osclipboard;format="Shell IDList Array"')).toBe(
+      'Shell IDList Array',
+    );
+    expect(parseOsClipboardFormatName('electron application/osclipboard;format="Preferred DropEffect"')).toBe(
+      'Preferred DropEffect',
+    );
+  });
+
+  it('returns null for plain MIME types and malformed osclipboard MIMEs', () => {
+    expect(parseOsClipboardFormatName('FileNameW')).toBeNull();
+    expect(parseOsClipboardFormatName('text/uri-list')).toBeNull();
+    expect(parseOsClipboardFormatName('electron application/osclipboard;format=""')).toBeNull();
+    expect(parseOsClipboardFormatName('electron application/osclipboard')).toBeNull();
+    expect(parseOsClipboardFormatName('')).toBeNull();
+  });
+});
+
+describe('parsePlainTextPaths', () => {
+  it('returns Windows drive paths, one per line', () => {
+    expect(parsePlainTextPaths('C:\\Study\\Report.txt\r\nC:\\Study\\Notes.docx\r\n')).toEqual([
+      'C:\\Study\\Report.txt',
+      'C:\\Study\\Notes.docx',
+    ]);
+  });
+
+  it('returns POSIX paths and converts file:// URLs back to paths', () => {
+    expect(parsePlainTextPaths('file:///home/tristen/Report%20one.txt\n/home/tristen/Notes.txt\n')).toEqual([
+      '/home/tristen/Report one.txt',
+      '/home/tristen/Notes.txt',
+    ]);
+  });
+
+  it('returns null when any non-empty line is not an absolute path or file URL', () => {
+    expect(parsePlainTextPaths('C:\\Study\\Report.txt\r\nSome note about it\r\n')).toBeNull();
+    expect(parsePlainTextPaths('Shopping list\n- milk\n')).toBeNull();
+    expect(parsePlainTextPaths('relative\\Report.txt\r\n')).toBeNull();
+  });
+
+  it('returns null for empty or blank text', () => {
+    expect(parsePlainTextPaths('')).toBeNull();
+    expect(parsePlainTextPaths('\r\n  \n')).toBeNull();
   });
 });
 

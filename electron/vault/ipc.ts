@@ -30,6 +30,8 @@ import {
   buildSystemClipboardPayload,
   parseDropFilesPayload,
   parseFilenamesPlist,
+  parseOsClipboardFormatName,
+  parsePlainTextPaths,
   parseUriList,
 } from '../../src/shared/system-clipboard';
 import { DEFAULT_REMINDER_DEFAULTS, validateReminderDefaults } from '../../src/shared/reminder-defaults';
@@ -3484,13 +3486,25 @@ export function setupVaultIpc(
   // delivers that event (1.9.34 retest), so the paste would otherwise
   // silently do nothing. No library access is needed: this reads the
   // OS clipboard, not the library, so it runs outside the serialized
-  // library operations. The file formats mirror the write side
-  // (src/shared/system-clipboard.ts): Windows reads FileNameW
-  // (CF_HDROP, real DROPFILES struct or the bare list), macOS the
-  // filenames pasteboard type, and every platform falls back to the
-  // text/uri-list form the async clipboard read surfaces for the same
-  // copy. Electron 44 only offers the async clipboard API, so the
-  // read goes through clipboard.read() item by item.
+  // library operations.
+  //
+  // A real Explorer copy is not the single-format clipboard the paste
+  // tests stage. It carries the file list several ways at once —
+  // CF_HDROP, FileNameW, Shell IDList Array, Preferred DropEffect,
+  // and the path as plain text — and the read must not depend on any
+  // one of them: the 1.9.35 read trusted only the text/uri-list
+  // normalization, and a real Explorer copy still pasted nothing
+  // (1.9.35 retest). So the paths are resolved in order — the raw
+  // FileNameW bytes, the macOS filenames plist, the text/uri-list —
+  // and when none of those yields a path, plain text that is entirely
+  // absolute paths of files that exist is treated as the file list.
+  // Electron 44 surfaces a raw platform format under `electron
+  // application/osclipboard;format="<name>"`, never under its bare
+  // name, so FileNameW is read under that MIME; the bare-name check
+  // the 1.9.35 read used can never match. One unreadable format
+  // never fails the whole read. Electron 44 only offers the async
+  // clipboard API, so the read goes through clipboard.read() item by
+  // item.
   ipcMain.handle(IPC_CHANNELS.vaultReadSystemClipboard, async (event) => {
     assertTrusted(event, isTrustedSender);
     const paths: string[] = [];
@@ -3499,19 +3513,44 @@ export function setupVaultIpc(
     let uriList = '';
     let html = '';
     let imagePng: string | undefined;
+    // A file format is listed on the clipboard: the copy holds files
+    // even when every file read below comes back empty. Only then may
+    // plain text be read as file paths — a text copy never lists one.
+    let sawFileFormat = false;
     for (const item of await clipboard.read()) {
       for (const type of item.types) {
-        const blob = await item.getType(type);
+        // A real Explorer copy carries shell formats the app never
+        // parses (Preferred DropEffect, Shell IDList Array); one
+        // unreadable format must not fail the whole read.
+        let blob: unknown;
+        try {
+          blob = await item.getType(type);
+        } catch {
+          continue;
+        }
         // getType can return a ClipboardBookmark for bookmark types;
         // the types read here are never bookmarks, so skip anything
         // that is not a Blob rather than assuming the shape.
         if (!blob || !(blob instanceof Blob)) continue;
         if (type === 'FileNameW') fileNameW = Buffer.from(await blob.arrayBuffer());
         else if (type === 'NSFilenamesPboardType') plist = await blob.text();
-        else if (type === 'text/uri-list') uriList = await blob.text();
-        else if (type === 'text/html') html = await blob.text();
+        else if (type === 'text/uri-list') {
+          uriList = await blob.text();
+          sawFileFormat = true;
+        } else if (type === 'text/html') html = await blob.text();
         else if (type === 'image/png' && !imagePng)
           imagePng = Buffer.from(await blob.arrayBuffer()).toString('base64');
+        else {
+          const rawName = parseOsClipboardFormatName(type);
+          if (rawName === 'FileNameW') {
+            // The raw FileNameW bytes (a bare UTF-16LE path list) are
+            // the copy itself, not Chromium's normalization of it.
+            sawFileFormat = true;
+            if (!fileNameW) fileNameW = Buffer.from(await blob.arrayBuffer());
+          } else if (rawName === 'FileName' || rawName === 'Shell IDList Array' || rawName === 'CF_HDROP') {
+            sawFileFormat = true;
+          }
+        }
       }
     }
     if (fileNameW?.length) paths.push(...parseDropFilesPayload(fileNameW));
@@ -3521,6 +3560,23 @@ export function setupVaultIpc(
     // A file-manager copy can surface its uri list as plain text too;
     // that is not pastable content, so it never reaches the text flow.
     if (text && uriList && text.trim() === uriList.trim()) text = '';
+    if (!paths.length && text && sawFileFormat) {
+      // Last resort: the clipboard claims to hold files but neither
+      // the uri list nor the raw FileNameW yielded paths, so the copy
+      // may surface as plain text only. Only text that is entirely
+      // absolute paths counts, and every one must exist as a file —
+      // genuine text never qualifies, so it still reaches the text
+      // flow below when the copy is not a file copy after all.
+      const candidates = parsePlainTextPaths(text);
+      if (candidates) {
+        const existing: string[] = [];
+        for (const candidate of candidates) {
+          const stat = await lstat(candidate).catch(() => null);
+          if (stat?.isFile()) existing.push(candidate);
+        }
+        if (existing.length === candidates.length) paths.push(...existing);
+      }
+    }
     return {
       paths,
       text,

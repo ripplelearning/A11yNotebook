@@ -3,6 +3,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import path from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { zip } from '../src/test/test-zip';
+import { buildSystemClipboardPayload, fileUrlForPath } from '../src/shared/system-clipboard';
 import {
   closeApp,
   copyFileToClipboard,
@@ -324,6 +325,104 @@ test('paste an Explorer-copied .docx file from grid focus', async () => {
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Typing Speeds.docx' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Typing Speeds.docx into Seeded.');
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+/**
+ * Stage a clipboard shaped like a real Explorer copy: the file list
+ * as text/uri-list when `includeUriList` is true, the plain path as
+ * text, the raw FileNameW bytes, and the shell formats Explorer
+ * writes alongside them. The earlier paste tests staged only a bare
+ * text/uri-list, so a real Explorer clipboard — whose uri-list
+ * normalization the read cannot rely on — never reached the handler
+ * in a test.
+ */
+async function writeExplorerStyleClipboard(
+  app: ElectronApplication,
+  filePath: string,
+  includeUriList: boolean,
+): Promise<void> {
+  const fileNameWBase64 = Buffer.from(`${filePath}\0`, 'utf16le').toString('base64');
+  // The uri list is the platform payload when it is one (Windows,
+  // Linux); on macOS the payload is a plist, so build the uri list
+  // from the path instead.
+  const payload = buildSystemClipboardPayload([filePath], process.platform);
+  const uriList = includeUriList
+    ? (payload?.format === 'text/uri-list' ? payload.data : `${fileUrlForPath(filePath)}\r\n`)
+    : null;
+  await app.evaluate(
+    ({ clipboard, ClipboardItem }, { file, fileNameW, uri }) => {
+      const bytes = Uint8Array.from(atob(fileNameW), (character) => character.charCodeAt(0));
+      const dropEffect = new Uint8Array([1, 0, 0, 0]);
+      const idList = new Uint8Array([0x14, 0, 0, 0, 1, 0, 0, 0]);
+      const types: Record<string, Blob> = {
+        'text/plain': new Blob([file], { type: 'text/plain' }),
+        'electron application/osclipboard;format="FileNameW"': new Blob([bytes]),
+        'electron application/osclipboard;format="Preferred DropEffect"': new Blob([dropEffect]),
+        'electron application/osclipboard;format="Shell IDList Array"': new Blob([idList]),
+      };
+      if (uri) types['text/uri-list'] = new Blob([uri], { type: 'text/uri-list' });
+      return clipboard.write([new ClipboardItem(types)]);
+    },
+    { file: filePath, fileNameW: fileNameWBase64, uri: uriList },
+  );
+}
+
+test('paste an Explorer-copied .txt file from grid focus with a multi-format clipboard', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Report.txt');
+    writeFileSync(fixturePath, 'Quarterly report contents.\n', 'utf8');
+    await openNotebook(page, 'Seeded');
+    // A real Explorer copy carries shell formats alongside the uri
+    // list; the read must survive them and still find the file.
+    await writeExplorerStyleClipboard(app, fixturePath, true);
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+test('paste an Explorer-copied .txt file from grid focus when the uri-list is missing', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Report.txt');
+    writeFileSync(fixturePath, 'Quarterly report contents.\n', 'utf8');
+    await openNotebook(page, 'Seeded');
+    // 1.9.35 retest regression: a real Explorer copy still pasted
+    // nothing. The read trusted only the text/uri-list normalization;
+    // when that yields nothing for a real Explorer copy, the raw
+    // FileNameW bytes are the file list.
+    await writeExplorerStyleClipboard(app, fixturePath, false);
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
     expect(launched.pageErrors).toEqual([]);
   } finally {
     if (launched) await closeApp(launched.app, launched.paths);
