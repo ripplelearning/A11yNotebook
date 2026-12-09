@@ -608,6 +608,28 @@ elsewhere rewrites the link in its source note, leaving fenced code
 blocks and other links untouched. A link that was already changed says
 so instead of writing a note that is identical.
 
+### Favorites
+
+Favorites are quick links to the items you open most: notebooks,
+sub-sections, notes, files, templates, links, spreadsheets, captured
+webpages, and cognitive tools such as Grid sheets and flashcard decks.
+Add the selected item with **Add to Favorites** from its context menu,
+from the command palette, or with Ctrl+Alt+F. More than ten favorites
+are allowed. Open the Favorites view with Ctrl+8 (or from the View
+menu, or from the Favorites section in Contents): activating a favorite
+opens its item, and opening a template favorite creates a new note from
+that template instead of editing the template. **Manage Favorites**
+opens a dialog where you can rename a favorite, give it a note, move
+it up or down, open it, or remove it (removal asks first). Changes in
+that dialog apply only when you choose Apply; Cancel discards them.
+Each favorite can also take a shortcut slot, Alt+0 through Alt+9,
+picked from a list in the dialog — pressing the slot opens that
+favorite. A slot claimed by another favorite moves to the one you just
+assigned. If a favorite's target is deleted, the favorite disappears
+from the list on its own. Favorites are stored as readable JSON in
+`.a11ynotebook/favorites.json`, so they travel with the library when it
+syncs.
+
 ### Keyboard shortcuts
 
 <!-- guide-shortcuts: generated from the command registry when the guide opens; do not hand-edit this section. -->

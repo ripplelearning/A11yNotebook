@@ -9,6 +9,7 @@ import type {
   RecentLibrary,
   VaultBookmark,
   VaultCaptureResult,
+  VaultFavorite,
   VaultInfo,
   VaultLinkIndex,
   VaultTask,
@@ -333,6 +334,15 @@ export interface VaultBridge {
     context?: string,
   ): Promise<VaultBookmark[]>;
   removeBookmark(id: string): Promise<VaultBookmark[]>;
+  getFavorites(): Promise<VaultFavorite[]>;
+  toggleFavorite(path: string): Promise<VaultFavorite[]>;
+  addFavorite(path: string, name?: string, note?: string, assetType?: string): Promise<VaultFavorite[]>;
+  removeFavorite(id: string): Promise<VaultFavorite[]>;
+  updateFavorite(
+    id: string,
+    patch: { name?: string; note?: string; shortcut?: string },
+  ): Promise<VaultFavorite[]>;
+  saveFavorites(favorites: VaultFavorite[]): Promise<VaultFavorite[]>;
   lookupThesaurus(word: string): Promise<import('./thesaurus').ThesaurusGroup[]>;
   fetchDictionaryDefinitions?(word: string): Promise<import('./thesaurus').DictionaryMeaning[]>;
   getBibliography(notebookPath: string): Promise<import('./citations').BibliographyEntry[]>;

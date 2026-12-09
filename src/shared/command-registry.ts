@@ -69,6 +69,9 @@ export type CommandId =
   | 'create-reminder'
   | 'show-calendar'
   | 'show-assets'
+  | 'show-favorites'
+  | 'add-to-favorites'
+  | 'context-favorite'
   | 'format-bold'
   | 'format-italic'
   | 'format-heading1'
@@ -414,6 +417,12 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['tree-note'],
   },
   {
+    id: 'context-favorite',
+    label: 'Add selected item to Favorites',
+    description: 'Add the selected item to Favorites.',
+    contexts: ['tree-note', 'tree-folder', 'attachment', 'link', 'search-result'],
+  },
+  {
     id: 'context-new-note',
     label: 'New note in this notebook',
     description: 'Create a note in this notebook.',
@@ -683,6 +692,13 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['general'],
   },
   {
+    id: 'show-favorites',
+    label: 'Favorites view',
+    description: 'Show the Favorites list.',
+    shortcut: 'Ctrl+8',
+    contexts: ['general'],
+  },
+  {
     id: 'format-bold',
     label: 'Bold',
     description: 'Format the editor selection as bold.',
@@ -858,6 +874,13 @@ export const COMMANDS: CommandDefinition[] = [
     label: 'Toggle note bookmark',
     description: 'Add or remove a bookmark for the active note.',
     shortcut: 'Ctrl+D',
+  },
+  {
+    id: 'add-to-favorites',
+    label: 'Add to Favorites',
+    description: 'Add the selected item to Favorites.',
+    shortcut: 'Ctrl+Alt+F',
+    contexts: ['general'],
   },
   {
     id: 'bookmark-heading-at-cursor',

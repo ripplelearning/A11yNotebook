@@ -25,6 +25,7 @@ const EXTENDABLE_STORE_LABELS: Record<string, string> = {
   'template-links': 'Template links',
   'file-metadata': 'File tags and metadata',
   'spreadsheet-headers': 'Spreadsheet headers',
+  favorites: 'Favorites',
 };
 import { playReminderSound, stopReminderSound } from '../reminders/reminderSound';
 import { useShortcutCapture } from './useShortcutCapture';

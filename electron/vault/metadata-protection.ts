@@ -36,6 +36,7 @@ export const PROTECTED_LEGACY_FILENAMES: Partial<Record<ProtectedStoreName, stri
   'file-metadata': 'file-metadata.json',
   'spreadsheet-headers': 'spreadsheet-headers.json',
   'flashcard-schedules': 'flashcards.json',
+  favorites: 'favorites.json',
   reminders: 'reminders.json',
   settings: 'settings.json',
   'search-index': 'search-index.json',
