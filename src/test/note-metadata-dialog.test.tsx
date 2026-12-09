@@ -240,6 +240,61 @@ describe('note metadata dialog for files without front matter', () => {
     expect(onApplyRecord.mock.calls[0][1]).toEqual([]);
   });
 
+  it('remove-all also hides the tags the file itself carries (1.9.36 retest steps)', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Page.webpage.html"
+        title="Tags and metadata — Page.webpage.html"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: {}, removedTags: [] })}
+        fileTags={['authortag', 'othertag']}
+        libraryTags={['research', 'authortag', 'othertag']}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    // Her exact steps: Remove all tags, then Add tag, then Apply.
+    // "Remove all tags" used to drop only the sidecar tags row, so
+    // the author tags were never recorded removed and came straight
+    // back in the Tags list.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove all tags' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Removed all tags. Hidden 2 tags from the file.');
+    expect(screen.getByText(/Removed from the file: #authortag, #othertag./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove tag authortag' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'fresh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('fresh');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    expect(onApplyRecord).toHaveBeenCalledTimes(1);
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['fresh']);
+    expect(onApplyRecord.mock.calls[0][1]).toEqual(['authortag', 'othertag']);
+  });
+
+  it('re-adding a removed file tag by name after remove-all shows it again', () => {
+    const onApplyRecord = vi.fn();
+    render(
+      <NoteMetadataDialog
+        noteTitle="Page.webpage.html"
+        title="Tags and metadata — Page.webpage.html"
+        initialEntries={fileMetadataToEntries({ tags: ['research'], fields: {}, removedTags: [] })}
+        fileTags={['authortag', 'othertag']}
+        libraryTags={['authortag', 'othertag']}
+        onApplyRecord={onApplyRecord}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove all tags' }));
+    expect(screen.getByText(/Removed from the file: #authortag, #othertag./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'authortag' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByLabelText('Tag 1')).toHaveValue('authortag');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply metadata' }));
+    const applied = onApplyRecord.mock.calls[0][0] as Array<{ key: string; kind: string; items?: string[] }>;
+    expect(applied.find((row) => row.key === 'tags')?.items).toEqual(['authortag']);
+    expect(onApplyRecord.mock.calls[0][1]).toEqual(['othertag']);
+  });
+
   it('hides the file-tags group when the file carries no tags', () => {
     render(
       <NoteMetadataDialog

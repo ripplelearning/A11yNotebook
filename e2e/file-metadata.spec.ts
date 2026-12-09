@@ -35,6 +35,13 @@ import {
  * never appeared in the dialog at all. The remove-all test below
  * covers both: sidecar tags and author tags removed in the dialog,
  * the Tags list empty afterwards, and still empty after a relaunch.
+ *
+ * 1.9.36 retest: remove-all STILL did not stick — the 1.9.36 test
+ * above used the per-tag remove buttons, which do record the author
+ * tags, while "Remove all tags" only dropped the sidecar tags row
+ * and never recorded the author tags at all. The 1.9.37 test below
+ * uses her exact steps instead: "Remove all tags", then Add tag,
+ * then Apply, then the Tags list, including after a relaunch.
  */
 
 async function launchMetadataApp(): Promise<{ app: ElectronApplication; page: Page; paths: SeedPaths }> {
@@ -311,6 +318,68 @@ test('removing all tags from a captured web page clears the Tags list across a r
     await expect(dialog.getByText('Removed from the file: #authorone, #authortwo.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.locator('section[aria-label="Tags"]')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app2 ?? app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('remove-all plus Add tag keeps author tags out of the Tags list across a relaunch', async () => {
+  const launched = await launchRemoveAllApp();
+  const { app, paths } = launched;
+  let { page } = launched;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let app2: ElectronApplication | null = null;
+  try {
+    const tagsSection = page.locator('section[aria-label="Tags"]');
+    await expect(tagsSection.getByRole('button', { name: '#research' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#authorone' })).toBeVisible();
+    await expect(tagsSection.getByRole('button', { name: '#authortwo' })).toBeVisible();
+    // Her exact steps: "Remove all tags", then Add tag, then Apply.
+    // Remove-all must record the author tags as removed too, not
+    // only drop the sidecar tags row.
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    let dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('research');
+    await dialog.getByRole('button', { name: 'Remove all tags' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed all tags. Hidden 2 tags from the file.');
+    await expect(dialog.getByText('Removed from the file: #authorone, #authortwo.')).toBeVisible();
+    await dialog.getByLabel('New tag').fill('fresh');
+    await dialog.getByRole('button', { name: 'Add tag' }).click();
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fresh');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('File metadata updated.');
+    // The Tags list shows only the tag added after remove-all.
+    await expect(tagsSection.getByRole('button', { name: '#fresh' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#research' })).toHaveCount(0);
+    await expect(tagsSection.getByRole('button', { name: '#authorone' })).toHaveCount(0);
+    await expect(tagsSection.getByRole('button', { name: '#authortwo' })).toHaveCount(0);
+    // The removal is stored: the record keeps the hidden author
+    // tags so they stay hidden, beside the tag added afterwards.
+    const saved = JSON.parse(
+      readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'), 'utf8'),
+    ) as Record<string, { tags: string[]; removedTags: string[] }>;
+    expect(saved['Seeded/Page.webpage.html'].tags).toEqual(['fresh']);
+    expect(saved['Seeded/Page.webpage.html'].removedTags).toEqual(['authorone', 'authortwo']);
+    // Relaunch: the Tags list still shows only the added tag, and
+    // reopening the dialog shows the removal rather than the tags.
+    await app.close();
+    ({ app: app2, page: page } = await relaunchMetadataApp(paths));
+    const relaunchedTags = page.locator('section[aria-label="Tags"]');
+    await expect(relaunchedTags.getByRole('button', { name: '#fresh' })).toBeVisible({ timeout: 30000 });
+    await expect(relaunchedTags.getByRole('button', { name: '#authorone' })).toHaveCount(0);
+    await expect(relaunchedTags.getByRole('button', { name: '#authortwo' })).toHaveCount(0);
+    await openFileMetadata(page, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    dialog = page.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await expect(dialog.getByLabel('Tag 1')).toHaveValue('fresh');
+    await expect(dialog.getByText('Removed from the file: #authorone, #authortwo.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(relaunchedTags.getByRole('button', { name: '#fresh' })).toBeVisible();
     expect(pageErrors).toEqual([]);
   } finally {
     try {
