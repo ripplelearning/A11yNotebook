@@ -122,7 +122,7 @@ function newAssociatedTask() {
 
 describe('contextual shell document workflows', () => {
   it.each([
-    ['0', 'Contents in Study', 'search'],
+    ['0', 'Contents in Study', 'contents-heading'],
     ['1', 'Study', 'search'],
     ['2', 'Notebooks in Study', 'search'],
     ['3', 'Notes and Files in Study', 'search'],
@@ -134,8 +134,13 @@ describe('contextual shell document workflows', () => {
     // commit as the focus move and was announced stale. The repeat
     // press itself steals nothing.
     ['5', 'Calendar in Study', 'calendar-heading'],
-    ['6', 'Reminders in Study', 'search'],
-    ['7', 'Cognitive Tools in Study', 'search'],
+    // Ctrl+6 (Reminders), Ctrl+7 (Cognitive Tools), and Ctrl+0
+    // (Contents) land focus on each view's own heading the same way
+    // (1.9.37, Area B): the headings mount with their views, so
+    // their names are never the previous view's. Before the fix the
+    // table expected 'search' here — focus never moved at all.
+    ['6', 'Reminders in Study', 'reminders-heading'],
+    ['7', 'Cognitive Tools in Study', 'assets-heading'],
   ])(
     'labels the exact %s destination after render and repeated navigation without stealing focus',
     async (key, heading, focusTarget) => {
@@ -157,7 +162,7 @@ describe('contextual shell document workflows', () => {
       expect(screen.getByRole('tabpanel')).toBe(panel);
       if (focusTarget === 'panel') {
         expect(panel).toHaveFocus();
-      } else if (focusTarget === 'calendar-heading') {
+      } else if (focusTarget.endsWith('-heading')) {
         expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
       } else {
         expect(search).toHaveFocus();

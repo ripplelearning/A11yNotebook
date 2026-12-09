@@ -99,11 +99,23 @@ test('Ctrl+5 from the Notes and Files grid announces Calendar, not the grid', as
     await expect(page.getByRole('heading', { name: 'Calendar in library' })).toBeFocused();
     await expect(page.getByRole('tabpanel', { name: 'Calendar in library' })).not.toBeFocused();
 
-    // The same view switch works for Reminders and Cognitive Tools.
+    // The same view switch works for Reminders, Cognitive Tools, and
+    // Contents: focus lands on each view's own heading, never on the
+    // tab panel, and the status line settles on the view's name.
+    // In 1.9.36 Ctrl+6/7/0 never moved focus at all, so NVDA
+    // announced nothing about the new view.
     await pressShortcut(page, 'Control+6');
     await expect(statusLine(page)).toHaveText('Reminders', { timeout: 30000 });
+    await expect(page.getByRole('heading', { name: 'Reminders in library' })).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Reminders in library' })).not.toBeFocused();
     await pressShortcut(page, 'Control+7');
     await expect(statusLine(page)).toHaveText('Cognitive Tools', { timeout: 30000 });
+    await expect(page.getByRole('heading', { name: 'Cognitive Tools in library' })).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Cognitive Tools in library' })).not.toBeFocused();
+    await pressShortcut(page, 'Control+0');
+    await expect(statusLine(page)).toHaveText('Contents', { timeout: 30000 });
+    await expect(page.getByRole('heading', { name: 'Contents in library' })).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Contents in library' })).not.toBeFocused();
 
     expect(pageErrors).toEqual([]);
   } finally {

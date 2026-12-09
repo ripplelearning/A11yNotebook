@@ -1857,21 +1857,45 @@ export default function App() {
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const tabPanelRef = useRef<HTMLElement>(null);
-  // The Calendar view's own heading, focused when the Calendar opens
-  // from the keyboard (Ctrl+5): the heading mounts with the view, so
-  // the name the screen reader announces for it is the Calendar's,
-  // never the previous view's. Focusing the tab panel instead kept
-  // announcing "Notes and Files in [notebook]": the panel is one
-  // persistent element whose aria-label changes in the same commit as
-  // the focus move, and the screen reader can announce the pre-change
-  // name. The live region already said "Calendar" — the focus
+  // The views' own headings, focused when a view opens from the
+  // keyboard (Ctrl+5 Calendar, Ctrl+6 Reminders, Ctrl+7 Cognitive
+  // Tools, Ctrl+0 Contents): a heading mounts with its view, so the
+  // name the screen reader announces for it is that view's, never the
+  // previous view's. Focusing the tab panel instead kept announcing
+  // "Notes and Files in [notebook]": the panel is one persistent
+  // element whose aria-label changes in the same commit as the focus
+  // move, and the screen reader can announce the pre-change name.
+  // The live region already said the new view's name — the focus
   // announcement was the wrong one, which is why PR #314's
   // announcement re-timing and PR #322's announcer guard changed
-  // nothing in Tristen's retest. Set alongside the queued
-  // announcement in the show-calendar command; consumed by the
-  // effect below once the view has rendered.
+  // nothing in Tristen's retest. The heading-focus request is set
+  // alongside the queued announcement in the show-* commands and
+  // consumed by the effect below once the view has rendered. The
+  // Calendar got this first (1.9.36, PR #325); Ctrl+6/7/0 shared the
+  // same collision through navigateScreen and never moved focus at
+  // all, so 1.9.37 (Area B) generalises the same pattern to all
+  // four views instead of special-casing another one.
   const calendarHeadingRef = useRef<HTMLHeadingElement>(null);
-  const pendingCalendarHeadingFocusRef = useRef(false);
+  const remindersHeadingRef = useRef<HTMLHeadingElement>(null);
+  const assetsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const contentsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pendingViewHeadingFocusRef = useRef<string | null>(null);
+
+  /** The heading ref for a view opened with heading focus, or null for views without one. */
+  const viewHeadingRef = useCallback((tab: string): RefObject<HTMLHeadingElement> | null => {
+    switch (tab) {
+      case 'calendar':
+        return calendarHeadingRef;
+      case 'reminders':
+        return remindersHeadingRef;
+      case 'assets':
+        return assetsHeadingRef;
+      case 'contents':
+        return contentsHeadingRef;
+      default:
+        return null;
+    }
+  }, []);
   const rightPaneRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLElement>(null);
   const tabs = [
@@ -2670,23 +2694,24 @@ export default function App() {
     }
   }, [pendingFocus, focusNow, announceStatus]);
 
-  // A requested Calendar-heading focus lands once the Calendar view
-  // has rendered: the heading mounts with the view, so focusing it
-  // announces "Calendar in [library]" instead of the tab panel's
-  // pre-change name (see calendarHeadingRef). When the heading is
-  // absent — no library, or a switch in flight — the panel takes
-  // focus, as before. The queued announcement fires once focus has
-  // landed, so the live-region update never collides with the focus
-  // change it follows (see pendingAnnouncementRef). A request for a
-  // view that is no longer selected drops its announcement too: a
-  // superseded "Calendar" must not overwrite the newer view's name.
+  // A requested view-heading focus lands once the view has rendered:
+  // the heading mounts with the view, so focusing it announces the
+  // view's own name instead of the tab panel's pre-change name (see
+  // viewHeadingRef). When the heading is absent — no library, or a
+  // switch in flight — the panel takes focus, as before. The queued
+  // announcement fires once focus has landed, so the live-region
+  // update never collides with the focus change it follows (see
+  // pendingAnnouncementRef). A request for a view that is no longer
+  // selected drops its announcement too: a superseded announcement
+  // must not overwrite the newer view's name.
   useEffect(() => {
-    if (!pendingCalendarHeadingFocusRef.current) return;
-    pendingCalendarHeadingFocusRef.current = false;
+    const requestedTab = pendingViewHeadingFocusRef.current;
+    if (!requestedTab) return;
+    pendingViewHeadingFocusRef.current = null;
     const announcement = pendingAnnouncementRef.current;
     pendingAnnouncementRef.current = null;
-    if (selectedTab !== 'calendar') return;
-    const heading = calendarHeadingRef.current;
+    if (selectedTab !== requestedTab) return;
+    const heading = viewHeadingRef(requestedTab)?.current ?? null;
     if (heading) {
       heading.focus();
       setActiveRegion('main');
@@ -2694,7 +2719,7 @@ export default function App() {
       focusNow('main');
     }
     if (announcement) announceStatus(announcement);
-  }, [selectedTab, focusNow, announceStatus]);
+  }, [selectedTab, focusNow, announceStatus, viewHeadingRef]);
 
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
@@ -7424,6 +7449,31 @@ export default function App() {
     if (labels[screen]) announceStatus(labels[screen]);
   };
 
+  // Open a view from the keyboard (Ctrl+5/6/7/0) and land focus on
+  // the view's own heading, announcing the destination once focus has
+  // landed — the same pattern for all four views (see the heading
+  // refs above). Announce the destination after the focus move, not
+  // in the same tick as it: a live-region update colliding with a
+  // focus change is announced only sometimes (see
+  // status-announcer.ts), and Tristen's 1.9.34 retest heard the
+  // previous view's name instead of the Calendar. The focus effect
+  // fires the queued announcement once focus has landed. When focus
+  // is already where it would land — the panel, or the view's heading
+  // from an earlier press — there is no move to wait for, so announce
+  // at once, as before. (The heading case matters on a re-press:
+  // selectedTab is already the view's, so no render runs and the
+  // focus effect would never fire the queued announcement.)
+  const openViewWithHeadingFocus = (tab: string, label: string) => {
+    setSelectedTab(tab);
+    const heading = viewHeadingRef(tab)?.current ?? null;
+    if (document.activeElement === tabPanelRef.current || document.activeElement === heading)
+      announceStatus(label);
+    else {
+      pendingAnnouncementRef.current = label;
+      pendingViewHeadingFocusRef.current = tab;
+    }
+  };
+
   const refreshRecentLibraries = () => {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge?.getRecentLibraries) return;
@@ -8454,11 +8504,11 @@ export default function App() {
     announceStatus.cancel();
     // A queued post-focus announcement belongs to the command that
     // queued it: a superseding command must not fire a stale one. The
-    // Calendar-heading focus request goes with it: a superseding
-    // command must not yank focus into the Calendar heading after the
+    // view-heading focus request goes with it: a superseding
+    // command must not yank focus into another view's heading after the
     // user has moved on.
     pendingAnnouncementRef.current = null;
-    pendingCalendarHeadingFocusRef.current = false;
+    pendingViewHeadingFocusRef.current = null;
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
@@ -8724,7 +8774,7 @@ export default function App() {
     }
     if (commandId === 'show-reminders') {
       setReminderTabOpen(true);
-      navigateScreen('reminders');
+      openViewWithHeadingFocus('reminders', 'Reminders');
       return;
     }
     if (commandId === 'show-calendar') {
@@ -8734,38 +8784,12 @@ export default function App() {
         return;
       }
       setCalendarTabOpen(true);
-      setSelectedTab('calendar');
-      // Announce the destination after the focus move, not in the same
-      // tick as it: a live-region update colliding with a focus change is
-      // announced only sometimes (see status-announcer.ts), and Tristen's
-      // 1.9.34 retest heard the previous view's name instead of the
-      // Calendar. The focus effect fires the queued announcement once
-      // focus has landed. Focus lands on the Calendar view's own
-      // heading, not the tab panel: the panel is one persistent element
-      // whose aria-label changes in the same commit as the focus move,
-      // and the screen reader announced its pre-change name ("Notes and
-      // Files in [notebook]") — the focus announcement, not the live
-      // region, which is why re-timing the announcement alone (PR #314)
-      // changed nothing in her 1.9.35 retest. When focus is already
-      // where it would land — the panel, or the Calendar heading from
-      // an earlier Ctrl+5 — there is no move to wait for, so announce
-      // at once, as before. (The heading case matters on a re-press:
-      // selectedTab is already 'calendar', so no render runs and the
-      // focus effect would never fire the queued announcement.)
-      if (
-        document.activeElement === tabPanelRef.current ||
-        document.activeElement === calendarHeadingRef.current
-      )
-        announceStatus('Calendar');
-      else {
-        pendingAnnouncementRef.current = 'Calendar';
-        pendingCalendarHeadingFocusRef.current = true;
-      }
+      openViewWithHeadingFocus('calendar', 'Calendar');
       return;
     }
     if (commandId === 'show-assets') {
       setAssetTabOpen(true);
-      navigateScreen('assets');
+      openViewWithHeadingFocus('assets', 'Cognitive Tools');
       return;
     }
     if (commandId === 'save-as-template') {
@@ -9123,7 +9147,7 @@ export default function App() {
       newContextual: createContextual,
       navigateBack: goBackInHistory,
       navigateForward: goForwardInHistory,
-      showContents: () => navigateScreen('contents'),
+      showContents: () => openViewWithHeadingFocus('contents', 'Contents'),
       showLibraries: () => navigateScreen('libraries'),
       showNotebooks: () => navigateScreen('notebooks'),
       showNotesFiles: () => navigateScreen('notes-files'),
@@ -10172,6 +10196,7 @@ export default function App() {
                 {vault ? (
                   <AssetsWorkspace
                     title={viewTitles.assets}
+                    headingRef={assetsHeadingRef}
                     paths={allEntries
                       .filter((entry) => entry.kind !== 'notebook' && isManagedEntry(entry))
                       .map((entry) => entry.path)}
@@ -10185,14 +10210,21 @@ export default function App() {
                   />
                 ) : (
                   <section>
-                    <h2>{viewTitles.assets}</h2>
+                    <h2 ref={assetsHeadingRef} tabIndex={-1}>
+                      {viewTitles.assets}
+                    </h2>
                     <p>Open a library before creating cognitive tools.</p>
                   </section>
                 )}
               </div>
             ) : null}
             {securityLocked || selectedTab === 'assets' ? null : selectedTab === 'contents' ? (
-              <ContentsScreen vault={vault} entries={displayEntries} onNavigate={navigateScreen} />
+              <ContentsScreen
+                vault={vault}
+                entries={displayEntries}
+                onNavigate={navigateScreen}
+                headingRef={contentsHeadingRef}
+              />
             ) : selectedTab === 'libraries' ? (
               <LibrariesScreen
                 showCommandButtons={showCommandButtons}
@@ -10287,6 +10319,7 @@ export default function App() {
             ) : selectedTab === 'reminders' ? (
               <RemindersView
                 title={viewTitles.reminders}
+                headingRef={remindersHeadingRef}
                 reminders={reminderState.reminders}
                 notePaths={reminderNotePaths}
                 filePaths={filePaths}
