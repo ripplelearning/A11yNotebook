@@ -837,7 +837,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
       (protectedMetadata?.protects(
         name === 'bookmarks.json'
           ? 'bookmarks'
-          : name === 'bibliography.json'
+          : name === 'favorites.json'
+            ? 'favorites'
+            : name === 'bibliography.json'
             ? 'bibliography'
             : name === 'task-links.json'
               ? 'task-links'
@@ -853,7 +855,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
       return protectedMetadata!.read(
         name === 'bookmarks.json'
           ? 'bookmarks'
-          : name === 'bibliography.json'
+          : name === 'favorites.json'
+            ? 'favorites'
+            : name === 'bibliography.json'
             ? 'bibliography'
             : name === 'task-links.json'
               ? 'task-links'
@@ -869,7 +873,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
       return protectedMetadata!.write(
         name === 'bookmarks.json'
           ? 'bookmarks'
-          : name === 'bibliography.json'
+          : name === 'favorites.json'
+            ? 'favorites'
+            : name === 'bibliography.json'
             ? 'bibliography'
             : name === 'task-links.json'
               ? 'task-links'
@@ -1369,6 +1375,7 @@ function metadataProtectionStatus(): MetadataProtectionStatus {
 const PROTECTED_FILE_STORES: Record<string, ProtectedStoreName> = {
   'reminder-defaults.json': 'reminder-defaults',
   'bookmarks.json': 'bookmarks',
+  'favorites.json': 'favorites',
   'links.json': 'links',
   'image-alts.json': 'image-alts',
   'file-metadata.json': 'file-metadata',
@@ -1561,6 +1568,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
   const fileMetadata = await store.read(FILE_METADATA_FILENAME);
   const spreadsheetHeaders = await store.read(SPREADSHEET_HEADERS_FILENAME);
   const bookmarksSnapshot = await store.read('bookmarks.json');
+  const favoritesSnapshot = await store.read('favorites.json');
   let reminderSnapshot: unknown = null;
   const written: typeof repairs = [];
   let moved = false;
@@ -1579,6 +1587,7 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
     await store.write(SPREADSHEET_HEADERS_FILENAME, spreadsheetHeaders).catch(() => undefined);
     await store.write('reminders.json', reminderSnapshot).catch(() => undefined);
     await store.write('bookmarks.json', bookmarksSnapshot).catch(() => undefined);
+    await store.write('favorites.json', favoritesSnapshot).catch(() => undefined);
   };
   const operation = async () => {
     try {
@@ -4999,6 +5008,44 @@ export function setupVaultIpc(
     assertTrusted(event, isTrustedSender);
     if (typeof id !== 'string') throw new Error('Bookmark id must be text.');
     return requireService().removeBookmark(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultGetFavorites, async (event) => {
+    assertTrusted(event, isTrustedSender);
+    return requireService().getFavorites();
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultToggleFavorite, async (event, relativePath: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof relativePath !== 'string') throw new Error('Favorite path must be text.');
+    return requireService().toggleFavorite(relativePath);
+  });
+  ipcMain.handle(
+    IPC_CHANNELS.vaultAddFavorite,
+    async (event, relativePath: unknown, name: unknown, note: unknown, assetType: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (typeof relativePath !== 'string') throw new Error('Favorite path must be text.');
+      if (name !== undefined && typeof name !== 'string') throw new Error('Favorite name must be text.');
+      if (note !== undefined && typeof note !== 'string') throw new Error('Favorite note must be text.');
+      if (assetType !== undefined && typeof assetType !== 'string')
+        throw new Error('Favorite asset type must be text.');
+      return requireService().addFavorite(relativePath, name, note, assetType);
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.vaultRemoveFavorite, async (event, id: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof id !== 'string') throw new Error('Favorite id must be text.');
+    return requireService().removeFavorite(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultUpdateFavorite, async (event, id: unknown, patch: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (typeof id !== 'string') throw new Error('Favorite id must be text.');
+    if (typeof patch !== 'object' || patch === null || Array.isArray(patch))
+      throw new Error('Favorite update must be an object.');
+    return requireService().updateFavorite(id, patch as { name?: string; note?: string; shortcut?: string });
+  });
+  ipcMain.handle(IPC_CHANNELS.vaultSaveFavorites, async (event, favorites: unknown) => {
+    assertTrusted(event, isTrustedSender);
+    if (!Array.isArray(favorites)) throw new Error('Favorites must be a list.');
+    return requireService().saveFavorites(favorites);
   });
   ipcMain.handle(IPC_CHANNELS.vaultGetReadingPosition, async (event, relativePath: unknown) => {
     assertTrusted(event, isTrustedSender);

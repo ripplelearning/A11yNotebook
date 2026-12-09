@@ -26,6 +26,7 @@ export const PROTECTED_STORE_NAMES = [
   'template-links',
   'file-metadata',
   'spreadsheet-headers',
+  'favorites',
 ] as const;
 
 export type ProtectedStoreName = (typeof PROTECTED_STORE_NAMES)[number];
@@ -77,4 +78,5 @@ export const EXTENDABLE_PROTECTED_STORES: readonly ProtectedStoreName[] = [
   'template-links',
   'file-metadata',
   'spreadsheet-headers',
+  'favorites',
 ];

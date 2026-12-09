@@ -158,6 +158,33 @@ export interface VaultBookmark {
   context?: string;
 }
 
+/**
+ * A user favorite that points at any library item — notebook, sub-section,
+ * note, file, template, link, spreadsheet, captured webpage, or a
+ * cognitive-tool asset. Opening a favorite reuses the normal open path for
+ * its target; a template favorite creates a new note from the template
+ * instead of editing it. The keyboard slot is an Alt+digit (Alt+0..Alt+9)
+ * stored on the record itself, not a registry command: more than ten
+ * favorites are allowed and not every favorite needs a slot.
+ */
+export interface VaultFavorite {
+  id: string;
+  /** Library-relative path of the target; a notebook move rewrites the prefix. */
+  path: string;
+  kind: VaultEntry['kind'];
+  /** Display name; defaults to the target's title at creation and is renamable. */
+  name: string;
+  /** Optional user note shown with the favorite in the list and Manage dialog. */
+  note?: string;
+  /** Keyboard slot such as 'Alt+3'; absent when the favorite has no shortcut. */
+  shortcut?: string;
+  /** Cognitive-tool asset type (for example 'grid' or 'flashcards') when the
+   * target opens in the Assets workspace instead of the normal open path. */
+  assetType?: string;
+  order: number;
+  created: string;
+}
+
 /** The last reading position in a document, used to resume where the reader stopped. */
 export interface ReadingPosition {
   path: string;

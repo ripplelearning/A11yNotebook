@@ -90,5 +90,11 @@ export function vaultExtensions() {
     setHtmlTaskDueDate: vi.fn(async () => []),
     getDismissedTaskAutoLinks: vi.fn(async () => []),
     saveDismissedTaskAutoLinks: vi.fn(async (ids) => ids),
+    getFavorites: vi.fn(async () => []),
+    toggleFavorite: vi.fn(async () => []),
+    addFavorite: vi.fn(async () => []),
+    removeFavorite: vi.fn(async () => []),
+    updateFavorite: vi.fn(async () => []),
+    saveFavorites: vi.fn(async (favorites) => favorites),
   };
 }

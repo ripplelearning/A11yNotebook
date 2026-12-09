@@ -37,6 +37,8 @@ interface Props {
   onBusy: (busy: boolean) => void;
   selectionVersion?: number;
   creationRequestVersion?: number;
+  /** Reports the asset currently open in the workspace, so the app can favorite it (with its type). */
+  onCurrentAsset?: (asset: { path: string; type: string } | null) => void;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -72,6 +74,7 @@ export default function AssetsWorkspace({
   onBusy,
   selectionVersion,
   creationRequestVersion = 0,
+  onCurrentAsset,
 }: Props) {
   const [path, setPath] = useState(initialPath ?? '');
   const [asset, setAsset] = useState<VaultAsset | null>(null);
@@ -200,6 +203,10 @@ export default function AssetsWorkspace({
       session.current += 1;
     };
   }, [path, loadContent, announce]);
+
+  useEffect(() => {
+    onCurrentAsset?.(asset ? { path: asset.path, type: asset.type } : null);
+  }, [asset, onCurrentAsset]);
 
   const source = sourceRecovery
     ? sourceRecovery.text

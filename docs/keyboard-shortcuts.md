@@ -42,6 +42,7 @@ On macOS, use Command (⌘) in place of Ctrl and Option in place of Alt.
 | Ctrl+Shift+R   | Open Reminders                            |
 | Ctrl+5         | Calendar                                  |
 | Ctrl+7         | Cognitive tools                           |
+| Ctrl+8         | Favorites view                            |
 | Ctrl+B         | Bold                                      |
 | Ctrl+I         | Italic                                    |
 | Ctrl+Alt+1     | Heading 1                                 |
@@ -63,6 +64,7 @@ On macOS, use Command (⌘) in place of Ctrl and Option in place of Alt.
 | Ctrl+S         | Save note                                 |
 | Ctrl+4         | Tasks                                     |
 | Ctrl+D         | Toggle note bookmark                      |
+| Ctrl+Alt+F     | Add to Favorites                          |
 | Ctrl+Alt+H     | Bookmark heading at cursor                |
 | Ctrl+Alt+B     | Bookmark position at cursor               |
 | Ctrl+Alt+J     | Jump to next bookmark                     |

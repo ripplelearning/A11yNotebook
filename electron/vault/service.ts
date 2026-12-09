@@ -4,7 +4,7 @@ import { copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rename
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { BookmarkAnchor, ItemStats, ReadingPosition, ReadingPositionInput, VaultBookmark, VaultEntry, VaultInfo, VaultLinkIndex } from '../../src/shared/types';
+import type { BookmarkAnchor, ItemStats, ReadingPosition, ReadingPositionInput, VaultBookmark, VaultEntry, VaultFavorite, VaultInfo, VaultLinkIndex } from '../../src/shared/types';
 import {
   CITATION_SOURCE_TYPES,
   type BibliographyEntry,
@@ -22,6 +22,7 @@ import {
   type CalendarAppointment,
 } from '../../src/shared/calendar';
 import { sanitizeBookmarkAnchor } from '../../src/shared/bookmark-anchors';
+import { isFavoriteShortcutSlot, nextFavoriteOrder, normalizeFavorite, validateFavoritesList } from '../../src/shared/favorites';
 import { parseFrontMatter } from '../../src/shared/front-matter';
 import type { DocxStructure } from '../../src/shared/docx';
 import { parseDocxStructure } from './docx-parser';
@@ -117,10 +118,10 @@ function assertVisibleCreationPath(relative: string) {
  * closed rather than looking empty) and writes go through it.
  */
 export interface VaultProtectedMetadataAdapter {
-  isProtected(name: 'bookmarks.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'): boolean;
-  read(name: 'bookmarks.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'): Promise<unknown>;
+  isProtected(name: 'bookmarks.json' | 'favorites.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'): boolean;
+  read(name: 'bookmarks.json' | 'favorites.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'): Promise<unknown>;
   write(
-    name: 'bookmarks.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json',
+    name: 'bookmarks.json' | 'favorites.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json',
     value: unknown,
   ): Promise<void>;
   /** Optional bridge for the persisted search cache (see search.ts). */
@@ -2055,6 +2056,27 @@ export function createVaultService(
     await writeFile(await resolveMetadata('bookmarks.json', true), JSON.stringify(value, null, 2), 'utf8');
   }
 
+  async function readFavoritesRaw(): Promise<unknown> {
+    if (protectedMetadata?.isProtected('favorites.json')) return protectedMetadata.read('favorites.json');
+    // Resolve outside the try: resolver rejections (symlinked or
+    // escaping metadata paths) are security failures and must
+    // propagate, not be mistaken for a missing file.
+    const favoritesPath = await resolveMetadata('favorites.json', true);
+    try {
+      return JSON.parse(await readFile(favoritesPath, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeFavoritesRaw(value: VaultFavorite[]): Promise<void> {
+    if (protectedMetadata?.isProtected('favorites.json')) {
+      await protectedMetadata.write('favorites.json', value);
+      return;
+    }
+    await writeFile(await resolveMetadata('favorites.json', true), JSON.stringify(value, null, 2), 'utf8');
+  }
+
   async function readBibliographyRaw(): Promise<unknown> {
     if (protectedMetadata?.isProtected('bibliography.json')) return protectedMetadata.read('bibliography.json');
     const bibliographyPath = await resolveMetadata('bibliography.json', true);
@@ -2353,6 +2375,33 @@ export function createVaultService(
     );
     if (updatedBookmarks.some((bookmark, index) => bookmark !== bookmarks[index])) {
       await writeBookmarksRaw(updatedBookmarks);
+    }
+    // Favorites follow renames and moves the same way: a path prefix
+    // rewrite, and a rename refreshes the name only when it still
+    // matches the old auto-derived title.
+    let favorites: VaultFavorite[] = [];
+    try {
+      const parsed: unknown = await readFavoritesRaw();
+      if (Array.isArray(parsed)) {
+        favorites = parsed.map((item) => normalizeFavorite(item)).filter((item): item is VaultFavorite => item !== null);
+      }
+    } catch {
+      favorites = [];
+    }
+    const oldAutoName = path.posix.basename(sourceRelative, path.posix.extname(sourceRelative));
+    const updatedFavorites = favorites.map((favorite) =>
+      favorite.path === sourceRelative || favorite.path.startsWith(`${sourceRelative}/`)
+        ? {
+            ...favorite,
+            path: `${nextRelative}${favorite.path.slice(sourceRelative.length)}`,
+            ...(favorite.path === sourceRelative && favorite.name === oldAutoName
+              ? { name: path.posix.basename(nextRelative, path.posix.extname(nextRelative)) }
+              : {}),
+          }
+        : favorite,
+    );
+    if (updatedFavorites.some((favorite, index) => favorite !== favorites[index])) {
+      await writeFavoritesRaw(updatedFavorites);
     }
     const positions = await readReadingPositions();
     const updatedPositions = positions.map((position) =>
@@ -2814,6 +2863,144 @@ export function createVaultService(
     return next;
   }
 
+  /** Favorites whose targets still exist, in display order. A deleted target vanishes silently. */
+  async function getFavorites(): Promise<VaultFavorite[]> {
+    // Protected reads fail closed: a tampered protected store throws
+    // here instead of being mistaken for an empty favorites list that
+    // a later add would then write back over the real data.
+    const parsed: unknown = await readFavoritesRaw();
+    const candidates = Array.isArray(parsed)
+      ? parsed.map((item) => normalizeFavorite(item)).filter((item): item is VaultFavorite => item !== null)
+      : [];
+    const existing = await Promise.all(
+      candidates.map(async (favorite) => {
+        try {
+          await resolveEntry(favorite.path);
+          return favorite;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return existing.filter((favorite): favorite is VaultFavorite => favorite !== null);
+  }
+
+  /** The favorite kind for a target, mirroring the library scan's classification. */
+  async function favoriteKindFor(relativePath: string, target: string): Promise<VaultFavorite['kind']> {
+    const stat = await lstat(target).catch(() => null);
+    if (stat?.isDirectory()) return 'notebook';
+    if (isAliusPath(relativePath) || isLinkPath(relativePath)) return 'link';
+    if (isWebpagePath(relativePath)) return 'webpage';
+    if (isNotePath(relativePath)) return 'note';
+    return 'attachment';
+  }
+
+  /** Add a favorite for any library item. Idempotent per path. */
+  async function addFavorite(
+    relativePath: string,
+    name?: string,
+    note?: string,
+    assetType?: string,
+  ): Promise<VaultFavorite[]> {
+    const target = await resolveEntry(relativePath);
+    const favorites = await getFavorites();
+    if (favorites.some((favorite) => favorite.path === relativePath)) return favorites;
+    const cleanAssetType =
+      assetType === 'grid' || assetType === 'markdown-grid' || assetType === 'flashcards' || assetType === 'outline' || assetType === 'mindmap'
+        ? assetType
+        : undefined;
+    const next = [
+      ...favorites,
+      {
+        id: randomUUID(),
+        path: relativePath,
+        kind: await favoriteKindFor(relativePath, target),
+        name: name?.trim() ? name.trim().slice(0, 200) : path.basename(relativePath, path.extname(relativePath)),
+        ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}),
+        ...(cleanAssetType ? { assetType: cleanAssetType } : {}),
+        order: nextFavoriteOrder(favorites),
+        created: new Date().toISOString(),
+      },
+    ];
+    await writeFavoritesRaw(next);
+    return next;
+  }
+
+  /** Toggle a favorite: add it when missing, remove it when present. */
+  async function toggleFavorite(relativePath: string): Promise<VaultFavorite[]> {
+    const favorites = await getFavorites();
+    if (favorites.some((favorite) => favorite.path === relativePath)) {
+      const next = favorites.filter((favorite) => favorite.path !== relativePath);
+      await writeFavoritesRaw(next);
+      return next;
+    }
+    return addFavorite(relativePath);
+  }
+
+  async function removeFavorite(id: string): Promise<VaultFavorite[]> {
+    const favorites = await getFavorites();
+    const next = favorites.filter((favorite) => favorite.id !== id);
+    if (next.length !== favorites.length) {
+      await writeFavoritesRaw(next);
+    }
+    return next;
+  }
+
+  /**
+   * Update one favorite's name, note, or shortcut slot. A slot claimed by
+   * another favorite moves: the other favorite loses the slot. An empty
+   * shortcut clears it.
+   */
+  async function updateFavorite(
+    id: string,
+    patch: { name?: string; note?: string; shortcut?: string },
+  ): Promise<VaultFavorite[]> {
+    const favorites = await getFavorites();
+    const favorite = favorites.find((item) => item.id === id);
+    if (!favorite) throw new Error('Favorite not found.');
+    if (patch.shortcut !== undefined && patch.shortcut !== '' && !isFavoriteShortcutSlot(patch.shortcut)) {
+      throw new Error('Favorite shortcut must be Alt+0 through Alt+9.');
+    }
+    const next = favorites.map((item) => {
+      if (patch.shortcut !== undefined && patch.shortcut !== '' && item.id !== id && item.shortcut === patch.shortcut) {
+        const rest = { ...item };
+        delete rest.shortcut;
+        return rest;
+      }
+      if (item.id !== id) return item;
+      const updated = { ...item };
+      if (patch.name !== undefined && patch.name.trim()) updated.name = patch.name.trim().slice(0, 200);
+      if (patch.note !== undefined) {
+        if (patch.note.trim()) updated.note = patch.note.trim().slice(0, 500);
+        else delete updated.note;
+      }
+      if (patch.shortcut !== undefined) {
+        if (patch.shortcut) updated.shortcut = patch.shortcut;
+        else delete updated.shortcut;
+      }
+      return updated;
+    });
+    await writeFavoritesRaw(next);
+    return next;
+  }
+
+  /**
+   * Replace the whole favorites list (the Manage dialog's staged Apply).
+   * The list must validate as a whole: every record well-formed, paths
+   * unique, no slot claimed twice.
+   */
+  async function saveFavorites(favorites: unknown): Promise<VaultFavorite[]> {
+    const validated = validateFavoritesList(favorites);
+    if (!validated) throw new Error('Favorites list is invalid.');
+    const existing = await getFavorites();
+    const existingPaths = new Set(existing.map((favorite) => favorite.path));
+    for (const favorite of validated) {
+      if (!existingPaths.has(favorite.path)) throw new Error('A favorite target no longer exists.');
+    }
+    await writeFavoritesRaw(validated);
+    return validated;
+  }
+
   async function readReadingPositions(): Promise<ReadingPosition[]> {
     const filePath = await resolveMetadata('reading-positions.json', true);
     try {
@@ -3072,6 +3259,12 @@ export function createVaultService(
     toggleBookmark,
     addBookmark,
     removeBookmark,
+    getFavorites,
+    toggleFavorite,
+    addFavorite,
+    removeFavorite,
+    updateFavorite,
+    saveFavorites,
     getBibliography,
     saveBibliography,
     getTaskLinks,

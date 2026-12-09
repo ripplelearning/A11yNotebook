@@ -42,6 +42,7 @@ import type {
   RecentLibrary,
   VaultBookmark,
   VaultEntry,
+  VaultFavorite,
   VaultInfo,
   VaultLink,
   VaultTask,
@@ -265,6 +266,8 @@ import ContentsScreen from './features/screens/ContentsScreen';
 import LibrariesScreen from './features/screens/LibrariesScreen';
 import NotebooksScreen from './features/screens/NotebooksScreen';
 import NotesFilesScreen from './features/screens/NotesFilesScreen';
+import FavoritesScreen from './features/favorites/FavoritesScreen';
+import ManageFavoritesDialog from './features/favorites/ManageFavoritesDialog';
 import ExternalFileDialog from './features/vault/ExternalFileDialog';
 import { isInternallySupportedPath } from '../shared/file-provenance';
 import { SPREADSHEET_NOTE_EXTENSION } from '../shared/spreadsheet';
@@ -285,8 +288,9 @@ type DialogId =
   | 'web-capture'
   | 'note-metadata'
   | 'file-metadata'
-  | 'broken-links';
-type TreeAction = 'new-note' | 'new-template' | 'rename' | 'move' | 'delete' | 'reveal' | 'external' | 'bookmark';
+  | 'broken-links'
+  | 'manage-favorites';
+type TreeAction = 'new-note' | 'new-template' | 'rename' | 'move' | 'delete' | 'reveal' | 'external' | 'bookmark' | 'favorite';
 
 interface ContextMenuRequest {
   context: MenuContext;
@@ -335,6 +339,7 @@ const NAVIGATION_SCREENS = [
   { id: 'libraries', label: 'Libraries' },
   { id: 'notebooks', label: 'Notebooks' },
   { id: 'notes-files', label: 'Notes & Files' },
+  { id: 'favorites', label: 'Favorites' },
 ] as const;
 // Views whose titlebar names the currently open notebook instead of the
 // library; the Libraries, Notebooks, and Contents views keep the library.
@@ -439,6 +444,7 @@ const menuGroups: { label: string; items: CommandId[] }[] = [
       'show-libraries',
       'show-notebooks',
       'show-notes-files',
+      'show-favorites',
       'organize-library',
       'toggle-right-pane',
       'toggle-read-only-mode',
@@ -696,6 +702,7 @@ export default function App() {
   const [links, setLinks] = useState<VaultLink[]>([]);
   const [brokenLinkFilter, setBrokenLinkFilter] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<VaultBookmark[]>([]);
+  const [favorites, setFavorites] = useState<VaultFavorite[]>([]);
   const [pendingBookmarkAnchor, setPendingBookmarkAnchor] = useState<{
     path: string;
     anchor: BookmarkAnchor;
@@ -839,6 +846,12 @@ export default function App() {
   // change succeeded. The fetch only applies when nothing changed
   // meanwhile — see the [vault] effect and refreshLinkIndex.
   const bookmarksGenerationRef = useRef(0);
+  // A favorite saved, removed, or updated after a library favorites
+  // fetch started is newer than the fetched list: applying that fetch
+  // would drop it from the list even though the change succeeded. The
+  // fetch only applies when nothing changed meanwhile — see the
+  // [vault] effect and refreshLinkIndex.
+  const favoritesGenerationRef = useRef(0);
   // Fallback undo: one recorded edit history per open note, so undo works
   // even when the textarea's native undo stack is unavailable.
   const editHistoriesRef = useRef(new Map<string, EditHistory>());
@@ -1879,6 +1892,11 @@ export default function App() {
   const remindersHeadingRef = useRef<HTMLHeadingElement>(null);
   const assetsHeadingRef = useRef<HTMLHeadingElement>(null);
   const contentsHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The Favorites view's own heading, focused when Favorites opens
+  // from the keyboard (Ctrl+8): the same heading-focus pattern as
+  // the other views, so the screen reader announces "Favorites"
+  // instead of the tab panel's pre-change name.
+  const favoritesHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingViewHeadingFocusRef = useRef<string | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
@@ -1892,6 +1910,8 @@ export default function App() {
         return assetsHeadingRef;
       case 'contents':
         return contentsHeadingRef;
+      case 'favorites':
+        return favoritesHeadingRef;
       default:
         return null;
     }
@@ -1923,6 +1943,7 @@ export default function App() {
     assets: `Cognitive Tools${libraryContext}`,
     reminders: `Reminders${libraryContext}`,
     calendar: `Calendar${libraryContext}`,
+    favorites: `Favorites${libraryContext}`,
   };
   const activeViewTitle =
     viewTitles[selectedTab] ?? currentNote?.title ?? tabs.find((tab) => tab.id === selectedTab)?.label ?? 'Welcome';
@@ -2438,11 +2459,17 @@ export default function App() {
     if (!vault || !window.a11yNotebook) {
       setLinks([]);
       setBookmarks([]);
+      setFavorites([]);
       return;
     }
     const generationAtFetch = bookmarksGenerationRef.current;
-    void Promise.all([window.a11yNotebook.vault.getLinkIndex(), window.a11yNotebook.vault.getBookmarks()])
-      .then(([index, savedBookmarks]) => {
+    const favoritesGenerationAtFetch = favoritesGenerationRef.current;
+    void Promise.all([
+      window.a11yNotebook.vault.getLinkIndex(),
+      window.a11yNotebook.vault.getBookmarks(),
+      window.a11yNotebook.vault.getFavorites(),
+    ])
+      .then(([index, savedBookmarks, savedFavorites]) => {
         if (cancelled) return;
         setLinks(index.links);
         // A bookmark changed after this fetch started is newer than
@@ -2452,8 +2479,10 @@ export default function App() {
         // stale fetch instead of overwriting it.
         if (bookmarksGenerationRef.current !== generationAtFetch) return;
         setBookmarks(savedBookmarks);
+        if (favoritesGenerationRef.current !== favoritesGenerationAtFetch) return;
+        setFavorites(savedFavorites);
       })
-      .catch(() => setStatusMessage('Could not refresh library links and bookmarks.'));
+      .catch(() => setStatusMessage('Could not refresh library links, bookmarks, and favorites.'));
     return () => {
       cancelled = true;
     };
@@ -4464,14 +4493,18 @@ export default function App() {
     const root = vaultPathRef.current;
     const generation = vaultGenerationRef.current;
     const bookmarksGenerationAtFetch = bookmarksGenerationRef.current;
+    const favoritesGenerationAtFetch = favoritesGenerationRef.current;
     const index = await window.a11yNotebook?.vault.getLinkIndex();
     const savedBookmarks = await window.a11yNotebook?.vault.getBookmarks();
+    const savedFavorites = await window.a11yNotebook?.vault.getFavorites();
     if (switchingRef.current || vaultPathRef.current !== root || generation !== vaultGenerationRef.current) return;
     if (index) setLinks(index.links);
     // Same stale-fetch guard as the [vault] effect: a bookmark changed
     // while this refresh was in flight is newer than the fetched list.
     if (savedBookmarks && bookmarksGenerationRef.current === bookmarksGenerationAtFetch)
       setBookmarks(savedBookmarks);
+    if (savedFavorites && favoritesGenerationRef.current === favoritesGenerationAtFetch)
+      setFavorites(savedFavorites);
   };
 
   /**
@@ -4899,6 +4932,120 @@ export default function App() {
       setStatusMessage('Bookmark removed.');
     } catch {
       setStatusMessage('Could not remove the bookmark.');
+    }
+  };
+
+  // The cognitive-tool asset currently open in the Assets workspace, if
+  // any: the workspace reports it through onCurrentAsset, so
+  // add-to-favorites can favorite the open Grid or flashcard deck
+  // (with its asset type, so opening the favorite returns to the
+  // Assets workspace instead of the spreadsheet or note view).
+  const currentAssetRef = useRef<{ path: string; type: string } | null>(null);
+
+  // A favorite is a template when it is a note in the Templates folder
+  // (and not a cognitive-tool asset): opening it creates a new note
+  // from the template instead of editing the template itself.
+  const isTemplateFavorite = (favorite: VaultFavorite) =>
+    favorite.kind === 'note' && favorite.path.startsWith('Templates/') && !assetRegistry.resolve(favorite.path);
+
+  /**
+   * Open a favorite and return the announcement for it, or null when
+   * nothing announces (a template opens the new-note dialog, which
+   * speaks for itself; a deleted target is dropped and reported by the
+   * caller). An asset favorite reopens in the Assets workspace; every
+   * other type reuses the normal open path for its target.
+   */
+  const openFavorite = async (favorite: VaultFavorite): Promise<string | null> => {
+    if (!vault) return null;
+    if (favorite.assetType) {
+      setAssetInitialPath(favorite.path);
+      setAssetSelectionVersion((version) => version + 1);
+      setAssetTabOpen(true);
+      setSelectedTab('assets');
+      return `Opened ${favorite.name}.`;
+    }
+    const entry = findEntry(vault.entries, favorite.path);
+    if (!entry) {
+      // A deleted target vanishes silently: refresh the list so the
+      // stale favorite drops, and say so once.
+      const saved = await window.a11yNotebook?.vault.getFavorites().catch(() => undefined);
+      if (saved) setFavorites(saved);
+      setStatusMessage('This favorite is no longer available.');
+      return null;
+    }
+    if (isTemplateFavorite(favorite)) {
+      try {
+        const content = await window.a11yNotebook!.vault.readNote(entry.path);
+        setUserTemplates([
+          {
+            id: `user:${entry.path}`,
+            name: entry.name.replace(/\.(?:md|html|htm|txt)$/i, ''),
+            content,
+            format: /\.html?$/i.test(entry.path) ? ('html' as const) : ('markdown' as const),
+          },
+        ]);
+        setActiveDialog('template');
+      } catch {
+        setStatusMessage('Could not load the template.');
+      }
+      return null;
+    }
+    await openEntry(entry);
+    return `Opened ${favorite.name}.`;
+  };
+
+  // The item add-to-favorites acts on: the selected library item first,
+  // then the open note, then the cognitive-tool asset open in the Assets
+  // workspace. Returns the favorite's path and asset type, or null when
+  // nothing is selected.
+  const selectedFavoriteTarget = (): { path: string; assetType?: string } | null => {
+    if (treeSelection) return { path: treeSelection };
+    const note = openNotes.find((item) => item.id === selectedTab);
+    if (note) return { path: note.path };
+    if (selectedTab === 'assets' && currentAssetRef.current)
+      return { path: currentAssetRef.current.path, assetType: currentAssetRef.current.type };
+    return null;
+  };
+
+  const addFavoriteForSelection = async () => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) return;
+    if (!vault) {
+      setStatusMessage('Open a library before adding a favorite.');
+      return;
+    }
+    const target = selectedFavoriteTarget();
+    if (!target) {
+      setStatusMessage('Select an item before adding it to Favorites.');
+      return;
+    }
+    try {
+      const before = favorites.length;
+      const next = await bridge.addFavorite(target.path, undefined, undefined, target.assetType);
+      favoritesGenerationRef.current += 1;
+      setFavorites(next);
+      if (next.length === before) setStatusMessage('Already a favorite.');
+      else setStatusMessage(`Added ${next.find((favorite) => favorite.path === target.path)?.name ?? 'item'} to Favorites.`);
+    } catch {
+      setStatusMessage('Could not add the favorite.');
+    }
+  };
+
+  const toggleFavoriteForEntry = async (entry: VaultEntry) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) return;
+    try {
+      const existing = favorites.find((favorite) => favorite.path === entry.path);
+      const next = await bridge.toggleFavorite(entry.path);
+      favoritesGenerationRef.current += 1;
+      setFavorites(next);
+      if (existing) setStatusMessage(`Removed ${existing.name} from Favorites.`);
+      else
+        setStatusMessage(
+          `Added ${next.find((favorite) => favorite.path === entry.path)?.name ?? entry.name} to Favorites.`,
+        );
+    } catch {
+      setStatusMessage('Could not change the favorite.');
     }
   };
 
@@ -6040,6 +6187,7 @@ export default function App() {
         .toggleBookmark(entry.path)
         .then(setBookmarks)
         .catch(() => setStatusMessage('Could not update bookmark.'));
+    else if (action === 'favorite') void toggleFavoriteForEntry(entry);
     else
       void (
         action === 'reveal'
@@ -6734,13 +6882,17 @@ export default function App() {
       }
     } else if (
       entry &&
-      (request.context.startsWith('tree-') || request.context === 'attachment' || request.context === 'link') &&
+      (request.context.startsWith('tree-') ||
+        request.context === 'attachment' ||
+        request.context === 'link' ||
+        request.context === 'search-result') &&
       [
         'context-rename',
         'context-move',
         'context-delete',
         'context-reveal',
         'context-bookmark',
+        'context-favorite',
         'context-new-note',
       ].includes(commandId)
     ) {
@@ -6750,6 +6902,7 @@ export default function App() {
         'context-delete': 'delete',
         'context-reveal': 'reveal',
         'context-bookmark': 'bookmark',
+        'context-favorite': 'favorite',
         'context-new-note': 'new-note',
       };
       const action = actions[commandId];
@@ -7445,6 +7598,7 @@ export default function App() {
       assets: 'Cognitive Tools',
       reminders: 'Reminders',
       calendar: 'Calendar',
+      favorites: 'Favorites',
     };
     if (labels[screen]) announceStatus(labels[screen]);
   };
@@ -8792,6 +8946,20 @@ export default function App() {
       openViewWithHeadingFocus('assets', 'Cognitive Tools');
       return;
     }
+    if (commandId === 'show-favorites') {
+      if (activeDialog === 'palette') setActiveDialog(null);
+      if (!vault || securityLocked || switchingRef.current) {
+        setStatusMessage('Open and unlock a library before using Favorites.');
+        return;
+      }
+      openViewWithHeadingFocus('favorites', 'Favorites');
+      return;
+    }
+    if (commandId === 'add-to-favorites') {
+      if (activeDialog === 'palette') setActiveDialog(null);
+      void addFavoriteForSelection();
+      return;
+    }
     if (commandId === 'save-as-template') {
       if (!vault) {
         setStatusMessage('Open a library before saving a note as a template.');
@@ -9270,6 +9438,40 @@ export default function App() {
       return;
     }
     if (event.defaultPrevented || event.isComposing) return;
+    // Favorite shortcuts (Alt+0..Alt+9) are not registry commands —
+    // CommandId is a fixed union over the static COMMANDS list — so
+    // they need a dedicated check before the command dispatch. The
+    // dialog guard above already keeps them out of dialogs, and the
+    // text-field guard keeps them out of editing: on macOS,
+    // Option+digit types a character in a text field, and that typed
+    // character must win. A screen reader must pass plain Alt+digit
+    // through to the page for the shortcut to reach here at all; only
+    // a retest can prove NVDA and JAWS do.
+    if (
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      /^[0-9]$/.test(event.key) &&
+      vault &&
+      !securityLockedRef.current
+    ) {
+      const editing =
+        event.target instanceof Element &&
+        event.target.closest(
+          'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, select, [contenteditable="true"], [role="textbox"]',
+        );
+      if (!editing) {
+        const favorite = favorites.find((item) => item.shortcut === `Alt+${event.key}`);
+        if (favorite) {
+          event.preventDefault();
+          void openFavorite(favorite).then((message) => {
+            if (message) announceStatus(message);
+          });
+          return;
+        }
+      }
+    }
     const command = COMMANDS.find((item) =>
       effectiveCommandShortcuts(item, settings.shortcuts, settings.shortcutAliases, isMac).some((shortcut) =>
         matchesShortcut(event, shortcut, isMac),
@@ -9293,6 +9495,7 @@ export default function App() {
           'show-assets',
           'show-calendar',
           'show-reminders',
+          'show-favorites',
         ].includes(command.id)
       )
         return;
@@ -9624,7 +9827,11 @@ export default function App() {
               ? { ...command, label: 'Unpin tab' }
               : command.id === 'context-protect' && contextEntry?.protected
                 ? { ...command, label: 'Unprotect selected item' }
-                : // The library clipboard commands carry no registry
+                : command.id === 'context-favorite' &&
+                    contextEntry &&
+                    favorites.some((favorite) => favorite.path === contextEntry.path)
+                  ? { ...command, label: 'Remove from Favorites' }
+                  : // The library clipboard commands carry no registry
                   // shortcut (the grid owns the keys), so the menu shows
                   // the short dialog-style labels and the keys instead
                   // of the registry's longer labels.
@@ -10207,6 +10414,9 @@ export default function App() {
                     announce={setStatusMessage}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
+                    onCurrentAsset={(current) => {
+                      currentAssetRef.current = current;
+                    }}
                   />
                 ) : (
                   <section>
@@ -10222,6 +10432,7 @@ export default function App() {
               <ContentsScreen
                 vault={vault}
                 entries={displayEntries}
+                favoriteCount={favorites.length}
                 onNavigate={navigateScreen}
                 headingRef={contentsHeadingRef}
               />
@@ -10286,6 +10497,18 @@ export default function App() {
                 onCopy={(entry) => copyLibraryEntry(entry)}
                 onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+              />
+            ) : selectedTab === 'favorites' ? (
+              <FavoritesScreen
+                title={viewTitles.favorites}
+                favorites={favorites}
+                hasLibrary={!!vault}
+                headingRef={favoritesHeadingRef}
+                onOpen={async (favorite) => {
+                  const message = await openFavorite(favorite);
+                  if (message) announceStatus(message);
+                }}
+                onManage={() => setActiveDialog('manage-favorites')}
               />
             ) : selectedTab === 'calendar' ? (
               vault && !switchingVault ? (
@@ -11312,6 +11535,26 @@ export default function App() {
             forceEditNoteRef.current = relative;
             pendingEditorFocusRef.current = { path: relative, cursor };
             setMode('edit');
+          }}
+        />
+      ) : null}
+      {activeDialog === 'manage-favorites' ? (
+        <ManageFavoritesDialog
+          favorites={favorites}
+          selectedEntry={
+            treeSelection ? findEntry(vault?.entries ?? [], treeSelection) ?? null : null
+          }
+          selectedAsset={currentAssetRef.current}
+          onClose={closeDialog}
+          onApply={async (staged) => {
+            const next = await window.a11yNotebook!.vault.saveFavorites(staged);
+            favoritesGenerationRef.current += 1;
+            setFavorites(next);
+            setStatusMessage('Favorites saved.');
+          }}
+          onOpen={async (favorite) => {
+            const message = await openFavorite(favorite);
+            if (message) announceStatus(message);
           }}
         />
       ) : null}

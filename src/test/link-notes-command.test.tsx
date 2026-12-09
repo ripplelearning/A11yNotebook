@@ -38,6 +38,7 @@ describe('link context menu', () => {
       'Move selected item',
       'Delete selected item',
       'Reveal this item in Explorer',
+      'Add selected item to Favorites',
       'Protect selected item',
       'Properties',
       'Send to email',

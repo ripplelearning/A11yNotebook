@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 
 function memoryAdapter(
-  protectedNames: Array<'bookmarks.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'>,
+  protectedNames: Array<'bookmarks.json' | 'favorites.json' | 'links.json' | 'bibliography.json' | 'task-links.json' | 'calendar.json' | 'calendar-sync.json'>,
 ) {
   const data = new Map<string, unknown>();
   const adapter: VaultProtectedMetadataAdapter = {
@@ -55,6 +55,23 @@ describe('vault service with protected bookmarks and links', () => {
     const service = createVaultService(temporaryDirectory, undefined, failing);
     await service.initialize();
     await expect(service.getBookmarks()).rejects.toThrow('digest does not match');
+    await service.dispose();
+  });
+
+  it('keeps favorites entirely in the protected store when favorites are protected', async () => {
+    temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'a11y-protected-indexes-'));
+    const { adapter, data } = memoryAdapter(['favorites.json']);
+    const service = createVaultService(temporaryDirectory, undefined, adapter);
+    await service.initialize();
+    await service.createNote('Start.md');
+    const added = await service.addFavorite('Start.md');
+    expect(added).toHaveLength(1);
+    expect(data.get('favorites.json')).toEqual(added);
+    await expect(access(path.join(temporaryDirectory, '.a11ynotebook', 'favorites.json'))).rejects.toThrow();
+    expect(await service.getFavorites()).toEqual(added);
+    const removed = await service.toggleFavorite('Start.md');
+    expect(removed).toEqual([]);
+    expect(data.get('favorites.json')).toEqual([]);
     await service.dispose();
   });
 
