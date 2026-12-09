@@ -3,7 +3,7 @@ import { lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { IMAGE_TYPES } from './attachments';
 import { extractDocText, isDocSource } from './doc';
-import { parseDocxStructure } from './docx-parser';
+import { docxSearchText, parseDocxStructure } from './docx-parser';
 import { extractEpubPages, extractPdfPages } from './document-preview';
 import { parseXlsxWorkbook } from './xlsx-parser';
 import { parseOdsWorkbook } from './ods-parser';
@@ -12,6 +12,7 @@ import { parsePptxDeck } from './pptx-parser';
 import { parseOdpDeck } from './odp-parser';
 import { convertRtfToHtml, isRtfSource } from './rtf';
 import { createAssetRegistry, assetTypes } from '../../src/shared/assets';
+import { defaultImportAs, type ImportAsType } from '../../src/shared/import-types';
 import { isAudioPath } from '../../src/shared/audio';
 import { detectPdfXfa } from '../../src/shared/pdf-form';
 import { isEncryptedRecord, isPasswordEncryptedNote } from './security';
@@ -338,13 +339,44 @@ export async function readImportSource(source: string, assertCurrent: () => void
 }
 
 /**
- * Convert bytes from a supported source format into their stored form: RTF
- * becomes a sanitized standalone HTML note, and legacy .doc becomes an
- * editable plain-text note holding the extracted text (the binary format's
- * formatting is not extracted). Other formats are stored unchanged.
+ * Convert bytes from a supported source format into their stored form
+ * for the chosen import-as type. With no type given, the default
+ * applies: RTF becomes a sanitized standalone HTML note, and legacy
+ * .doc becomes an editable plain-text note holding the extracted text
+ * (the binary format's formatting is not extracted). Other formats are
+ * stored unchanged.
+ *
+ * A chosen "note" converts further: a Word .docx gives up its text as
+ * a plain-text note, and a .csv gives up its contents as a plain-text
+ * note. A chosen "file", "spreadsheet", or "other" keeps the original
+ * bytes and extension, so an RTF or .doc chosen as a file stays an RTF
+ * or .doc file instead of converting.
  */
-export function convertImportedBytes(source: string, bytes: Buffer): { bytes: Buffer; extension: string } {
+export function convertImportedBytes(
+  source: string,
+  bytes: Buffer,
+  importAs?: ImportAsType,
+): { bytes: Buffer; extension: string } {
   const extension = path.extname(source).toLowerCase();
+  const type = importAs ?? defaultImportAs(source);
+  if (type === 'note') {
+    if (extension === '.docx') {
+      const text = docxSearchText(parseDocxStructure(bytes));
+      if (!text.trim())
+        throw new Error('This Word document has no readable text to import as a note. Import it as a file instead.');
+      return { bytes: Buffer.from(text, 'utf8'), extension: '.txt' };
+    }
+    if (extension === '.csv') {
+      let text: string;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error('This CSV file is not valid text, so it cannot be imported as a note.');
+      }
+      return { bytes: Buffer.from(text, 'utf8'), extension: '.txt' };
+    }
+  }
+  if (type === 'file' || type === 'spreadsheet' || type === 'other') return { bytes, extension };
   if (extension === '.rtf') {
     const title = path.basename(source).slice(0, -extension.length);
     const html = standaloneHtml(title, sanitizeHtmlFragment(convertRtfToHtml(bytes.toString('latin1'))));

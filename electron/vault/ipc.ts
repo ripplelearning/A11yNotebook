@@ -100,6 +100,7 @@ import {
   readPointerFile,
 } from './import';
 import { isExternalDocumentPath } from './external-documents';
+import { importAsOptions, type ImportAsType } from '../../src/shared/import-types';
 import { openWithWindows } from './open-with';
 import { createLocalLibrary } from './create-library';
 import { copyLibrary, resolveBackupDestination } from './library-backup';
@@ -544,6 +545,21 @@ async function readPdfBytesForExport(vault: VaultService, relative: string): Pro
   if (!stat.isFile() || stat.size > 40 * 1024 * 1024) throw new Error('This PDF is too large to export.');
   const bytes = await readFile(target);
   return alius ? bytes : vault.decodeFileBytes(relative, bytes);
+}
+
+/**
+ * Resolve the import-as type the renderer chose for a file: the
+ * default conversion when nothing was chosen, and the chosen type
+ * when it is one of the types offered for that file. Anything else
+ * means the file changed between the prompt and the finish, so the
+ * finish refuses instead of importing it some other way.
+ */
+function resolveImportAs(source: string, importAs: unknown): ImportAsType {
+  const options = importAsOptions(source);
+  if (importAs === undefined) return options[0].type;
+  if (typeof importAs !== 'string' || !options.some((option) => option.type === importAs))
+    throw new Error('The selected file changed. Select it again.');
+  return importAs as ImportAsType;
 }
 
 async function copyImportedDocument(
@@ -3056,7 +3072,7 @@ export function setupVaultIpc(
   });
   ipcMain.handle(
     IPC_CHANNELS.vaultPasteFileComplete,
-    async (event, pending: unknown, choice: unknown, fileName: unknown) => {
+    async (event, pending: unknown, choice: unknown, fileName: unknown, importAs: unknown) => {
       assertTrusted(event, isTrustedSender);
       if (!pending || typeof pending !== 'object') throw new Error('Invalid paste request.');
       const { source, sourceInLibrary, notebookPath, destinationName } = pending as {
@@ -3090,10 +3106,11 @@ export function setupVaultIpc(
         const absolute = sourceInLibrary ? await vault.resolveEntry(source) : path.resolve(source);
         const bytes = await readImportSource(absolute, access.assertCurrent);
         access.assertCurrent();
-        const converted = convertImportedBytes(absolute, bytes);
-        // The user's name is the stem; the converted extension always
-        // wins, so an RTF paste still becomes an HTML note and a Word
-        // .doc still becomes a text note, whatever was typed.
+        const converted = convertImportedBytes(absolute, bytes, resolveImportAs(absolute, importAs));
+        // The user's name is the stem; the chosen import-as type's
+        // extension always wins, so an RTF paste still becomes an HTML
+        // note and a Word .doc still becomes a text note when "note"
+        // is chosen, whatever was typed.
         const typedStem = fileName.trim().replace(/\.[^.]*$/, '');
         const destination = `${typedStem || 'Pasted file'}${converted.extension}`;
         if (choice === 'alius') {
@@ -4460,51 +4477,59 @@ export function setupVaultIpc(
       } satisfies ImportPending;
     });
   });
-  ipcMain.handle(IPC_CHANNELS.vaultImportComplete, async (event, pending: unknown, choice: unknown) => {
-    assertTrusted(event, isTrustedSender);
-    if (!pending || typeof pending !== 'object') throw new Error('Invalid import request.');
-    const { source, sourceInLibrary, notebookPath, destinationName } = pending as {
-      source?: unknown;
-      sourceInLibrary?: unknown;
-      notebookPath?: unknown;
-      destinationName?: unknown;
-    };
-    if (
-      typeof source !== 'string' ||
-      !source ||
-      typeof sourceInLibrary !== 'boolean' ||
-      typeof notebookPath !== 'string' ||
-      typeof destinationName !== 'string' ||
-      !destinationName ||
-      (choice !== 'copy' && choice !== 'alius')
-    )
-      throw new Error('Invalid import request.');
-    const access = captureVaultAccess(event, isTrustedSender);
-    const vault = access.vault;
-    return serializeVaultOperation(async () => {
-      access.assertCurrent();
-      // Resolve the picked file again: it may have moved or changed
-      // since the prompt, and both paths re-validate it before writing.
-      const absolute = sourceInLibrary ? await vault.resolveEntry(source) : path.resolve(source);
-      if (choice === 'alius') {
-        return vault.createAlius({ source: absolute, notebookPath }, access.assertCurrent);
-      }
-      const bytes = await readImportSource(absolute, access.assertCurrent);
-      access.assertCurrent();
-      const converted = convertImportedBytes(absolute, bytes);
-      const absoluteBase = path.basename(absolute);
-      const expectedName =
-        absoluteBase.slice(0, absoluteBase.length - path.extname(absoluteBase).length) + converted.extension;
-      if (expectedName !== destinationName) throw new Error('The selected file changed. Select it again.');
-      return copyImportedDocument(
-        vault,
-        path.posix.join(notebookPath, destinationName),
-        converted.bytes,
-        false,
-        access.assertCurrent,
-      );
-    });
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.vaultImportComplete,
+    async (event, pending: unknown, choice: unknown, importAs: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (!pending || typeof pending !== 'object') throw new Error('Invalid import request.');
+      const { source, sourceInLibrary, notebookPath, destinationName } = pending as {
+        source?: unknown;
+        sourceInLibrary?: unknown;
+        notebookPath?: unknown;
+        destinationName?: unknown;
+      };
+      if (
+        typeof source !== 'string' ||
+        !source ||
+        typeof sourceInLibrary !== 'boolean' ||
+        typeof notebookPath !== 'string' ||
+        typeof destinationName !== 'string' ||
+        !destinationName ||
+        (choice !== 'copy' && choice !== 'alius')
+      )
+        throw new Error('Invalid import request.');
+      const access = captureVaultAccess(event, isTrustedSender);
+      const vault = access.vault;
+      return serializeVaultOperation(async () => {
+        access.assertCurrent();
+        // Resolve the picked file again: it may have moved or changed
+        // since the prompt, and both paths re-validate it before writing.
+        const absolute = sourceInLibrary ? await vault.resolveEntry(source) : path.resolve(source);
+        if (choice === 'alius') {
+          return vault.createAlius({ source: absolute, notebookPath }, access.assertCurrent);
+        }
+        const bytes = await readImportSource(absolute, access.assertCurrent);
+        access.assertCurrent();
+        const converted = convertImportedBytes(absolute, bytes, resolveImportAs(absolute, importAs));
+        const absoluteBase = path.basename(absolute);
+        // The pending name carries the default conversion's extension;
+        // the chosen type's extension wins instead, so only the stem
+        // has to match — a different stem means the file changed.
+        const expectedName =
+          absoluteBase.slice(0, absoluteBase.length - path.extname(absoluteBase).length) + converted.extension;
+        const expectedStem = expectedName.replace(/\.[^.]*$/, '');
+        if (expectedStem !== destinationName.replace(/\.[^.]*$/, ''))
+          throw new Error('The selected file changed. Select it again.');
+        return copyImportedDocument(
+          vault,
+          path.posix.join(notebookPath, expectedName),
+          converted.bytes,
+          false,
+          access.assertCurrent,
+        );
+      });
+    },
+  );
   ipcMain.handle(IPC_CHANNELS.vaultLocateAlius, async (event, relativePath: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relativePath !== 'string') throw new Error('Alius path must be text.');

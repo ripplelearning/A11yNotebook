@@ -172,7 +172,7 @@ describe('command surface visibility', () => {
       await waitFor(() => expect(bridge.vault.importFile).toHaveBeenCalledExactlyOnceWith('Research'));
       await screen.findByRole('dialog', { name: 'Import file' });
       fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-      await waitFor(() => expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy'));
+      await waitFor(() => expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'file'));
       menu('show-notes-files');
       expect(await screen.findByRole('gridcell', { name: 'External.pdf' })).toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

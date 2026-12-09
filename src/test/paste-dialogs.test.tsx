@@ -147,7 +147,101 @@ describe('paste dialogs', () => {
     fireEvent.click(screen.getByLabelText(/Create an Alius/));
     fireEvent.change(screen.getByRole('textbox', { name: 'File name' }), { target: { value: 'Annual report.docx' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    expect(onChoice).toHaveBeenCalledWith('alius', 'Annual report.docx');
+    expect(onChoice).toHaveBeenCalledWith('alius', 'Annual report.docx', 'file');
+  });
+
+  it('offers note or file for a Word document, defaulting to the file', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.docx',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.docx',
+          sourceName: 'Report.docx',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={onChoice}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: /^File$/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Note$/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: /^Note$/ }));
+    // The file name follows the chosen type: a note takes the .txt extension.
+    expect(screen.getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Report.txt', 'note');
+  });
+
+  it('offers note or file for an RTF file, defaulting to the note', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Letter.rtf',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Letter.html',
+          sourceName: 'Letter.rtf',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={onChoice}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: /^Note$/ })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'File name' })).toHaveValue('Letter.html');
+    fireEvent.click(screen.getByRole('radio', { name: /^File$/ }));
+    expect(screen.getByRole('textbox', { name: 'File name' })).toHaveValue('Letter.rtf');
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Letter.rtf', 'file');
+  });
+
+  it('offers spreadsheet or note for a CSV file, defaulting to the spreadsheet', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Data.csv',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Data.csv',
+          sourceName: 'Data.csv',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={onChoice}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: /^Spreadsheet$/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: /^Note$/ }));
+    expect(screen.getByRole('textbox', { name: 'File name' })).toHaveValue('Data.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Data.txt', 'note');
+  });
+
+  it('asks no import-as type for a plain-text file and imports it as a note', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.txt',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.txt',
+          sourceName: 'Report.txt',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={onChoice}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: 'Import as' })).toBeNull();
+    expect(screen.getByText('It will import as a note you can read and edit.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Report.txt', 'note');
   });
 
   it('does not ask for a file name on a plain import', () => {

@@ -182,6 +182,7 @@ import {
 } from '../shared/audio';
 import { isAllowedLinkUrl, parseLinkUrl } from '../shared/links';
 import { isAliusPath, type ImportPending } from '../shared/alius';
+import type { ImportAsType } from '../shared/import-types';
 import { isWebpagePath } from '../shared/webpage';
 import {
   entriesToFileMetadata,
@@ -3902,13 +3903,15 @@ export default function App() {
   const [importChoicePrompt, setImportChoicePrompt] = useState<ImportPending | null>(null);
   /** Pasted files also ask for the file name in the copy-or-Alius dialog; imports never do. */
   const [importChoiceAskName, setImportChoiceAskName] = useState(false);
-  const importChoiceResolver = useRef<((result: { choice: ImportDialogChoice; name?: string }) => void) | null>(null);
+  const importChoiceResolver = useRef<
+    ((result: { choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }) => void) | null
+  >(null);
 
   /** Ask copy or Alius for a pending import; resolves 'cancel' when the dialog is dismissed. */
   const askImportChoice = (
     pending: ImportPending,
     askName = false,
-  ): Promise<{ choice: ImportDialogChoice; name?: string }> =>
+  ): Promise<{ choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }> =>
     new Promise((resolve) => {
       importChoiceResolver.current = resolve;
       setImportChoiceAskName(askName);
@@ -3971,10 +3974,10 @@ export default function App() {
       setStatusMessage('Finishing this import is unavailable.');
       return null;
     }
-    const { choice } = await askImportChoice(pending);
+    const { choice, importAs } = await askImportChoice(pending);
     if (choice === 'cancel') return null;
     if (isCurrent && !isCurrent()) return null;
-    return bridge.importComplete(pending, choice);
+    return bridge.importComplete(pending, choice, importAs);
   };
 
   /**
@@ -4024,7 +4027,7 @@ export default function App() {
     return askPasteNotebook(notebooks, settings.lastNotebookPath);
   };
 
-  /** Paste one whole OS-copied file: validate, ask copy or Alius and the file name, then finish. */
+  /** Paste one whole OS-copied file: validate, ask the import-as type, copy or Alius, and the file name, then finish. */
   const pasteWholeFile = async (source: string): Promise<void> => {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge?.pasteFileStart || !bridge.pasteFileComplete) {
@@ -4034,9 +4037,9 @@ export default function App() {
     const notebookPath = await resolvePasteNotebook();
     if (!notebookPath) return;
     const pending = await bridge.pasteFileStart(source, notebookPath);
-    const { choice, name } = await askImportChoice(pending, true);
+    const { choice, name, importAs } = await askImportChoice(pending, true);
     if (choice === 'cancel' || !name) return;
-    const created = await bridge.pasteFileComplete(pending, choice, name);
+    const created = await bridge.pasteFileComplete(pending, choice, name, importAs);
     setVault(created.vault);
     if (isAliusPath(created.path)) {
       setStatusMessage(`Imported ${name} as an Alius. The original file was kept.`);
@@ -9869,9 +9872,9 @@ export default function App() {
         <ImportAliusDialog
           pending={importChoicePrompt}
           askName={importChoiceAskName}
-          onChoice={(choice, name) => {
+          onChoice={(choice, name, importAs) => {
             setImportChoicePrompt(null);
-            importChoiceResolver.current?.({ choice, name });
+            importChoiceResolver.current?.({ choice, name, importAs });
             importChoiceResolver.current = null;
           }}
         />

@@ -264,8 +264,8 @@ const bridge: NotebookBridge = {
       ipcRenderer.invoke(CHANNELS.vaultPasteFiles, sources, notebookPath),
     pasteFileStart: (source: string, notebookPath: string) =>
       ipcRenderer.invoke(CHANNELS.vaultPasteFileStart, source, notebookPath),
-    pasteFileComplete: (pending, choice, fileName) =>
-      ipcRenderer.invoke(CHANNELS.vaultPasteFileComplete, pending, choice, fileName),
+    pasteFileComplete: (pending, choice, fileName, importAs) =>
+      ipcRenderer.invoke(CHANNELS.vaultPasteFileComplete, pending, choice, fileName, importAs),
     pasteContent: (input) => ipcRenderer.invoke(CHANNELS.vaultPasteContent, input),
     pasteOrganize: (libraryPath: string, orphanFiles: string[], mode: 'one' | 'per-file', notebookName?: string) =>
       ipcRenderer.invoke(CHANNELS.vaultPasteOrganize, libraryPath, orphanFiles, mode, notebookName),
@@ -415,7 +415,8 @@ const bridge: NotebookBridge = {
     openExternal: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultOpenExternal, relativePath),
     openUrl: (url) => ipcRenderer.invoke(CHANNELS.vaultOpenUrl, url),
     importFile: (notebookPath) => ipcRenderer.invoke(CHANNELS.vaultImport, notebookPath),
-    importComplete: (pending, choice) => ipcRenderer.invoke(CHANNELS.vaultImportComplete, pending, choice),
+    importComplete: (pending, choice, importAs) =>
+      ipcRenderer.invoke(CHANNELS.vaultImportComplete, pending, choice, importAs),
     locateAlius: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultLocateAlius, relativePath),
     importAsNote: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultImportAsNote, relativePath),
     importEntry: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultImportEntry, relativePath),

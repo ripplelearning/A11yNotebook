@@ -141,7 +141,7 @@ describe('provenance-aware row activation', () => {
     expect(screen.queryByRole('heading', { name: 'Outside imported', level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Outside imported' })).not.toBeInTheDocument();
     expect(bridge.vault.importEntry).toHaveBeenCalledWith('Research/Outside.md');
-    expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy');
+    expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'note');
     expect(bridge.vault.readNote).not.toHaveBeenCalledWith(copy.path, undefined);
     expect(bridge.vault.readNote).not.toHaveBeenCalledWith('Research/Outside.md', undefined);
   });

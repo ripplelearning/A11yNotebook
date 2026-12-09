@@ -169,6 +169,9 @@ Organize Library dialog below.
 
 Use **File → New note**, **File → New notebook**, or **Tools → Import
 file**. Imported files are copied into the notebook you have selected.
+When a file can be imported more than one way, the dialog asks whether
+to import it as a note, a file, or a spreadsheet, and otherwise imports
+it the usual way.
 Making a notebook asks where it goes: the Library root by default, or
 inside the notebook you have selected. The new notebook becomes the
 selected notebook, and the app announces where it was made. Select an

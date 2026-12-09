@@ -239,6 +239,10 @@ test('paste a whole file as a copy, through the copy-or-Alius prompt', async () 
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
     await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Report.txt');
+    // A plain-text file has only one import-as type, so the dialog states
+    // it instead of asking: no Import as group appears.
+    await expect(dialog.getByRole('group', { name: 'Import as' })).toHaveCount(0);
+    await expect(dialog.getByText('It will import as a note you can read and edit.')).toBeVisible();
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
@@ -322,9 +326,72 @@ test('paste an Explorer-copied .docx file from grid focus', async () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
     await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Typing Speeds.docx');
+    // A Word document asks how to import it: a file by default, or a
+    // note holding the extracted text.
+    await expect(dialog.getByRole('radio', { name: /^File$/ })).toBeChecked();
+    await expect(dialog.getByRole('radio', { name: /^Note$/ })).toBeVisible();
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Typing Speeds.docx' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Typing Speeds.docx into Seeded.');
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+test('paste an Explorer-copied .docx file as a note, extracting its text', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Typing Speeds.docx');
+    writeFileSync(fixturePath, typingSpeedsDocx());
+    await openNotebook(page, 'Seeded');
+    await copyFileToClipboard(app, fixturePath);
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('radio', { name: /^Note$/ }).click();
+    // The file name follows the chosen type: a note takes the .txt extension.
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Typing Speeds.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Typing Speeds.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Typing Speeds.txt into Seeded.');
+    expect(readFileSync(path.join(paths.libraryDir, 'Seeded', 'Typing Speeds.txt'), 'utf8')).toBe(
+      'Typing speeds vary widely.',
+    );
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+test('paste an Explorer-copied .csv file as a note instead of a spreadsheet', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchPasteApp();
+    const { app, page, paths } = launched;
+    const fixtureDir = path.join(paths.baseDir, 'fixtures');
+    mkdirSync(fixtureDir, { recursive: true });
+    const fixturePath = path.join(fixtureDir, 'Data.csv');
+    writeFileSync(fixturePath, 'Name,Value\nAlpha,1\n', 'utf8');
+    await openNotebook(page, 'Seeded');
+    await copyFileToClipboard(app, fixturePath);
+    await focusGridRow(page, 'Seeded note.md');
+    await pressShortcut(page, 'Control+V');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    // A CSV file defaults to a spreadsheet; the note choice keeps its contents as text.
+    await expect(dialog.getByRole('radio', { name: /^Spreadsheet$/ })).toBeChecked();
+    await dialog.getByRole('radio', { name: /^Note$/ }).click();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toHaveValue('Data.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Data.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Pasted Data.txt into Seeded.');
+    expect(readFileSync(path.join(paths.libraryDir, 'Seeded', 'Data.txt'), 'utf8')).toBe('Name,Value\nAlpha,1\n');
     expect(launched.pageErrors).toEqual([]);
   } finally {
     if (launched) await closeApp(launched.app, launched.paths);

@@ -23,6 +23,7 @@ import type { DocxAnnotation, DocxAnnotationUpdate, NewDocxAnnotation } from './
 import type { EpubAnnotation, EpubAnnotationUpdate, NewEpubAnnotation } from './epub-annotations';
 import type { AttachmentPreview } from './attachments';
 import type { ImportChoice, ImportPending } from './alius';
+import type { ImportAsType } from './import-types';
 import type { PasteContentInput } from './paste-content';
 import type { NotebookSettings } from './settings';
 import type { CreateReminderInput, Reminder, SnoozeDuration, VaultReminderEvent } from './reminders';
@@ -62,11 +63,12 @@ export interface VaultBridge {
    * Nothing is written yet; the user chooses first, then `pasteFileComplete` finishes it.
    */
   pasteFileStart?(source: string, notebookPath: string): Promise<ImportPending>;
-  /** Finish a pasted file with the user's copy-or-Alius choice and file name. */
+  /** Finish a pasted file with the user's copy-or-Alius choice, file name, and import-as type. */
   pasteFileComplete?(
     pending: ImportPending,
     choice: ImportChoice,
     fileName: string,
+    importAs?: ImportAsType,
   ): Promise<{ vault: VaultInfo; path: string }>;
   /** Store pasted clipboard content (text, HTML, or an image) as a note or a file attachment. */
   pasteContent?(input: PasteContentInput): Promise<{ vault: VaultInfo; path: string }>;
@@ -288,7 +290,11 @@ export interface VaultBridge {
     notebookPath: string,
   ): Promise<ImportPending | { pointer: PointerImport } | { pointerFailed: PointerImportFailure } | null>;
   /** Finish a pending import with the user's copy-or-Alius choice; returns the created item and the updated view. */
-  importComplete?(pending: ImportPending, choice: ImportChoice): Promise<{ vault: VaultInfo; path: string }>;
+  importComplete?(
+    pending: ImportPending,
+    choice: ImportChoice,
+    importAs?: ImportAsType,
+  ): Promise<{ vault: VaultInfo; path: string }>;
   /** Pick a replacement original for a broken Alius record; returns the retargeted item and the updated view. */
   locateAlius?(path: string): Promise<{ vault: VaultInfo; path: string } | null>;
   importAsNote?(path: string): Promise<{ vault: VaultInfo; path: string }>;
