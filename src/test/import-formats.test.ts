@@ -28,6 +28,19 @@ function pptxFixture(): Buffer {
   });
 }
 
+function docxFixture(paragraphs: string[]): Buffer {
+  const wordNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const typesNs = 'http://schemas.openxmlformats.org/package/2006/content-types';
+  const body = paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('');
+  return zip({
+    '[Content_Types].xml': `<Types xmlns="${typesNs}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${relNs}"><Relationship Id="doc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `<w:document xmlns:w="${wordNs}"><w:body>${body}<w:sectPr/></w:body></w:document>`,
+    'word/styles.xml': `<w:styles xmlns:w="${wordNs}"/>`,
+  });
+}
+
 const assertCurrent = () => {};
 
 async function writeTempFile(name: string, content: string | Buffer): Promise<string> {
@@ -69,6 +82,58 @@ describe('RTF and legacy .doc import', () => {
     const result = await readImport(file, assertCurrent);
     expect(result.extension).toBe('.txt');
     expect(result.bytes.toString('utf8')).toBe('Archived text.');
+  });
+
+  it('keeps a Word document unchanged when imported as a file, its default', () => {
+    const docx = docxFixture(['Typing speeds vary widely.']);
+    const converted = convertImportedBytes('Typing Speeds.docx', docx);
+    expect(converted.extension).toBe('.docx');
+    expect(converted.bytes.equals(docx)).toBe(true);
+    const explicit = convertImportedBytes('Typing Speeds.docx', docx, 'file');
+    expect(explicit.extension).toBe('.docx');
+    expect(explicit.bytes.equals(docx)).toBe(true);
+  });
+
+  it('extracts a Word document as a text note when imported as a note', () => {
+    const docx = docxFixture(['First paragraph.', 'Second paragraph.']);
+    const converted = convertImportedBytes('Typing Speeds.docx', docx, 'note');
+    expect(converted.extension).toBe('.txt');
+    expect(converted.bytes.toString('utf8')).toBe('First paragraph.\nSecond paragraph.');
+  });
+
+  it('refuses a Word document with no readable text as a note', () => {
+    const docx = docxFixture([]);
+    expect(() => convertImportedBytes('Empty.docx', docx, 'note')).toThrow(/no readable text/);
+  });
+
+  it('keeps an RTF file unchanged when imported as a file', () => {
+    const rtf = '{\\rtf1\\ansi\\pard Hello from RTF.\\par}';
+    const converted = convertImportedBytes('Notes.rtf', Buffer.from(rtf, 'latin1'), 'file');
+    expect(converted.extension).toBe('.rtf');
+    expect(converted.bytes.toString('latin1')).toBe(rtf);
+  });
+
+  it('keeps a legacy .doc file unchanged when imported as a file', () => {
+    const doc = buildDocFixture([{ text: 'Archived text.', compressed: true }]);
+    const converted = convertImportedBytes('Old.doc', doc, 'file');
+    expect(converted.extension).toBe('.doc');
+    expect(converted.bytes.equals(doc)).toBe(true);
+  });
+
+  it('imports a CSV file as a text note when imported as a note', () => {
+    const csv = 'Name,Value\nAlpha,1\nBeta,2\n';
+    const converted = convertImportedBytes('Data.csv', Buffer.from(csv, 'utf8'), 'note');
+    expect(converted.extension).toBe('.txt');
+    expect(converted.bytes.toString('utf8')).toBe(csv);
+  });
+
+  it('keeps a CSV file unchanged when imported as a spreadsheet, its default', () => {
+    const csv = 'Name,Value\nAlpha,1\n';
+    const converted = convertImportedBytes('Data.csv', Buffer.from(csv, 'utf8'));
+    expect(converted.extension).toBe('.csv');
+    expect(converted.bytes.toString('utf8')).toBe(csv);
+    const explicit = convertImportedBytes('Data.csv', Buffer.from(csv, 'utf8'), 'spreadsheet');
+    expect(explicit.extension).toBe('.csv');
   });
 
   it('explains Google Docs pointer files instead of failing generically', async () => {
