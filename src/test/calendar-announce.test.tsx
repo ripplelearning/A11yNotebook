@@ -163,9 +163,89 @@ describe('calendar view announcements', () => {
     shortcut('6');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Reminders in Study' });
     await waitFor(() => expect(statusText()).toBe('Reminders'), { timeout: 10000 });
+    // Focus lands on the Reminders view's own heading, not the tab
+    // panel: the panel is one persistent element whose aria-label
+    // changes in the same commit as the focus move, and the screen
+    // reader announced its pre-change name instead of the new view.
+    const remindersHeading = within(screen.getByRole('tabpanel')).getByRole('heading', {
+      name: 'Reminders in Study',
+    });
+    expect(document.activeElement).toBe(remindersHeading);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
     shortcut('7');
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Cognitive Tools in Study' });
     await waitFor(() => expect(statusText()).toBe('Cognitive Tools'), { timeout: 10000 });
+    const assetsHeading = within(screen.getByRole('tabpanel')).getByRole('heading', {
+      name: 'Cognitive Tools in Study',
+    });
+    expect(document.activeElement).toBe(assetsHeading);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+    shortcut('0');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Contents in Study' });
+    await waitFor(() => expect(statusText()).toBe('Contents'), { timeout: 10000 });
+    const contentsHeading = within(screen.getByRole('tabpanel')).getByRole('heading', {
+      name: 'Contents in Study',
+    });
+    expect(document.activeElement).toBe(contentsHeading);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+  });
+
+  it('Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+0 in sequence announce and focus each view in turn', async () => {
+    // The regression test for Tristen's 1.9.36 retest: Ctrl+5 announced
+    // the Calendar, but Ctrl+6/7/0 announced nothing about the new
+    // view — navigateScreen announced in the same tick as the tab
+    // change while focus never left the tab panel. Each step must
+    // land focus on that view's own heading and announce its name.
+    setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    const steps: { key: string; heading: string; status: string }[] = [
+      { key: '5', heading: 'Calendar in Study', status: 'Calendar' },
+      { key: '6', heading: 'Reminders in Study', status: 'Reminders' },
+      { key: '7', heading: 'Cognitive Tools in Study', status: 'Cognitive Tools' },
+      { key: '0', heading: 'Contents in Study', status: 'Contents' },
+    ];
+    for (const step of steps) {
+      shortcut(step.key);
+      await within(screen.getByRole('tabpanel')).findByRole('heading', { name: step.heading });
+      await waitFor(() => expect(statusText()).toBe(step.status), { timeout: 10000 });
+      expect(document.activeElement).toBe(
+        within(screen.getByRole('tabpanel')).getByRole('heading', { name: step.heading }),
+      );
+      expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+    }
+  });
+
+  it('the menu Contents command announces Contents and lands focus on the Contents heading', async () => {
+    // The menu route reaches Contents through the command registry
+    // (showContents), not the show-* handler in App.tsx: it must
+    // take the same heading-focus path.
+    const { menu } = setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    menu('show-contents');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Contents in Study' });
+    await waitFor(() => expect(statusText()).toBe('Contents'), { timeout: 10000 });
+    expect(document.activeElement).toBe(
+      within(screen.getByRole('tabpanel')).getByRole('heading', { name: 'Contents in Study' }),
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+  });
+
+  it('pressing Ctrl+6 again with focus already on the Reminders heading announces Reminders again', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('6');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Reminders in Study' });
+    await waitFor(() => expect(statusText()).toBe('Reminders'), { timeout: 10000 });
+    const heading = within(screen.getByRole('tabpanel')).getByRole('heading', {
+      name: 'Reminders in Study',
+    });
+    expect(document.activeElement).toBe(heading);
+
+    shortcut('6');
+    // The re-announce clears the region first, then sets it again.
+    expect(statusText()).toBe('');
+    await waitFor(() => expect(statusText()).toBe('Reminders'), { timeout: 10000 });
+    expect(document.activeElement).toBe(heading);
   });
 
   it('opening an appointment from search results opens the Calendar view', async () => {

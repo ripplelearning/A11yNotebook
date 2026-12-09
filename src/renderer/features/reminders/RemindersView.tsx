@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
   groupReminders,
   type CreateReminderInput,
@@ -10,6 +10,14 @@ import { DEFAULT_REMINDER_DEFAULTS, type ReminderDefaults } from '../../../share
 
 export interface RemindersViewProps {
   title?: string;
+  /**
+   * The view heading, focused when the Reminders view opens from the
+   * keyboard (Ctrl+6): the heading mounts with the view, so its name
+   * is never the previous view's name, unlike the tab panel's
+   * aria-label, which changes in the same commit as the focus move
+   * and can be announced stale by the screen reader.
+   */
+  headingRef?: RefObject<HTMLHeadingElement>;
   reminders: Reminder[];
   notePaths: string[];
   /** Files a new reminder may link to, alongside notes. */
@@ -32,6 +40,7 @@ export interface RemindersViewProps {
 
 export default function RemindersView({
   title: headingTitle = 'Reminders',
+  headingRef,
   reminders,
   notePaths,
   filePaths = [],
@@ -146,7 +155,9 @@ export default function RemindersView({
   );
   return (
     <section aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`}>{headingTitle}</h2>
+      <h2 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
+        {headingTitle}
+      </h2>
       <button
         type="button"
         disabled={notePaths.length === 0 && filePaths.length === 0 && linkPaths.length === 0}

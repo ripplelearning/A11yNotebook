@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   assetTypes,
   createAssetRegistry,
@@ -21,6 +21,14 @@ import { OutlineEditor, MindMapEditor, GridEditor, FlashcardReview } from './ind
 
 interface Props {
   title?: string;
+  /**
+   * The workspace heading, focused when the Cognitive Tools view opens
+   * from the keyboard (Ctrl+7): the heading mounts with the view, so
+   * its name is never the previous view's name, unlike the tab panel's
+   * aria-label, which changes in the same commit as the focus move
+   * and can be announced stale by the screen reader.
+   */
+  headingRef?: RefObject<HTMLHeadingElement>;
   paths: string[];
   initialPath?: string;
   refresh: () => Promise<void>;
@@ -55,6 +63,7 @@ const STARTERS: Record<string, { extension: string; source: string }> = {
 
 export default function AssetsWorkspace({
   title = 'Cognitive tools',
+  headingRef,
   paths,
   initialPath,
   refresh,
@@ -324,7 +333,9 @@ export default function AssetsWorkspace({
 
   return (
     <section aria-labelledby="assets-heading">
-      <h2 id="assets-heading">{title}</h2>
+      <h2 id="assets-heading" ref={headingRef} tabIndex={-1}>
+        {title}
+      </h2>
       <p>
         Save changes before switching files or closing this view. Encrypted checkpoints require opted-in metadata
         protection; the latest edits within 750 milliseconds may be lost.
