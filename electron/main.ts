@@ -24,6 +24,7 @@ import {
 import type { UpdaterStatus } from '../src/shared/updater';
 import type { VaultReminderEvent } from '../src/shared/reminders';
 import { buildApplicationMenu, updateApplicationMenu as applyNativeMenuState } from './menu';
+import { startNvdaHook, type NvdaHookHandle } from './nvda-hook';
 import { setupUpdater } from './updater';
 import { setupAuthIpc } from './auth/ipc';
 import { setupOcrDataProtocol, setupOcrIpc } from './ocr-runtime';
@@ -53,6 +54,7 @@ const rendererIndexUrl = pathToFileURL(rendererIndexPath).href;
 
 let mainWindow: BrowserWindow | null = null;
 let shortcutCaptureActive = false;
+let nvdaHook: NvdaHookHandle | null = null;
 let applicationMenu: Menu | null = null;
 let nativeMenuState: NativeMenuState | null = null;
 let pendingReminderAlerts: VaultReminderEvent[] = [];
@@ -345,6 +347,17 @@ if (!app.requestSingleInstanceLock()) {
     setupShortcutCaptureIpc(isTrustedSender, setShortcutCaptureActive);
     setupZoomFactorIpc(isTrustedSender);
     setupAuthIpc(isTrustedSender);
+    ipcMain.handle(IPC_CHANNELS.nvdaHookStatus, (event) => {
+      if (!isTrustedSender(event)) throw new Error('Untrusted keyboard hook status request.');
+      return nvdaHook
+        ? nvdaHook.status()
+        : {
+            available: false,
+            installed: false,
+            platform: process.platform,
+            reason: 'not-started',
+          };
+    });
     if (wakeLaunch) {
       // Task Scheduler wake: show due alerts from the persisted
       // snapshot and re-register the next trigger. When a reminder
@@ -375,6 +388,37 @@ if (!app.requestSingleInstanceLock()) {
 
     createWindow();
 
+    // The Windows NVDA chord hook (see electron/nvda-hook): it catches
+    // Shift-Insert-C/R before NVDA swallows the Insert key, suppresses
+    // the letter, and dispatches the chord here for the renderer. On
+    // Mac/Linux, or when the native module is missing or will not
+    // install, this degrades to unavailable and the spreadsheet keeps
+    // the context-menu header commands. The hook is re-installed
+    // whenever the window regains focus (see the wrapper's watchdog):
+    // if NVDA restarts after the app, NVDA's hook becomes newest and
+    // this one goes blind until it is re-installed.
+    nvdaHook = startNvdaHook({
+      onChord: (kind) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IPC_CHANNELS.nvdaHookChord, kind);
+        }
+      },
+      // A mocked window in tests has no native handle: guard the call
+      // so importing the main process never throws there. In the real
+      // app the handle always exists; without one the hook falls back
+      // to "any window of this process" for its foreground check.
+      windowHandle:
+        mainWindow && typeof mainWindow.getNativeWindowHandle === 'function'
+          ? mainWindow.getNativeWindowHandle()
+          : null,
+      onWindowFocus: (reinstall) => {
+        app.on('browser-window-focus', reinstall);
+        return () => {
+          app.removeListener('browser-window-focus', reinstall);
+        };
+      },
+    });
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
@@ -386,6 +430,11 @@ if (!app.requestSingleInstanceLock()) {
 app.on('web-contents-created', (_event, contents) => {
   // Block <webview> entirely; A11y Notebook does not use it.
   contents.on('will-attach-webview', (event) => event.preventDefault());
+});
+
+app.on('before-quit', () => {
+  nvdaHook?.stop();
+  nvdaHook = null;
 });
 
 app.on('window-all-closed', () => {

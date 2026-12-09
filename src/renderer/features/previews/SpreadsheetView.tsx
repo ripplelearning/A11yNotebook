@@ -85,6 +85,11 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const [sheetIndex, setSheetIndex] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
+  // The latest selection, for the NVDA chord handler below: the
+  // subscription is installed once, so it reads the selection from
+  // this ref instead of closing over a stale one.
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
   // How the open edit started: typing a character commits on an arrow
@@ -453,6 +458,36 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     announce('Automatic headers restored.');
     closeCellMenu();
   };
+
+  // The latest header actions, for the NVDA chord handler below: the
+  // subscription is installed once, so it reads them from this ref
+  // instead of closing over stale ones.
+  const headerActionsRef = useRef({ setHeaderRow, setHeaderColumn });
+  headerActionsRef.current = { setHeaderRow, setHeaderColumn };
+
+  // NVDA header chords from the Windows low-level hook (see
+  // electron/nvda-hook). NVDA swallows the Insert key in its own
+  // hook, so the chord never reaches the page as a keydown; the
+  // main-process hook sees the raw Insert press, suppresses the
+  // letter, and dispatches here by IPC. NVDA+Shift+C sets the column
+  // headers — the header row for the active cell — and NVDA+Shift+R
+  // sets the row headers — the header column. The assignment is the
+  // same one the context menu makes, including the announcement and
+  // saving it for the next open. The subscription is only live while
+  // this spreadsheet is the open preview, and only on Windows: the
+  // bridge has no chord subscription on Mac or Linux, and the
+  // context menu stays the way to assign headers there. Chords that
+  // do reach the page (another reader, the CapsLock modifier) are
+  // still gated by the leaked-chord check in the grid key handler.
+  useEffect(() => {
+    const bridge = window.a11yNotebook;
+    if (!bridge?.onNvdaHookChord) return;
+    return bridge.onNvdaHookChord((kind) => {
+      const { row, column } = selectionRef.current.active;
+      if (kind === 'column') headerActionsRef.current.setHeaderRow(row);
+      else headerActionsRef.current.setHeaderColumn(column);
+    });
+  }, []);
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     // While the cell menu is open, its keys stay here: the app's global

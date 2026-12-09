@@ -16,6 +16,16 @@ files:
   - package.json
   - '!**/*.map'
 
+# Native modules cannot load from inside the asar archive, so the
+# NVDA chord hook binary (dist-electron/electron/nvda-hook/*.node,
+# built by scripts/build-nvda-hook.mjs) is unpacked. Smart unpack does
+# NOT cover it: it only detects files inside node_modules, and this
+# binary is a loose file under dist-electron. Without this entry the
+# packaged app would load-fail the hook and silently lose the NVDA
+# chords.
+asarUnpack:
+  - '**/*.node'
+
 # The on-device OCR runtime (Tesseract worker, core, and English language
 # data) ships inside the app so OCR works offline; see ocr-runtime/README.md.
 extraResources:
