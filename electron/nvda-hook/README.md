@@ -69,10 +69,14 @@ else, is narrower, auditable, and has no third-party maintainer.
   loads in Electron without a rebuild against Electron headers.
   Building needs the Visual Studio build tools and Python on the
   Windows machine.
-- electron-builder unpacks `*.node` files from the archive
-  automatically (smartUnpack), so the binary lands in
-  `app.asar.unpacked` and `require` finds it next to the compiled
-  wrapper. No `asarUnpack` entry is needed.
+- electron-builder unpacks the binary from the archive because
+  `electron-builder.yml` lists `**/*.node` under `asarUnpack` (smart
+  unpack does not cover it — it only detects files inside
+  `node_modules`, and this binary is a loose file under
+  `dist-electron`), so the binary lands in `app.asar.unpacked` and
+  `require` finds it next to the compiled wrapper. No `asarUnpack`
+  entry would mean the packaged app load-fails the hook and silently
+  loses the NVDA chords.
 - `npm run dev` never builds the native module; a developer run
   without it simply has the hook unavailable.
 

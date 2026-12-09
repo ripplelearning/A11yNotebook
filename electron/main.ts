@@ -403,7 +403,14 @@ if (!app.requestSingleInstanceLock()) {
           mainWindow.webContents.send(IPC_CHANNELS.nvdaHookChord, kind);
         }
       },
-      windowHandle: mainWindow ? mainWindow.getNativeWindowHandle() : null,
+      // A mocked window in tests has no native handle: guard the call
+      // so importing the main process never throws there. In the real
+      // app the handle always exists; without one the hook falls back
+      // to "any window of this process" for its foreground check.
+      windowHandle:
+        mainWindow && typeof mainWindow.getNativeWindowHandle === 'function'
+          ? mainWindow.getNativeWindowHandle()
+          : null,
       onWindowFocus: (reinstall) => {
         app.on('browser-window-focus', reinstall);
         return () => {
