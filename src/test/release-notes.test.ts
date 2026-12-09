@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.37')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.38')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -138,6 +138,21 @@ describe('release notes by version', () => {
     );
   });
 
+  it("1.9.37 fixes the 1.9.36 retest findings and adds Favorites: three new items and two fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.37');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(5);
+    expect(allItems(sections)).toContain(
+      'Favorites are here: mark any notebook, sub-section, note, file, template, link, spreadsheet, captured webpage, Grid sheet, or flashcard deck as a favorite, and open it from the Favorites tab (Ctrl+8) or the Favorites section in Contents. Alt+Ctrl+F favorites the selected item, Alt+0–Alt+9 open favorites whose shortcuts are assigned by picking a slot from a list in the Manage Favorites dialog, where changes are staged like Organize Library. A favorite carries a name plus an optional note; opening a template favorite creates a new note from it; a deleted favorite’s target vanishes silently; deleting a favorite asks for confirmation first.',
+    );
+    expect(allItems(sections)).toContain(
+      'The Import dialog now asks how to import a pasted or imported file when it can be imported more than one way — a .docx as a file or a note, a .doc or .rtf as a note or a file, a .csv as a spreadsheet or a note — with today’s automatic conversion as the default. The copy-versus-Alius choice is unchanged.',
+    );
+    expect(allItems(sections)).toContain(
+      '“Remove all tags” in the metadata dialog now also hides the file’s own tags, including tags that came with a captured webpage. The dialog hides them; it never edits the page text. Tags removed in 1.9.35 stay hidden only once re-removed in the dialog.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -157,11 +172,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(112);
+    expect(items).toHaveLength(117);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'Removing tags now sticks. The Tags list and the metadata dialog now read from the same source, and tags that came with a captured webpage can be removed from the dialog; removed tags stay removed after relaunch. On the first launch of 1.9.36 the search cache is rebuilt, so tags removed in 1.9.35 that still show will disappear on that rebuild; author tags stay hidden only once re-removed in the dialog.',
+      '“Remove all tags” in the metadata dialog now also hides the file’s own tags, including tags that came with a captured webpage. The dialog hides them; it never edits the page text. Tags removed in 1.9.35 stay hidden only once re-removed in the dialog.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

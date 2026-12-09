@@ -445,6 +445,29 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.37 fixes the 1.9.36 retest findings and adds Favorites. All
+  // four fixes revisit 1.9.36 fixes that did not change her retest
+  // result, and are worded as re-fixes. Favorites is new.
+  {
+    version: '1.9.37',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Favorites are here: mark any notebook, sub-section, note, file, template, link, spreadsheet, captured webpage, Grid sheet, or flashcard deck as a favorite, and open it from the Favorites tab (Ctrl+8) or the Favorites section in Contents. Alt+Ctrl+F favorites the selected item, Alt+0–Alt+9 open favorites whose shortcuts are assigned by picking a slot from a list in the Manage Favorites dialog, where changes are staged like Organize Library. A favorite carries a name plus an optional note; opening a template favorite creates a new note from it; a deleted favorite’s target vanishes silently; deleting a favorite asks for confirmation first.',
+          'The Import dialog now asks how to import a pasted or imported file when it can be imported more than one way — a .docx as a file or a note, a .doc or .rtf as a note or a file, a .csv as a spreadsheet or a note — with today’s automatic conversion as the default. The copy-versus-Alius choice is unchanged.',
+          'NVDA’s Shift-Insert-C and Shift-Insert-R now assign the header row and column in spreadsheets again (Windows only). A low-level keyboard hook in the main process catches the chords before NVDA swallows the Insert key; plain Shift+letter still types capitals. Settings shows the hook’s live status, and it never records what is typed.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Pressing Ctrl+6, Ctrl+7, or Ctrl+0 now lands focus on the newly focused view’s own heading, so the screen reader announces Reminders, Cognitive Tools, or Contents instead of the previous view’s name. Ctrl+5 already did this for the Calendar in 1.9.36.',
+          '“Remove all tags” in the metadata dialog now also hides the file’s own tags, including tags that came with a captured webpage. The dialog hides them; it never edits the page text. Tags removed in 1.9.35 stay hidden only once re-removed in the dialog.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

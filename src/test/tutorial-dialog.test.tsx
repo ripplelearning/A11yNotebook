@@ -65,12 +65,13 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.36 fixes the 1.9.35
-    // retest findings.
-    expect(screen.getByText(/Pasting \.docx and \.txt files from File Explorer/)).toBeInTheDocument();
-    expect(screen.getByText(/Typing a capital letter directly/)).toBeInTheDocument();
-    expect(screen.getByText(/Pressing Ctrl\+5 now lands focus on the Calendar/)).toBeInTheDocument();
-    expect(screen.getByText(/Removing tags now sticks/)).toBeInTheDocument();
+    // Only the running version's entries: 1.9.37 fixes the 1.9.36
+    // retest findings and adds Favorites.
+    expect(screen.getByText(/Favorites are here/)).toBeInTheDocument();
+    expect(screen.getByText(/The Import dialog now asks how to import/)).toBeInTheDocument();
+    expect(screen.getByText(/Shift-Insert-C and Shift-Insert-R now assign/)).toBeInTheDocument();
+    expect(screen.getByText(/Pressing Ctrl\+6, Ctrl\+7, or Ctrl\+0 now lands focus/)).toBeInTheDocument();
+    expect(screen.getByText(/Remove all tags\u201d in the metadata dialog now also hides/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
@@ -79,8 +80,9 @@ describe('Tutorial dialog', () => {
 
   it("shows only the current version's entries in What's New mode", () => {
     render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
-    expect(screen.getByText(/Pasting \.docx and \.txt files from File Explorer/)).toBeInTheDocument();
-    expect(screen.getByText(/Typing a capital letter directly/)).toBeInTheDocument();
+    expect(screen.getByText(/Favorites are here/)).toBeInTheDocument();
+    expect(screen.getByText(/The Import dialog now asks how to import/)).toBeInTheDocument();
+    expect(screen.getByText(/Shift-Insert-C and Shift-Insert-R now assign/)).toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();
   });
