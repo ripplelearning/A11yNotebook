@@ -260,8 +260,28 @@ export default function NoteMetadataDialog({
   const removeRow = (index: number) => {
     const row = rows[index];
     if (!row) return;
+    // "Remove all tags" also hides the tags the file itself carries:
+    // the sidecar tags row is only half the tags — the author hashtags
+    // in the page text are removed through removedFileTagsState, and
+    // remove-all never touched that record, so the author tags came
+    // straight back in the Tags list after remove-all plus Add tag
+    // (1.9.36 retest). The file itself is not changed; the tags are
+    // hidden from the Tags list, and adding a tag with the same name
+    // shows it again.
+    if (row.key.toLowerCase() === 'tags') {
+      const hidden = visibleFileTags.map((tag) => tag.toLocaleLowerCase());
+      if (hidden.length > 0) {
+        setRemovedFileTagsState((current) => [...current, ...hidden.filter((tag) => !current.includes(tag))]);
+      }
+      setAnnouncement(
+        hidden.length > 0
+          ? `Removed all tags. Hidden ${hidden.length === 1 ? '1 tag' : `${hidden.length} tags`} from the file.`
+          : 'Removed all tags.',
+      );
+    } else {
+      setAnnouncement(`Removed field ${row.key}.`);
+    }
     setRows((current) => current.filter((_, i) => i !== index));
-    setAnnouncement(`Removed field ${row.key}.`);
     // Focus the next row's first field, the previous row's, or the new
     // field name when no rows remain.
     if (rows.length <= 1) {
