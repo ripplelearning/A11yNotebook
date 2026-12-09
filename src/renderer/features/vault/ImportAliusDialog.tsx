@@ -40,7 +40,10 @@ function singleTypeSentence(type: ImportAsType): string {
  */
 export default function ImportAliusDialog({ pending, askName, onChoice }: Props) {
   const [choice, setChoice] = useState<ImportChoice>('copy');
-  const options = importAsOptions(pending.sourceName);
+  // A pending import always names its source, but a caller that hands
+  // the dialog something else must not crash the app: an unknown name
+  // simply offers the single "other" type.
+  const options = importAsOptions(pending.sourceName ?? '');
   const [importAs, setImportAs] = useState<ImportAsType>(options[0].type);
   const [name, setName] = useState(pending.destinationName);
   const [error, setError] = useState('');
