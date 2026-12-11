@@ -119,9 +119,137 @@ describe('DOCX semantic reader', () => {
     // A change observed after the load started is a real external
     // change: the reader reports it and clears the document.
     act(() => onChanged?.({ paths: ['Guide.docx'], changedAt: Date.now() }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The document changed. Reopen it to continue reading.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('The document changed. Reopen it to continue reading.');
     expect(screen.queryByText('Find this paragraph')).not.toBeInTheDocument();
+  });
+
+  // 1.9.37 retest, her exact steps: import a .docx as a file, open it
+  // quickly from Notes and Files — it said "The document changed" and
+  // the contents were unreadable. The watcher's batch was extended by
+  // an unrelated later change, re-stamping the whole batch after the
+  // open; the document's own path time predates the open, so the
+  // contents must stay readable. Covers a copy and an Alius record.
+  it.each(['Guide.docx', 'Guide.docx.alius'])(
+    'stays readable when an unrelated change extends the import batch (%s)',
+    async (path) => {
+      let onChanged:
+        | ((event: { paths: string[]; changedAt?: number; changedAtByPath?: Record<string, number> }) => void)
+        | undefined;
+      window.a11yNotebook = {
+        vault: {
+          readDocxStructure: vi.fn(async () => structure),
+          getBookmarks: vi.fn(async () => []),
+          onSecurityLocked: () => () => undefined,
+          onChanged: (
+            callback: (event: {
+              paths: string[];
+              changedAt?: number;
+              changedAtByPath?: Record<string, number>;
+            }) => void,
+          ) => {
+            onChanged = callback;
+            return () => {
+              onChanged = undefined;
+            };
+          },
+        },
+      } as unknown as NotebookBridge;
+
+      render(<DocxReader path={path} />);
+      expect(await screen.findByRole('heading', { name: 'Accessible guide' })).toBeInTheDocument();
+
+      const now = Date.now();
+      act(() =>
+        onChanged?.({
+          paths: [path, 'Unrelated.md'],
+          // The batch stamp is the unrelated change, after the open.
+          changedAt: now,
+          changedAtByPath: { [path]: now - 5000, 'Unrelated.md': now },
+        }),
+      );
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByText('Find this paragraph')).toBeInTheDocument();
+    },
+  );
+
+  it('offers a focused Reopen button on a genuine change and reloads in place', async () => {
+    let onChanged:
+      ((event: { paths: string[]; changedAt?: number; changedAtByPath?: Record<string, number> }) => void) | undefined;
+    const readDocxStructure = vi.fn(async () => structure);
+    window.a11yNotebook = {
+      vault: {
+        readDocxStructure,
+        getBookmarks: vi.fn(async () => []),
+        onSecurityLocked: () => () => undefined,
+        onChanged: (
+          callback: (event: { paths: string[]; changedAt?: number; changedAtByPath?: Record<string, number> }) => void,
+        ) => {
+          onChanged = callback;
+          return () => {
+            onChanged = undefined;
+          };
+        },
+      },
+    } as unknown as NotebookBridge;
+
+    render(<DocxReader path="Guide.docx" />);
+    expect(await screen.findByRole('heading', { name: 'Accessible guide' })).toBeInTheDocument();
+    expect(readDocxStructure).toHaveBeenCalledTimes(1);
+
+    // The document itself changes on disk after the open: no silent
+    // reload and no silent keep-old — the message, with focus landed
+    // on the Reopen button so Enter reopens.
+    const now = Date.now();
+    act(() =>
+      onChanged?.({
+        paths: ['Guide.docx'],
+        changedAt: now,
+        changedAtByPath: { 'Guide.docx': now },
+      }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('The document changed. Reopen it to continue reading.');
+    expect(screen.queryByText('Find this paragraph')).not.toBeInTheDocument();
+    const reopen = screen.getByRole('button', { name: 'Reopen document' });
+    expect(reopen).toHaveFocus();
+    expect(readDocxStructure).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(reopen);
+    expect(await screen.findByText('Find this paragraph')).toBeInTheDocument();
+    expect(readDocxStructure).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Focus lands on the document heading, announcing the title.
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Accessible guide' })).toHaveFocus());
+  });
+
+  it('treats a whole-library change timed after the load as a genuine change', async () => {
+    let onChanged:
+      ((event: { paths: string[]; changedAt?: number; changedAtByPath?: Record<string, number> }) => void) | undefined;
+    window.a11yNotebook = {
+      vault: {
+        readDocxStructure: vi.fn(async () => structure),
+        getBookmarks: vi.fn(async () => []),
+        onSecurityLocked: () => () => undefined,
+        onChanged: (
+          callback: (event: { paths: string[]; changedAt?: number; changedAtByPath?: Record<string, number> }) => void,
+        ) => {
+          onChanged = callback;
+          return () => {
+            onChanged = undefined;
+          };
+        },
+      },
+    } as unknown as NotebookBridge;
+
+    render(<DocxReader path="Guide.docx" />);
+    expect(await screen.findByRole('heading', { name: 'Accessible guide' })).toBeInTheDocument();
+
+    // Empty paths, observed before the load: already reflected.
+    act(() => onChanged?.({ paths: [], changedAt: Date.now() - 5000, changedAtByPath: { '': Date.now() - 5000 } }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Find this paragraph')).toBeInTheDocument();
+
+    act(() => onChanged?.({ paths: [], changedAt: Date.now(), changedAtByPath: { '': Date.now() } }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The document changed. Reopen it to continue reading.');
+    expect(screen.getByRole('button', { name: 'Reopen document' })).toHaveFocus();
   });
 });

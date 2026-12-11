@@ -70,7 +70,51 @@ describe('external vault watcher', () => {
     expect(events[0].changedAt).toBeGreaterThanOrEqual(beforeWrite - 1000);
     expect(events[0].changedAt).toBeLessThanOrEqual(afterEvent);
     expect(events[0].paths).toContain('Work/one.md');
+    expect(events[0].changedAtByPath?.['Work/one.md']).toBeGreaterThanOrEqual(beforeWrite - 1000);
+    expect(events[0].changedAtByPath?.['Work/one.md']).toBeLessThanOrEqual(afterEvent);
   });
+
+  // 1.9.37 retest: importing a .docx as a file (copy or Alius) and
+  // opening it quickly from Notes and Files said "The document
+  // changed." One timestamp for the whole debounced batch let an
+  // unrelated later change re-stamp the imported document's path, so
+  // the reader judged it changed after it opened. Each path must keep
+  // its own observed time.
+  it.skipIf(process.platform === 'darwin')(
+    'keeps each path at its own observed time when an unrelated change extends the batch',
+    async () => {
+      const root = await folder();
+      await mkdir(path.join(root, 'Work'));
+      const events: VaultChangedEvent[] = [];
+      const watcher = await createVaultWatcher(
+        root,
+        (event) => {
+          events.push(event);
+        },
+        { recursive: false, debounceMs: 400 },
+      );
+      disposables.push(watcher);
+      // The import writes the document (and, for an Alius, its record).
+      await writeFile(path.join(root, 'Work', 'Guide.docx'), 'docx bytes');
+      await writeFile(path.join(root, 'Work', 'Guide.docx.alius'), 'alius record');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // She opens the document now; an unrelated change (another file,
+      // a sync-folder touch) lands afterwards and extends the batch.
+      const openedAt = Date.now();
+      await writeFile(path.join(root, 'Work', 'Unrelated.md'), 'unrelated');
+      await vi.waitFor(() => expect(events.some((event) => event.paths.includes('Work/Unrelated.md'))).toBe(true), {
+        timeout: 3000,
+      });
+      const batch = events.find((event) => event.paths.includes('Work/Guide.docx'));
+      expect(batch).toBeDefined();
+      // The document paths keep their pre-open times even though the
+      // batch itself was stamped by the later unrelated change.
+      expect(batch?.changedAtByPath?.['Work/Guide.docx']).toBeLessThanOrEqual(openedAt);
+      expect(batch?.changedAtByPath?.['Work/Guide.docx.alius']).toBeLessThanOrEqual(openedAt);
+      const unrelated = events.find((event) => event.paths.includes('Work/Unrelated.md'));
+      expect(unrelated?.changedAtByPath?.['Work/Unrelated.md']).toBeGreaterThanOrEqual(openedAt);
+    },
+  );
 
   it('reconciles new, renamed, and deleted directories without restarting', async () => {
     const root = await folder();

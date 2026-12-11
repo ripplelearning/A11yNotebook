@@ -195,6 +195,14 @@ export default function DocxReader({ path }: Props) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
   const [error, setError] = useState('');
+  /** The open document genuinely changed on disk: offer Reopen, never reload silently. */
+  const [documentChanged, setDocumentChanged] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const reopenButtonRef = useRef<HTMLButtonElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  /** Set by Reopen: when the fresh copy loads, land focus on its heading. */
+  const focusHeadingOnLoadRef = useRef(false);
   const [annotations, setAnnotations] = useState<DocxAnnotation[]>([]);
   const [draft, setDraft] = useState<{ anchor: DocxAnnotationAnchor; editing?: DocxAnnotation } | null>(null);
   const [annotationBusy, setAnnotationBusy] = useState(false);
@@ -283,6 +291,7 @@ export default function DocxReader({ path }: Props) {
     setDraft(null);
     setAnnotationStatus('');
     setError('');
+    setDocumentChanged(false);
     setSearch('');
     setCurrentIndex(0);
     const vault = window.a11yNotebook?.vault;
@@ -313,27 +322,61 @@ export default function DocxReader({ path }: Props) {
       setError('The library was locked. Unlock it to continue reading this DOCX.');
     });
     const unsubscribeChanged = vault.onChanged((event) => {
-      // A change the watcher observed before this load started is
-      // already reflected in what was just read — the import's own
-      // write, whose debounced event can arrive after the imported
-      // document is opened. Only a change observed after the load
-      // started means the document changed under the reader.
-      if (event.changedAt !== undefined && event.changedAt < loadStartedAt) return;
-      if (!event.paths.length || event.paths.includes(path)) {
-        cancelled = true;
-        setStructure(null);
-        setBookmarked(false);
-        setAnnotations([]);
-        setCurrentIndex(0);
-        setError('The document changed. Reopen it to continue reading.');
-      }
+      if (event.paths.length && !event.paths.includes(path)) return;
+      // Judge by THIS path's own observed time, not the batch's: an
+      // unrelated later change extends the watcher's debounced batch,
+      // and the batch time alone used to re-stamp a just-imported
+      // document (copy or Alius record alike) as changed after it was
+      // opened, making it unreadable. A change observed no later than
+      // this load started is already reflected in what was read — the
+      // import's own write, whose debounced event can arrive after
+      // the imported document is opened. Only a change to this path
+      // observed after the load started means the document changed
+      // under the reader. An empty paths list means the whole library
+      // may have changed, timed under the empty path.
+      const observedAt =
+        (event.paths.includes(path) ? event.changedAtByPath?.[path] : event.changedAtByPath?.['']) ??
+        event.changedAt;
+      if (observedAt !== undefined && observedAt <= loadStartedAt) return;
+      cancelled = true;
+      setStructure(null);
+      setBookmarked(false);
+      setAnnotations([]);
+      setCurrentIndex(0);
+      setDocumentChanged(true);
+      setError('The document changed. Reopen it to continue reading.');
     });
     return () => {
       cancelled = true;
       unsubscribeLock?.();
       unsubscribeChanged();
     };
-  }, [path]);
+  }, [path, reloadKey]);
+
+  // When the document is cleared under the reader, its content (and
+  // whatever held focus) unmounts: land focus on the Reopen button so
+  // a screen reader user is not stranded on the page body, with the
+  // alert message immediately before the button. Other errors land
+  // focus on the alert text itself.
+  useEffect(() => {
+    if (!error || structure) return;
+    if (documentChanged) reopenButtonRef.current?.focus();
+    else errorRef.current?.focus();
+  }, [error, documentChanged, structure]);
+
+  // After Reopen loads the fresh copy, land focus on the document
+  // heading so the title is announced and reading resumes from the top.
+  useEffect(() => {
+    if (structure && focusHeadingOnLoadRef.current) {
+      focusHeadingOnLoadRef.current = false;
+      headingRef.current?.focus();
+    }
+  }, [structure]);
+
+  const reopenDocument = useCallback(() => {
+    focusHeadingOnLoadRef.current = true;
+    setReloadKey((key) => key + 1);
+  }, []);
 
   const navigate = useCallback((index: number, focus = true) => {
     setCurrentIndex(index);
@@ -537,7 +580,19 @@ export default function DocxReader({ path }: Props) {
     );
   };
 
-  if (error && !structure) return <p role="alert">{error}</p>;
+  if (error && !structure)
+    return (
+      <div>
+        <p role="alert" tabIndex={-1} ref={errorRef}>
+          {error}
+        </p>
+        {documentChanged ? (
+          <button type="button" ref={reopenButtonRef} onClick={reopenDocument}>
+            Reopen document
+          </button>
+        ) : null}
+      </div>
+    );
   if (!structure) return <p role="status">Reading DOCX structure locally…</p>;
   const title = structure.title || path.split('/').at(-1) || 'DOCX document';
   const count = structure.blocks.length;
@@ -548,7 +603,9 @@ export default function DocxReader({ path }: Props) {
 
   return (
     <section aria-label="DOCX document reader" data-docx-path={path}>
-      <h3>{title}</h3>
+      <h3 tabIndex={-1} ref={headingRef}>
+        {title}
+      </h3>
       {structure.author || structure.created ? (
         <p>
           {structure.author ? `Author: ${structure.author}` : ''}

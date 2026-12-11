@@ -244,6 +244,98 @@ describe('paste dialogs', () => {
     expect(onChoice).toHaveBeenCalledWith('copy', 'Report.txt', 'note');
   });
 
+  // 1.9.37 retest: pasting a file that can import more than one way
+  // opened with focus in the File name textbox; focus belongs on the
+  // Import As options, with the focused option's description spoken.
+  it('opens a pasted multi-type file on the checked Import As option, not the file name', () => {
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.docx',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.docx',
+          sourceName: 'Report.docx',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={vi.fn()}
+      />,
+    );
+    const file = screen.getByRole('radio', { name: /^File$/ });
+    expect(file).toBeChecked();
+    expect(file).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'File name' })).not.toHaveFocus();
+    expect(file).toHaveAccessibleDescription('Keep the Word document as a file. It opens in the document reader.');
+    expect(screen.getByRole('radio', { name: /^Note$/ })).toHaveAccessibleDescription(
+      'Extract the document text into an editable text note. Formatting is not kept.',
+    );
+    expect(screen.getByRole('radio', { name: /Make a copy/ })).toHaveAccessibleDescription(
+      'A separate copy is stored in the library. The original file is left unchanged.',
+    );
+    // The autofocus marker follows the checked option, so the dialog's
+    // focus recovery returns to the current choice, not a stale first.
+    fireEvent.click(screen.getByRole('radio', { name: /^Note$/ }));
+    expect(screen.getByRole('radio', { name: /^Note$/ })).toHaveAttribute('data-autofocus');
+    expect(file).not.toHaveAttribute('data-autofocus');
+  });
+
+  it('opens a plain import of a multi-type file on the checked Import As option', () => {
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Data.csv',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Data.csv',
+          sourceName: 'Data.csv',
+          libraryEncrypted: false,
+        }}
+        onChoice={vi.fn()}
+      />,
+    );
+    const spreadsheet = screen.getByRole('radio', { name: /^Spreadsheet$/ });
+    expect(spreadsheet).toBeChecked();
+    expect(spreadsheet).toHaveFocus();
+    expect(spreadsheet).toHaveAccessibleDescription('Import as a spreadsheet you can open and edit.');
+  });
+
+  it('keeps opening focus in the file name for a pasted single-type file', () => {
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.txt',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.txt',
+          sourceName: 'Report.txt',
+          libraryEncrypted: false,
+        }}
+        askName
+        onChoice={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('textbox', { name: 'File name' })).toHaveFocus();
+  });
+
+  it('opens a plain import of a single-type file on the Make a copy option', () => {
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.pdf',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.pdf',
+          sourceName: 'Report.pdf',
+          libraryEncrypted: false,
+        }}
+        onChoice={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: 'Import as' })).toBeNull();
+    expect(screen.getByRole('radio', { name: /Make a copy/ })).toHaveFocus();
+  });
+
   it('does not ask for a file name on a plain import', () => {
     render(
       <ImportAliusDialog

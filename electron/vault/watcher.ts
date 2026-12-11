@@ -17,11 +17,17 @@ export async function createVaultWatcher(
   options: VaultWatcherOptions = {},
 ) {
   const watchers = new Map<string, FSWatcher>();
-  const pending = new Set<string>();
+  /**
+   * Pending paths with the epoch milliseconds when each path's own most
+   * recent change was observed. Per-path times matter: one timestamp
+   * for the whole debounced batch let an unrelated later change
+   * re-stamp every path in the batch, so a just-imported document
+   * opened quickly was reported as changed after it opened when only
+   * some other file had changed since.
+   */
+  const pending = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  /** Epoch milliseconds of the most recent observed change in the pending batch. */
-  let lastEventAt = 0;
   let recursive = options.recursive ?? (process.platform === 'win32' || process.platform === 'darwin');
   let running: Promise<void> = Promise.resolve();
 
@@ -40,24 +46,25 @@ export async function createVaultWatcher(
   const REPORTED_STORE_PATHS = new Set(['.a11ynotebook/calendar.json', '.a11ynotebook/task-links.json']);
 
   function schedule(relative: string) {
-    if (closed || (relative && !REPORTED_STORE_PATHS.has(relative) && !isVisibleVaultPath(relative)))
-      return;
-    pending.add(relative);
-    lastEventAt = Date.now();
+    if (closed || (relative && !REPORTED_STORE_PATHS.has(relative) && !isVisibleVaultPath(relative))) return;
+    pending.set(relative, Date.now());
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
       running = running
         .then(async () => {
           if (closed || !pending.size) return;
-          const paths = [...pending].sort();
+          // Seal the batch's paths with their own timestamps: a change
+          // that arrives during the reconcile below belongs to the
+          // next batch, not this one — including a fresh change to a
+          // path already in this batch, whose newer time must not be
+          // folded into the sealed batch or lost.
+          const changedAtByPath: Record<string, number> = Object.fromEntries(pending);
+          const paths = Object.keys(changedAtByPath).sort();
           pending.clear();
-          // Seal the batch's timestamp with its paths: a change that
-          // arrives during the reconcile below belongs to the next
-          // batch, not this one.
-          const changedAt = lastEventAt;
+          const changedAt = Math.max(...Object.values(changedAtByPath));
           if (!recursive) await reconcile();
-          if (!closed) await onChanged({ vaultPath: root, paths, changedAt });
+          if (!closed) await onChanged({ vaultPath: root, paths, changedAt, changedAtByPath });
         })
         .catch(report);
     }, options.debounceMs ?? 100);
