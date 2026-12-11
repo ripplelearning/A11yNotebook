@@ -2058,6 +2058,10 @@ export default function App() {
         isCurrent: stillCurrent,
       });
       if (!stillCurrent()) return;
+      // Apply the seeding run's library view only when it is this
+      // library's view: a view for another library must never replace
+      // the open one (refreshVault path-guards the same way).
+      if (result.latestLibrary && result.latestLibrary.path !== root) return;
       if (result.latestLibrary) setVault(result.latestLibrary);
       if (result.allSeeded) void persistSettings((prev) => ({ ...prev, templatesSeeded: true }));
     })();
@@ -2827,9 +2831,18 @@ export default function App() {
 
   // After closing a note or file, focus returns to the Notes and Files grid —
   // to the closed item's cell when it is still listed, otherwise to the grid's
-  // active cell. Runs after render so the grid exists.
+  // active cell. A just-created notebook likewise takes grid focus on its
+  // own row in the Notebooks grid: the creation dialog's focus restore
+  // returns to the cell that held focus before it opened, and focusing
+  // that cell would reselect the old notebook, undoing the new
+  // notebook's selection. Runs after render so the grid exists, and
+  // after the closing dialog's focus restore, so this landing wins.
   useEffect(() => {
-    if (pendingGridFocusPath === undefined || selectedTab !== 'notes-files') return;
+    if (pendingGridFocusPath === undefined) return;
+    if (selectedTab !== 'notes-files' && selectedTab !== 'notebooks') {
+      setPendingGridFocusPath(undefined);
+      return;
+    }
     const panel = tabPanelRef.current;
     const cells = panel ? Array.from(panel.querySelectorAll<HTMLElement>('[role="grid"] [role="gridcell"]')) : [];
     const target =
@@ -6183,9 +6196,11 @@ export default function App() {
       );
       if (request.action === 'new-notebook') {
         // The new notebook becomes the selected notebook, so its Notes
-        // and Files view is one step away.
+        // and Files view is one step away. Grid focus lands on its row
+        // once the dialog closes (see pendingGridFocusPath).
         setSelectedNotebookPath(relative);
         setTreeSelection(relative);
+        setPendingGridFocusPath(relative);
       }
       if (request.action === 'new-note')
         await openEntry(
