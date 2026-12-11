@@ -31,6 +31,8 @@ export interface NewFromTemplateDialogProps {
    */
   templates?: NoteTemplate[];
   initialNotebookPath?: string;
+  /** Template to pre-select (its NoteTemplate id), e.g. the one activated in the Templates view. */
+  initialTemplateId?: string;
 }
 
 export default function NewFromTemplateDialog({
@@ -39,10 +41,15 @@ export default function NewFromTemplateDialog({
   onClose,
   templates = [],
   initialNotebookPath,
+  initialTemplateId,
 }: NewFromTemplateDialogProps) {
   const id = useId();
   const availableTemplates = templates;
-  const [templateId, setTemplateId] = useState(availableTemplates[0]?.id ?? '');
+  const [templateId, setTemplateId] = useState(
+    availableTemplates.some((item) => item.id === initialTemplateId)
+      ? (initialTemplateId as string)
+      : (availableTemplates[0]?.id ?? ''),
+  );
   const [notebookPath, setNotebookPath] = useState(initialNotebookPath ?? notebooks[0]?.path ?? '');
   const [title, setTitle] = useState('');
   const [format, setFormat] = useState<'markdown' | 'html'>('markdown');
