@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  gridHeaderSheetName,
   isEmptyHeaderOverrides,
   isEmptySpreadsheetHeadersBySheet,
   normalizeHeaderOverrides,
@@ -59,5 +60,12 @@ describe('spreadsheet header persistence', () => {
   it('knows when a file’s per-sheet map holds nothing worth storing', () => {
     expect(isEmptySpreadsheetHeadersBySheet({})).toBe(true);
     expect(isEmptySpreadsheetHeadersBySheet({ Budget: { row: 1 } })).toBe(false);
+  });
+  it('keys a Cognitive Tools grid assignment by base name, matching the CSV sheet name', () => {
+    expect(gridHeaderSheetName('Data/Budget.csv')).toBe('Budget');
+    expect(gridHeaderSheetName('Data/Budget.grid.md')).toBe('Budget');
+    expect(gridHeaderSheetName('Budget.GRID.MD')).toBe('Budget');
+    expect(gridHeaderSheetName('Data/My Grid.csv')).toBe('My Grid');
+    expect(gridHeaderSheetName('Data/.csv')).toBe('Sheet');
   });
 });

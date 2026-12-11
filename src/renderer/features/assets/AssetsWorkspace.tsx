@@ -580,6 +580,8 @@ export default function AssetsWorkspace({
         {!sourceRecovery && asset && ['grid', 'markdown-grid'].includes(asset.type) ? (
           <GridEditor
             value={grid}
+            path={asset.path}
+            announce={announce}
             format={asset.type === 'grid' ? 'csv' : 'markdown'}
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {
