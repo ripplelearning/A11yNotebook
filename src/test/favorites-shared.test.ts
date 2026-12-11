@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   FAVORITE_SHORTCUT_SLOTS,
+  addedToFavoritesMessage,
+  backfillFavoriteShortcuts,
+  favoriteGridSuffix,
   favoriteTypeLabel,
   isFavoriteShortcutSlot,
+  nextAvailableFavoriteShortcut,
   nextFavoriteOrder,
   normalizeFavorite,
   sortFavorites,
@@ -21,9 +25,8 @@ const favorite = (patch: Partial<VaultFavorite> = {}): VaultFavorite => ({
 });
 
 describe('favorites shared helpers', () => {
-  it('offers exactly the Alt+0..Alt+9 slots', () => {
+  it('offers the Alt+1..Alt+9 then Alt+0 slots in assignment order', () => {
     expect(FAVORITE_SHORTCUT_SLOTS).toEqual([
-      'Alt+0',
       'Alt+1',
       'Alt+2',
       'Alt+3',
@@ -33,6 +36,7 @@ describe('favorites shared helpers', () => {
       'Alt+7',
       'Alt+8',
       'Alt+9',
+      'Alt+0',
     ]);
     expect(isFavoriteShortcutSlot('Alt+3')).toBe(true);
     expect(isFavoriteShortcutSlot('Ctrl+3')).toBe(false);
@@ -82,6 +86,57 @@ describe('favorites shared helpers', () => {
       ]),
     ).toBeNull();
     expect(validateFavoritesList({})).toBeNull();
+    expect(validateFavoritesList([favorite(), favorite({ path: 'B.md', order: 1 })])).toBeNull();
+  });
+
+  it('auto-assigns the lowest free slot, reuses freed slots, and stops at ten', () => {
+    expect(nextAvailableFavoriteShortcut([])).toBe('Alt+1');
+    expect(nextAvailableFavoriteShortcut([favorite({ shortcut: 'Alt+1' })])).toBe('Alt+2');
+    // Alt+2 freed by a removal is reused before higher slots.
+    expect(
+      nextAvailableFavoriteShortcut([
+        favorite({ shortcut: 'Alt+1' }),
+        favorite({ id: '2', path: 'B.md', shortcut: 'Alt+3' }),
+      ]),
+    ).toBe('Alt+2');
+    // Alt+0 is assigned last.
+    const nineTaken = FAVORITE_SHORTCUT_SLOTS.slice(0, 9).map((shortcut, index) =>
+      favorite({ id: String(index), path: `${index}.md`, order: index, shortcut }),
+    );
+    expect(nextAvailableFavoriteShortcut(nineTaken)).toBe('Alt+0');
+    const tenTaken = FAVORITE_SHORTCUT_SLOTS.map((shortcut, index) =>
+      favorite({ id: String(index), path: `${index}.md`, order: index, shortcut }),
+    );
+    expect(nextAvailableFavoriteShortcut(tenTaken)).toBeUndefined();
+  });
+
+  it('backfills shortcut-less favorites in display order, respecting a deliberate no-shortcut', () => {
+    const list = [
+      favorite({ id: 'b', path: 'B.md', order: 1 }),
+      favorite({ id: 'a', path: 'A.md', order: 0, shortcut: 'Alt+2' }),
+      favorite({ id: 'c', path: 'C.md', order: 2, noShortcut: true }),
+      favorite({ id: 'd', path: 'D.md', order: 3 }),
+    ];
+    const backfilled = backfillFavoriteShortcuts(list);
+    expect(backfilled.find((item) => item.id === 'b')?.shortcut).toBe('Alt+1');
+    expect(backfilled.find((item) => item.id === 'd')?.shortcut).toBe('Alt+3');
+    expect(backfilled.find((item) => item.id === 'c')?.shortcut).toBeUndefined();
+    // Nothing to assign returns the list unchanged.
+    expect(backfillFavoriteShortcuts(backfilled)).toBe(backfilled);
+    // All ten taken: the eleventh stays shortcut-less.
+    const full = FAVORITE_SHORTCUT_SLOTS.map((shortcut, index) =>
+      favorite({ id: String(index), path: `${index}.md`, order: index, shortcut }),
+    );
+    const eleventh = favorite({ id: 'x', path: 'X.md', order: 10 });
+    expect(backfillFavoriteShortcuts([...full, eleventh])).toEqual([...full, eleventh]);
+  });
+
+  it('words the added announcement and grid suffix with and without a shortcut', () => {
+    expect(addedToFavoritesMessage('Plan', 'Alt+1')).toBe('Added Plan to Favorites, shortcut Alt+1.');
+    expect(addedToFavoritesMessage('Plan', undefined)).toBe('Added Plan to Favorites.');
+    expect(favoriteGridSuffix(favorite({ shortcut: 'Alt+1' }))).toBe(', favorite, Alt+1');
+    expect(favoriteGridSuffix(favorite())).toBe(', favorite');
+    expect(normalizeFavorite(favorite({ noShortcut: true }))?.noShortcut).toBe(true);
   });
 
   it('computes the next order value', () => {

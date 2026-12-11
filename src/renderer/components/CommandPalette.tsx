@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { COMMANDS, defaultShortcut, type CommandId } from '../../shared/command-registry';
+import { defaultShortcut, getPaletteCommands, type CommandId } from '../../shared/command-registry';
 import Modal from './Modal';
 import type { NotebookSettings } from '../../shared/settings';
 
@@ -16,10 +16,11 @@ export default function CommandPalette({ onRun, onClose, shortcuts = {}, isMac =
 
   const filteredCommands = useMemo(() => {
     const normalized = query.trim().toLowerCase();
+    const paletteCommands = getPaletteCommands();
     if (!normalized) {
-      return COMMANDS;
+      return paletteCommands;
     }
-    return COMMANDS.filter(
+    return paletteCommands.filter(
       (command) =>
         command.label.toLowerCase().includes(normalized) ||
         command.aliases?.some((alias) => alias.toLowerCase().includes(normalized)) ||

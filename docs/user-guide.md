@@ -615,20 +615,29 @@ so instead of writing a note that is identical.
 Favorites are quick links to the items you open most: notebooks,
 sub-sections, notes, files, templates, links, spreadsheets, captured
 webpages, and cognitive tools such as Grid sheets and flashcard decks.
-Add the selected item with **Add to Favorites** from its context menu,
-from the command palette, or with Ctrl+Alt+F. More than ten favorites
-are allowed. Open the Favorites view with Ctrl+8 (or from the View
-menu, or from the Favorites section in Contents): activating a favorite
-opens its item, and opening a template favorite creates a new note from
-that template instead of editing the template. **Manage Favorites**
-opens a dialog where you can rename a favorite, give it a note, move
-it up or down, open it, or remove it (removal asks first). Changes in
-that dialog apply only when you choose Apply; Cancel discards them.
-Each favorite can also take a shortcut slot, Alt+0 through Alt+9,
-picked from a list in the dialog — pressing the slot opens that
-favorite. A slot claimed by another favorite moves to the one you just
-assigned. If a favorite's target is deleted, the favorite disappears
-from the list on its own. Favorites are stored as readable JSON in
+Add the selected item with **Add selected item to Favorites** from its
+context menu, **Add to Favorites** from the command palette, or with
+Ctrl+Alt+F. Adding a favorite automatically assigns it the lowest free
+shortcut slot, starting with Alt+1 up to Alt+9 and then Alt+0, and the
+app announces the shortcut; favorites added before automatic assignment
+are given slots the same way. When all ten slots are taken, a new
+favorite is added without a shortcut. More than ten favorites are
+allowed. In the Notes and Files and Notebooks grids, a favorited item
+is announced with its shortcut, for example "Plan.md, favorite,
+Alt+1". Open the Favorites view with Ctrl+8 (or from the View menu, or
+from the Favorites section in Contents): activating a favorite opens
+its item, and opening a template favorite creates a new note from that
+template instead of editing the template. **Manage Favorites**, in the
+Favorites view and the command palette, opens a dialog where you can
+add the selected item, rename a favorite, give it a note, move it up
+or down, open it, or remove it (removal asks first). Changes in that
+dialog apply only when you choose Apply; Cancel discards them. A
+favorite's shortcut slot can be changed or cleared from a list in the
+dialog — pressing the slot opens that favorite, and a favorite you
+deliberately leave without a shortcut stays without one. A slot
+claimed by another favorite moves to the one you just assigned. If a
+favorite's target is deleted, the favorite disappears from the list on
+its own. Favorites are stored as readable JSON in
 `.a11ynotebook/favorites.json`, so they travel with the library when it
 syncs.
 

@@ -1,9 +1,10 @@
 import { assetTypeLabelForPath } from './assets';
 import type { VaultFavorite } from './types';
 
-/** Keyboard slots a favorite may claim: Alt+0 through Alt+9. */
+/** Keyboard slots a favorite may claim, in assignment order: Alt+1
+ * through Alt+9, then Alt+0 last. The Manage Favorites shortcut
+ * dropdown lists this same order. */
 export const FAVORITE_SHORTCUT_SLOTS: readonly string[] = [
-  'Alt+0',
   'Alt+1',
   'Alt+2',
   'Alt+3',
@@ -13,6 +14,7 @@ export const FAVORITE_SHORTCUT_SLOTS: readonly string[] = [
   'Alt+7',
   'Alt+8',
   'Alt+9',
+  'Alt+0',
 ];
 
 export function isFavoriteShortcutSlot(value: unknown): value is string {
@@ -89,6 +91,7 @@ export function normalizeFavorite(raw: unknown): VaultFavorite | null {
   };
   if (typeof raw.note === 'string' && raw.note.trim()) favorite.note = raw.note.trim().slice(0, 500);
   if (isFavoriteShortcutSlot(raw.shortcut)) favorite.shortcut = raw.shortcut;
+  else if (raw.noShortcut === true) favorite.noShortcut = true;
   if (
     typeof raw.assetType === 'string' &&
     (raw.assetType === 'grid' ||
@@ -103,7 +106,7 @@ export function normalizeFavorite(raw: unknown): VaultFavorite | null {
 
 /**
  * Validate a whole favorites list the way the service accepts it: every
- * record normalizes, paths are unique, and no two favorites claim the same
+ * record normalizes, paths and ids are unique, and no two favorites claim the same
  * shortcut slot. Returns the normalized list, or null when the list is
  * not acceptable as a whole.
  */
@@ -111,12 +114,15 @@ export function validateFavoritesList(raw: unknown): VaultFavorite[] | null {
   if (!Array.isArray(raw)) return null;
   const favorites: VaultFavorite[] = [];
   const paths = new Set<string>();
+  const ids = new Set<string>();
   const slots = new Set<string>();
   for (const item of raw) {
     const favorite = normalizeFavorite(item);
     if (!favorite) return null;
     if (paths.has(favorite.path)) return null;
     paths.add(favorite.path);
+    if (ids.has(favorite.id)) return null;
+    ids.add(favorite.id);
     if (favorite.shortcut) {
       if (slots.has(favorite.shortcut)) return null;
       slots.add(favorite.shortcut);
@@ -129,4 +135,52 @@ export function validateFavoritesList(raw: unknown): VaultFavorite[] | null {
 /** The next free order value for a favorite appended to this list. */
 export function nextFavoriteOrder(favorites: VaultFavorite[]): number {
   return favorites.reduce((max, favorite) => Math.max(max, favorite.order), -1) + 1;
+}
+
+/**
+ * The lowest free shortcut slot in assignment order (Alt+1..Alt+9,
+ * then Alt+0), reusing slots freed by removed favorites, or undefined
+ * when all ten slots are taken. Never returns a claimed slot.
+ */
+export function nextAvailableFavoriteShortcut(favorites: VaultFavorite[]): string | undefined {
+  const taken = new Set(favorites.map((favorite) => favorite.shortcut).filter(Boolean));
+  return FAVORITE_SHORTCUT_SLOTS.find((slot) => !taken.has(slot));
+}
+
+/**
+ * Fill in shortcut slots for favorites that never had one assigned
+ * (for example favorites added before auto-assignment existed), in
+ * display order, lowest free slot first. A favorite the user
+ * deliberately left without a shortcut (`noShortcut`) is never
+ * touched, and when all ten slots are taken the rest stay
+ * shortcut-less until a slot frees. Returns the original list
+ * unchanged (same reference) when nothing was assigned.
+ */
+export function backfillFavoriteShortcuts(favorites: VaultFavorite[]): VaultFavorite[] {
+  let next: VaultFavorite[] | null = null;
+  for (const favorite of sortFavorites(favorites)) {
+    if (favorite.shortcut || favorite.noShortcut) continue;
+    const slot = nextAvailableFavoriteShortcut(next ?? favorites);
+    if (!slot) break;
+    next = (next ?? favorites).map((item) =>
+      item.id === favorite.id ? { ...item, shortcut: slot } : item,
+    );
+  }
+  return next ?? favorites;
+}
+
+/** The confirmation spoken when a favorite is added, naming its shortcut when it has one. */
+export function addedToFavoritesMessage(name: string, shortcut: string | undefined): string {
+  return shortcut
+    ? `Added ${name} to Favorites, shortcut ${shortcut}.`
+    : `Added ${name} to Favorites.`;
+}
+
+/**
+ * The suffix a favorited item carries in the Notes and Files and
+ * Notebooks grids: ", favorite, Alt+1", or just ", favorite" when it
+ * has no shortcut. Spoken after the item name and shown as its tooltip.
+ */
+export function favoriteGridSuffix(favorite: VaultFavorite): string {
+  return favorite.shortcut ? `, favorite, ${favorite.shortcut}` : ', favorite';
 }
