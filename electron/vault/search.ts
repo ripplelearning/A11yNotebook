@@ -4,19 +4,18 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { VaultSearchQuery, VaultSearchResult } from '../../src/shared/search';
 import { type DocxStructure } from '../../src/shared/docx';
-import {
-  FILE_METADATA_FILENAME,
-  normalizeFileMetadata,
-  type FileMetadataRecord,
-} from '../../src/shared/file-metadata';
+import { FILE_METADATA_FILENAME, normalizeFileMetadata, type FileMetadataRecord } from '../../src/shared/file-metadata';
 import { formatReminderDateTime } from '../../src/shared/reminders';
 import { normalizeTaskDateTime, TASK_DATE_PATTERN, TASK_DATE_TIME_PATTERN } from '../../src/shared/task-line';
 import { extractDocText } from './doc';
 import { extractEpubPages, extractPdfPages } from './document-preview';
 import { docxSearchText, parseDocxStructure } from './docx-parser';
 import { convertRtfToHtml } from './rtf';
+import { cognitiveAssetInfoForPath, libraryItemDisplayName } from '../../src/shared/assets';
 
-const VERSION = 5;
+// Version 6: cognitive-tool titles lose the whole compound extension
+// ("Plan", not "Plan.grid"), so a version 5 cache must rebuild.
+const VERSION = 6;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_INDEXED_DOCUMENT_BYTES = 40 * 1024 * 1024;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024;
@@ -472,15 +471,17 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
               ? extractDocumentText(documentRead.content, extension)
               : { text: '', title: undefined };
             const indexedStat = textRead?.stat ?? documentRead?.stat ?? stat;
-            const title =
-              extension === '.md'
+            const asset = cognitiveAssetInfoForPath(relative);
+            const title = asset
+              ? asset.name
+              : extension === '.md'
                 ? content.match(/^#\s+(.+)$/m)?.[1]?.trim()
                 : extension === '.html'
                   ? content.match(/<h1\b[^>]*>([^<]*)<\/h1>/i)?.[1]?.trim()
                   : undefined;
             next.set(relative, {
               path: relative,
-              title: (documentText.title ?? title ?? path.basename(relative, extension)).slice(0, 1000),
+              title: (documentText.title ?? title ?? libraryItemDisplayName(relative)).slice(0, 1000),
               kind:
                 extension === '.docx'
                   ? 'docx'

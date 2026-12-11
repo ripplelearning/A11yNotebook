@@ -162,4 +162,23 @@ describe('favorites service', () => {
     const favorites = await service.addFavorite('Deck.cards.md', undefined, undefined, 'flashcards');
     expect(favorites[0]).toMatchObject({ kind: 'note', assetType: 'flashcards' });
   });
+
+  it('derives the asset type and name from the path on every add path', async () => {
+    const service = await openService();
+    await service.createNote('Recipes/Plan.grid.md');
+    // No asset type passed, as the grid context menu and toggle do.
+    const favorites = await service.addFavorite('Recipes/Plan.grid.md');
+    expect(favorites[0]).toMatchObject({ name: 'Plan', assetType: 'markdown-grid' });
+    await service.createNote('Deck.cards.md');
+    const toggled = await service.toggleFavorite('Deck.cards.md');
+    expect(toggled.at(-1)).toMatchObject({ name: 'Deck', assetType: 'flashcards' });
+  });
+
+  it('never stores a csv favorite as a Grid', async () => {
+    const service = await openService();
+    await writeFile(path.join(temporaryDirectory, 'Budget.csv'), 'A,B\n1,2\n', 'utf8');
+    const favorites = await service.addFavorite('Budget.csv', undefined, undefined, 'grid');
+    expect(favorites[0]).toMatchObject({ name: 'Budget', kind: 'attachment' });
+    expect(favorites[0].assetType).toBeUndefined();
+  });
 });

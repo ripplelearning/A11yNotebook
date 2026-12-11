@@ -107,14 +107,14 @@ contains the library.
 **New** (Ctrl+N by default) makes the kind of item that fits the view
 you are in:
 
-| Active view                                             | What New makes                                                                                                                 |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Libraries                                               | A **new local library**, choosing a parent folder and a new name in the system dialog; an existing folder is never overwritten |
-| Notebooks                                               | A notebook in the open library, in the Library root or inside the notebook you have selected                                   |
-| Notes and Files                                         | A note in the selected notebook                                                                                                |
+| Active view                                             | What New makes                                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Libraries                                               | A **new local library**, choosing a parent folder and a new name in the system dialog; an existing folder is never overwritten            |
+| Notebooks                                               | A notebook in the open library, in the Library root or inside the notebook you have selected                                              |
+| Notes and Files                                         | A note in the selected notebook                                                                                                           |
 | Tasks                                                   | A task saved in the Tasks notebook, with an optional link to an associated note, file, or web link, and an optional due date and priority |
-| Cognitive Tools                                         | An Outline, Mind map, Flashcards, CSV Grid, or Markdown grid, which you name and create at the library root                    |
-| Note tabs, Contents, Reminders, previews, and Libraries | A note using the current notebook, or the library root when no notebook is selected                                            |
+| Cognitive Tools                                         | An Outline, Mind map, Flashcards, or Grid, which you name and save in a notebook, a sub-section, Templates, or the library root           |
+| Note tabs, Contents, Reminders, previews, and Libraries | A note using the current notebook, or the library root when no notebook is selected                                                       |
 
 The **New notebook** command on its own still makes a notebook; it has
 not been changed to mean the contextual New. Settings can change or turn
@@ -1257,7 +1257,15 @@ A misspelled placeholder such as `{{dat}}` becomes a textbox rather than
 staying visible as text.
 
 Choose **Cognitive tools** to create or open `.outline.md`,
-`.mindmap.json`, `.cards.md`, `.csv`, or `.grid.md` files. Outline and
+`.mindmap.json`, `.cards.md`, or `.grid.md` files. When you create
+one, **Save in** chooses where it goes: the current notebook is
+preselected, and a sub-section, the Templates folder, and the library
+root are offered too. Saved tools appear in the Notes and Files grid
+with type Grid, Flashcards, Outline, or Mind map; tools at the library
+root appear in their own Library root cognitive tools grid there, with
+an offer to move them into a notebook. A Grid is a `.grid.md` file. A
+`.csv` file is always a spreadsheet, including a Grid sheet made as
+`.csv` by an earlier version; it is not converted. Outline and
 mind-map trees use arrow keys to move, Enter for a new item on the same
 level, Tab and Shift+Tab to indent and outdent, and Alt+Up/Down to
 reorder. The mind-map picture is decoration; the accessible tree is the
@@ -1266,8 +1274,9 @@ overwriting an export that already exists. Grids use arrow keys, Home
 and End, and Ctrl+Home/End to move; Enter or F2 to edit, Enter to save
 the cell, Escape to cancel, and Shift+Enter for a line break inside a
 cell. Space sorts the focused column header; labelled controls sort and
-change rows and columns. The save format starts as the current file
-type; pick the matching format before saving. Flashcard decks use
+change rows and columns. Alt+Shift+C makes the current row the header
+row and Alt+Shift+R makes the current column the header column, as in a
+spreadsheet. Flashcard decks use
 `question :: answer` or `Q:`/`A:` blocks. Show the answer, then rate it
 Again, Hard, Good, or Easy. Review schedules in the SM-2 style are saved
 in `.a11ynotebook/flashcards.json`, and changing a question or answer
@@ -1280,7 +1289,7 @@ copy of your work elsewhere before closing and reopening to reload.
 
 After you explicitly turn on scoped annotation and checkpoint protection
 in an unlocked version-3 library, edits to outlines, mind maps,
-flashcards, and CSV/Markdown grids are saved as checkpoints 750 ms
+flashcards, and grids are saved as checkpoints 750 ms
 after you stop typing. Without that permission, saved recovery is off
 and there is no plain-text draft fallback. The files themselves stay
 ordinary files. Checkpoints keep the saved starting point and its hash,

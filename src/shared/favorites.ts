@@ -1,3 +1,4 @@
+import { assetTypeLabelForPath } from './assets';
 import type { VaultFavorite } from './types';
 
 /** Keyboard slots a favorite may claim: Alt+0 through Alt+9. */
@@ -18,8 +19,17 @@ export function isFavoriteShortcutSlot(value: unknown): value is string {
   return typeof value === 'string' && (FAVORITE_SHORTCUT_SLOTS as readonly string[]).includes(value);
 }
 
-/** Display name for a favorite's target type in the list and Manage dialog. */
+/**
+ * Display name for a favorite's target type in the list and Manage
+ * dialog. The path settles a cognitive tool's label through the shared
+ * asset registry, so a favorite saved before asset types were recorded
+ * still reads "Grid" or "Flashcards", and a '.csv' Grid sheet from an
+ * earlier version reads "CSV": it is a spreadsheet now.
+ */
 export function favoriteTypeLabel(favorite: VaultFavorite): string {
+  const assetLabel = assetTypeLabelForPath(favorite.path);
+  if (assetLabel) return assetLabel;
+  if (/\.csv$/i.test(favorite.path)) return 'CSV';
   if (favorite.assetType === 'grid' || favorite.assetType === 'markdown-grid') return 'Grid';
   if (favorite.assetType === 'flashcards') return 'Flashcards';
   if (favorite.assetType === 'outline') return 'Outline';
@@ -59,7 +69,13 @@ export function normalizeFavorite(raw: unknown): VaultFavorite | null {
   if (typeof raw.id !== 'string' || !raw.id) return null;
   if (typeof raw.path !== 'string' || !raw.path) return null;
   if (typeof raw.name !== 'string' || !raw.name.trim()) return null;
-  if (raw.kind !== 'notebook' && raw.kind !== 'note' && raw.kind !== 'attachment' && raw.kind !== 'link' && raw.kind !== 'webpage')
+  if (
+    raw.kind !== 'notebook' &&
+    raw.kind !== 'note' &&
+    raw.kind !== 'attachment' &&
+    raw.kind !== 'link' &&
+    raw.kind !== 'webpage'
+  )
     return null;
   if (typeof raw.order !== 'number' || !Number.isFinite(raw.order)) return null;
   if (typeof raw.created !== 'string' || !raw.created) return null;

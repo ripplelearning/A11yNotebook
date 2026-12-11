@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { VaultSearchQuery, VaultSearchResult } from '../../../shared/search';
 import Modal from '../../components/Modal';
-import SearchResults, { KIND_LABELS, type SearchScope } from './SearchResults';
+import SearchResults, { searchResultTitle, searchResultTypeLabel, type SearchScope } from './SearchResults';
 
 interface Props {
   searchText: string;
@@ -71,8 +71,8 @@ export default function SearchDialog({
       seen.add(key);
       list.push({
         key,
-        label: `${KIND_LABELS[result.kind]}: ${result.title}`,
-        value: result.title,
+        label: `${searchResultTypeLabel(result)}: ${searchResultTitle(result)}`,
+        value: searchResultTitle(result),
       });
       if (list.length >= MAX_SUGGESTIONS) break;
     }
@@ -104,11 +104,7 @@ export default function SearchDialog({
       if (!suggestionsOpen) return;
       event.preventDefault();
       setHighlightedIndex((index) =>
-        event.key === 'ArrowDown'
-          ? (index + 1) % suggestions.length
-          : index <= 0
-            ? suggestions.length - 1
-            : index - 1,
+        event.key === 'ArrowDown' ? (index + 1) % suggestions.length : index <= 0 ? suggestions.length - 1 : index - 1,
       );
       return;
     }
@@ -141,9 +137,7 @@ export default function SearchDialog({
           aria-label="Global search"
           aria-expanded={suggestionsOpen}
           aria-controls="search-suggestions"
-          aria-activedescendant={
-            highlightedIndex >= 0 ? `search-suggestion-${highlightedIndex}` : undefined
-          }
+          aria-activedescendant={highlightedIndex >= 0 ? `search-suggestion-${highlightedIndex}` : undefined}
           aria-autocomplete="list"
           value={searchText}
           onChange={(event) => onSearchText(event.target.value)}

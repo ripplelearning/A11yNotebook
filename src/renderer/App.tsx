@@ -253,8 +253,14 @@ import {
   relativeLibraryPath,
 } from '../shared/paste-content';
 import { useReminders } from './hooks/useReminders';
-import AssetsWorkspace from './features/assets/AssetsWorkspace';
-import { assetTypes, createAssetRegistry } from '../shared/assets';
+import AssetsWorkspace, { type AssetSaveLocation } from './features/assets/AssetsWorkspace';
+import RootAssetsMoveDialog from './features/assets/RootAssetsMoveDialog';
+import {
+  assetTypes,
+  cognitiveAssetInfoForPath,
+  createAssetRegistry,
+  isRootCognitiveAssetPath,
+} from '../shared/assets';
 import InsertAttachmentDialog from './features/editor/InsertAttachmentDialog';
 import Modal from './components/Modal';
 import SecurityGate from './features/security/SecurityGate';
@@ -918,6 +924,8 @@ export default function App() {
   const [assetBusy, setAssetBusy] = useState(false);
   const [assetSelectionVersion, setAssetSelectionVersion] = useState(0);
   const [assetCreationVersion, setAssetCreationVersion] = useState(0);
+  const [rootAssetsMoveOpen, setRootAssetsMoveOpen] = useState(false);
+  const rootMoveCompletedRef = useRef(false);
   const [quickTaskStep, setQuickTaskStep] = useState<'library' | 'task' | null>(null);
   type LinkDialogState =
     | { mode: 'add'; notebookPath: string; initialUrl: string; guidance?: string }
@@ -1774,6 +1782,14 @@ export default function App() {
   };
   const allEntries = flattenEntries(vault?.entries ?? []);
   const notebooks = allEntries.filter((entry) => entry.kind === 'notebook').map((entry) => entry.path);
+  // Where a new cognitive tool can be saved: the library root, then
+  // every notebook and sub-section by its full path, Templates
+  // included. The current notebook is preselected in the form.
+  const assetSaveLocations: AssetSaveLocation[] = [
+    { path: '', label: 'Library root' },
+    ...notebooks.map((path) => ({ path, label: path })),
+  ];
+  const rootCognitiveAssets = allEntries.filter((entry) => isRootCognitiveAssetPath(entry.path));
   // Notes that can hold a task or be linked to one. Origin records are
   // deliberately NOT required here: a cloud sync that replaces a file
   // gives it a new identity, so its origin record no longer matches and
@@ -3092,10 +3108,10 @@ export default function App() {
       setExternalFile(entry);
       return;
     }
-    // CSV files always open in the spreadsheet view, even though the Grid
-    // cognitive tool also claims the .csv extension: Grid files stay
-    // openable from the Assets tab, where readAsset resolves them by type.
-    if (!isAlius && !/\.csv$/i.test(dispatchPath) && assetRegistry.resolve(dispatchPath)) {
+    // A cognitive tool opens in Cognitive Tools. A '.csv' file is a
+    // spreadsheet everywhere, including a Grid sheet made by an
+    // earlier version, so it falls through to the spreadsheet view.
+    if (!isAlius && assetRegistry.resolve(dispatchPath)) {
       if (assetDirty || assetBusy) {
         setStatusMessage('Save cognitive asset changes and wait for pending operations before opening another asset.');
         return;
@@ -4957,12 +4973,17 @@ export default function App() {
    */
   const openFavorite = async (favorite: VaultFavorite): Promise<string | null> => {
     if (!vault) return null;
-    if (favorite.assetType) {
+    // The path settles whether this is a cognitive tool: a favorite
+    // saved without an asset type still reopens in Cognitive Tools,
+    // and a '.csv' Grid favorite from an earlier version opens as the
+    // spreadsheet it now is.
+    const assetInfo = cognitiveAssetInfoForPath(favorite.path);
+    if (assetInfo) {
       setAssetInitialPath(favorite.path);
       setAssetSelectionVersion((version) => version + 1);
       setAssetTabOpen(true);
       setSelectedTab('assets');
-      return `Opened ${favorite.name}.`;
+      return `Opened ${favorite.name}, ${assetInfo.typeLabel}.`;
     }
     const entry = findEntry(vault.entries, favorite.path);
     if (!entry) {
@@ -4999,9 +5020,10 @@ export default function App() {
   // workspace. Returns the favorite's path and asset type, or null when
   // nothing is selected.
   const selectedFavoriteTarget = (): { path: string; assetType?: string } | null => {
-    if (treeSelection) return { path: treeSelection };
+    if (treeSelection)
+      return { path: treeSelection, assetType: cognitiveAssetInfoForPath(treeSelection)?.assetType };
     const note = openNotes.find((item) => item.id === selectedTab);
-    if (note) return { path: note.path };
+    if (note) return { path: note.path, assetType: cognitiveAssetInfoForPath(note.path)?.assetType };
     if (selectedTab === 'assets' && currentAssetRef.current)
       return { path: currentAssetRef.current.path, assetType: currentAssetRef.current.type };
     return null;
@@ -5047,6 +5069,62 @@ export default function App() {
     } catch {
       setStatusMessage('Could not change the favorite.');
     }
+  };
+
+  // Declining the root-assets move offer is remembered for this
+  // library only, so the offer never nags on later launches. The root
+  // tools stay visible in their grid either way.
+  const dismissRootAssetMoveOffer = () => {
+    void persistSettings((prev) => ({ ...prev, rootAssetMoveOfferDismissed: true }));
+    setStatusMessage(
+      'Library root cognitive tools will stay at the library root. This offer will not be shown again for this library.',
+    );
+    document.getElementById('root-assets-heading')?.focus();
+  };
+
+  const moveRootCognitiveAssets = async (destination: string) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.moveRootCognitiveAssets)
+      throw new Error('Open a library before moving cognitive tools.');
+    // Never move the open asset out from under unsaved edits.
+    const blocked = rootCognitiveAssets.filter(
+      (entry) => currentAssetRef.current?.path === entry.path && (assetDirty || assetBusy),
+    );
+    const moving = rootCognitiveAssets.filter((entry) => !blocked.includes(entry));
+    const failed = blocked.map((entry) => entry.name);
+    let moved = 0;
+    if (moving.length) {
+      // One confirmed operation for every root tool: the dialog the
+      // user just used is the confirmation, so no native dialog asks
+      // again per file. Link repair still runs for each file.
+      const result = await bridge.moveRootCognitiveAssets(
+        moving.map((entry) => entry.path),
+        destination,
+      );
+      setVault(result.vault);
+      moved = result.moved.length;
+      failed.push(...result.failed);
+      for (const path of result.moved) {
+        if (currentAssetRef.current?.path === path) {
+          setAssetInitialPath(`${destination}/${path}`);
+          setAssetSelectionVersion((version) => version + 1);
+        }
+        if (treeSelection === path) setTreeSelection(`${destination}/${path}`);
+      }
+    }
+    if (moved && failed.length)
+      setStatusMessage(
+        `Moved ${moved} cognitive ${moved === 1 ? 'tool' : 'tools'} from the library root to ${destination}. Could not move ${failed.join(', ')}.`,
+      );
+    else if (moved)
+      setStatusMessage(
+        `Moved ${moved} cognitive ${moved === 1 ? 'tool' : 'tools'} from the library root to ${destination}.`,
+      );
+    else throw new Error(`Could not move ${failed.join(', ')} to ${destination}.`);
+    // The offer and its grid are gone once everything moved; land
+    // focus on the Notes and Files heading instead of the body. When
+    // some tools remain, their grid heading is the landing.
+    rootMoveCompletedRef.current = true;
   };
 
   // Closing the naming dialog — saved or cancelled — puts the reader's
@@ -6043,6 +6121,12 @@ export default function App() {
     const moved = (relative: string) =>
       relative === source || relative.startsWith(`${source}/`) ? destination + relative.slice(source.length) : relative;
     setSelectedNotebookPath((current) => (current ? moved(current) : current));
+    // An open cognitive tool follows its file: without this the
+    // workspace would keep reading and saving the old path.
+    if (currentAssetRef.current && moved(currentAssetRef.current.path) !== currentAssetRef.current.path) {
+      setAssetInitialPath(moved(currentAssetRef.current.path));
+      setAssetSelectionVersion((version) => version + 1);
+    }
     setOpenNotes(
       openNotes.map((note) => {
         const nextPath = moved(note.path);
@@ -6149,6 +6233,12 @@ export default function App() {
     if (openNotes.some((note) => note.content !== note.saved))
       throw new Error('Save or resolve all unsaved notes before moving or repairing links.');
     const source = request.path!;
+    if (
+      currentAssetRef.current &&
+      (currentAssetRef.current.path === source || currentAssetRef.current.path.startsWith(`${source}/`)) &&
+      (assetDirty || assetBusy)
+    )
+      throw new Error('Save cognitive asset changes before moving or renaming it.');
     const parent = request.action === 'rename' ? source.split('/').slice(0, -1).join('/') : notebook;
     const destination = [parent, request.action === 'rename' ? name : source.split('/').at(-1)]
       .filter(Boolean)
@@ -10295,6 +10385,7 @@ export default function App() {
           document open. */}
           {notesGridInNavPane ? (
             <NotesFilesScreen
+              showRootAssets={false}
               showCommandButtons={showCommandButtons}
               title={viewTitles['notes-files']}
               entries={displayEntries}
@@ -10405,11 +10496,20 @@ export default function App() {
                     title={viewTitles.assets}
                     headingRef={assetsHeadingRef}
                     paths={allEntries
-                      .filter((entry) => entry.kind !== 'notebook' && isManagedEntry(entry))
+                      // Managed cognitive tools only: an unknown file
+                      // that merely ends in an asset extension is not
+                      // offered for direct editing until imported. A
+                      // '.csv' file never resolves as a cognitive tool.
+                      .filter(
+                        (entry) =>
+                          entry.kind !== 'notebook' && isManagedEntry(entry) && assetRegistry.resolve(entry.path),
+                      )
                       .map((entry) => entry.path)}
                     initialPath={assetInitialPath}
                     selectionVersion={assetSelectionVersion}
                     creationRequestVersion={assetCreationVersion}
+                    saveLocations={assetSaveLocations}
+                    defaultSaveLocation={selectedNotebookPath ?? ''}
                     refresh={refreshVault}
                     announce={setStatusMessage}
                     onDirty={setAssetDirty}
@@ -10482,6 +10582,14 @@ export default function App() {
                 title={viewTitles['notes-files']}
                 entries={displayEntries}
                 hasLibrary={!!vault}
+                rootAssetMoveOffer={
+                  notebooks.length && !settings.rootAssetMoveOfferDismissed
+                    ? {
+                        onMove: () => setRootAssetsMoveOpen(true),
+                        onDismiss: dismissRootAssetMoveOffer,
+                      }
+                    : undefined
+                }
                 onNewNote={() => handleCommand('new-note')}
                 onNewFromTemplate={() => handleCommand('new-from-template')}
                 notebookPath={selectedNotebookPath}
@@ -11535,6 +11643,29 @@ export default function App() {
             forceEditNoteRef.current = relative;
             pendingEditorFocusRef.current = { path: relative, cursor };
             setMode('edit');
+          }}
+        />
+      ) : null}
+      {rootAssetsMoveOpen ? (
+        <RootAssetsMoveDialog
+          count={rootCognitiveAssets.length}
+          destinations={assetSaveLocations.filter((location) => location.path)}
+          defaultDestination={selectedNotebookPath ?? ''}
+          onMove={moveRootCognitiveAssets}
+          onClose={() => {
+            setRootAssetsMoveOpen(false);
+            // After a move, the offer (and maybe the whole root grid)
+            // is gone, so the dialog cannot restore focus to its
+            // opener: land on the root heading when tools remain,
+            // otherwise the Notes and Files heading. Cancelling keeps
+            // the dialog's own focus restoration to the offer button.
+            if (rootMoveCompletedRef.current) {
+              rootMoveCompletedRef.current = false;
+              requestAnimationFrame(() => {
+                (document.getElementById('root-assets-heading') ??
+                  document.getElementById('notes-files-heading'))?.focus();
+              });
+            }
           }}
         />
       ) : null}

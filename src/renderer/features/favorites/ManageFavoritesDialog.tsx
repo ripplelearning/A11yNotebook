@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react';
 import type { VaultEntry, VaultFavorite } from '../../../shared/types';
-import { FAVORITE_SHORTCUT_SLOTS, favoriteTypeLabel, nextFavoriteOrder, sortFavorites } from '../../../shared/favorites';
+import {
+  FAVORITE_SHORTCUT_SLOTS,
+  favoriteTypeLabel,
+  nextFavoriteOrder,
+  sortFavorites,
+} from '../../../shared/favorites';
+import { cognitiveAssetInfoForPath, libraryItemDisplayName } from '../../../shared/assets';
 import Modal from '../../components/Modal';
 
 interface ManageFavoritesDialogProps {
@@ -34,7 +40,13 @@ export default function ManageFavoritesDialog({
   const ordered = useMemo(() => sortFavorites(staged), [staged]);
 
   const selectedTarget = useMemo(() => {
-    if (selectedEntry) return { path: selectedEntry.path, kind: selectedEntry.kind, name: selectedEntry.name };
+    if (selectedEntry)
+      return {
+        path: selectedEntry.path,
+        kind: selectedEntry.kind,
+        name: selectedEntry.name,
+        assetType: cognitiveAssetInfoForPath(selectedEntry.path)?.assetType,
+      };
     if (selectedAsset) {
       const assetKind: VaultFavorite['kind'] = /\.(?:cards|grid|outline)\.md$/i.test(selectedAsset.path)
         ? 'note'
@@ -57,7 +69,7 @@ export default function ManageFavoritesDialog({
       id: crypto.randomUUID(),
       path: selectedTarget.path,
       kind: selectedTarget.kind,
-      name: selectedTarget.name.replace(/\.(?:md|html?|txt|pdf|docx|xlsx|csv|json)$/i, ''),
+      name: libraryItemDisplayName(selectedTarget.path),
       ...(selectedTarget.assetType ? { assetType: selectedTarget.assetType } : {}),
       order: nextFavoriteOrder(staged),
       created: new Date().toISOString(),
@@ -66,9 +78,7 @@ export default function ManageFavoritesDialog({
   };
 
   const updateRow = (id: string, patch: Partial<VaultFavorite>) => {
-    setStaged((current) =>
-      current.map((favorite) => (favorite.id === id ? { ...favorite, ...patch } : favorite)),
-    );
+    setStaged((current) => current.map((favorite) => (favorite.id === id ? { ...favorite, ...patch } : favorite)));
   };
 
   const assignSlot = (id: string, slot: string) => {
@@ -135,8 +145,8 @@ export default function ManageFavoritesDialog({
     <Modal titleId="manage-favorites-heading" title="Manage Favorites" onClose={onClose}>
       <h2 id="manage-favorites-heading">Manage Favorites</h2>
       <p>
-        Changes apply when you choose Apply. Cancel discards them. More than ten favorites are allowed; a
-        favorite without a shortcut still opens from the Favorites view.
+        Changes apply when you choose Apply. Cancel discards them. More than ten favorites are allowed; a favorite
+        without a shortcut still opens from the Favorites view.
       </p>
       {selectedTarget && (
         <button type="button" onClick={addSelected} disabled={alreadyFavorite}>
@@ -188,11 +198,7 @@ export default function ManageFavoritesDialog({
               <button type="button" onClick={() => moveRow(favorite.id, -1)} disabled={index === 0}>
                 Move up
               </button>
-              <button
-                type="button"
-                onClick={() => moveRow(favorite.id, 1)}
-                disabled={index === ordered.length - 1}
-              >
+              <button type="button" onClick={() => moveRow(favorite.id, 1)} disabled={index === ordered.length - 1}>
                 Move down
               </button>
               <button
@@ -211,9 +217,7 @@ export default function ManageFavoritesDialog({
           ))}
         </ul>
       )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : null}
+      {error ? <p role="alert">{error}</p> : null}
       <button type="button" onClick={() => void apply()} disabled={saving}>
         Apply
       </button>

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { moveGridFocus, serializeCsv, serializeGridMarkdown, sortGrid, type GridData } from '../../../shared/assets';
+import { columnLabel } from '../../../shared/spreadsheet';
+import { headerCellIdentity, headersForCell, type HeaderOverrides } from '../../../shared/spreadsheet-grid';
 
 export interface GridEditorProps {
   value: GridData;
@@ -7,6 +9,17 @@ export interface GridEditorProps {
   onSave?: (source: string, format: 'csv' | 'markdown') => void;
   format?: 'csv' | 'markdown';
   readOnly?: boolean;
+  /**
+   * Header re-assignments for this grid, in the spreadsheet header
+   * model: `row` is the header row, `column` the header column, both
+   * zero-based over the whole grid (row 0 is the column-names row).
+   * Alt+Shift+C assigns the focused row and Alt+Shift+R the focused
+   * column, exactly as in a spreadsheet; the owner persists the
+   * result. Uncontrolled when omitted.
+   */
+  headerOverrides?: HeaderOverrides;
+  onHeaderOverridesChange?: (overrides: HeaderOverrides) => void;
+  announce?: (message: string) => void;
 }
 
 export default function GridEditor({
@@ -15,11 +28,30 @@ export default function GridEditor({
   onSave,
   format: defaultFormat,
   readOnly = false,
+  headerOverrides,
+  onHeaderOverridesChange,
+  announce,
 }: GridEditorProps) {
   const [active, setActive] = useState({ row: 0, column: 0 });
   const [editing, setEditing] = useState<{ row: number; column: number; text: string }>();
   const [sort, setSort] = useState<{ column: number; direction: 'ascending' | 'descending' }>();
   const [format, setFormat] = useState<'csv' | 'markdown'>(defaultFormat ?? 'csv');
+  const [ownHeaderOverrides, setOwnHeaderOverrides] = useState<HeaderOverrides>({});
+  const overrides = headerOverrides ?? ownHeaderOverrides;
+  // The column-names row heads the columns until Alt+Shift+C says
+  // otherwise; no column heads the rows until Alt+Shift+R assigns one.
+  const headerRow =
+    overrides.row !== undefined && overrides.row >= 0 && overrides.row <= value.rows.length ? overrides.row : 0;
+  const headerColumn =
+    overrides.column !== undefined && overrides.column >= 0 && overrides.column < value.columns.length
+      ? overrides.column
+      : undefined;
+  const headerCellIdPrefix = `${useId()}-header-cell`;
+  const assignHeaders = (next: HeaderOverrides, message: string) => {
+    if (headerOverrides === undefined) setOwnHeaderOverrides(next);
+    onHeaderOverridesChange?.(next);
+    announce?.(message);
+  };
   const cells = useRef(new Map<string, HTMLTableCellElement>());
   const ignoreBlur = useRef(false);
   const pendingFocus = useRef(false);
@@ -60,13 +92,18 @@ export default function GridEditor({
     onChange(sortGrid(value, column, direction));
   };
   const renderCell = (text: string, row: number, column: number) => {
+    // The element type follows the row's position, never its header
+    // role, so re-assigning headers cannot unmount the focused cell.
     const Component = row === 0 ? 'th' : 'td';
     const isEditing = !readOnly && editing?.row === row && editing.column === column;
+    const identity = headerCellIdentity(headerRow, headerColumn, row, column, headerCellIdPrefix);
     return (
       <Component
         key={column}
-        role={row === 0 ? 'columnheader' : 'gridcell'}
-        scope={row === 0 ? 'col' : undefined}
+        id={identity?.id}
+        headers={headersForCell(row, column, headerRow, headerColumn, headerCellIdPrefix)}
+        role={identity?.role ?? 'gridcell'}
+        scope={identity?.role === 'columnheader' ? 'col' : identity?.role === 'rowheader' ? 'row' : undefined}
         aria-colindex={column + 1}
         aria-label={row === 0 ? `Column ${column + 1}: ${text || 'Empty'}` : undefined}
         aria-sort={row === 0 ? (sort?.column === column ? sort.direction : 'none') : undefined}
@@ -83,7 +120,22 @@ export default function GridEditor({
         }}
         onKeyDown={(event) => {
           if (isEditing || event.target !== event.currentTarget) return;
-          if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+          // Alt+Shift+C makes the focused row the header row and
+          // Alt+Shift+R the focused column the header column, the same
+          // fixed chords as in a spreadsheet. event.code, not key:
+          // Option+Shift+C types a different character on a Mac.
+          if (
+            !readOnly &&
+            event.altKey &&
+            event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            (event.code === 'KeyC' || event.code === 'KeyR')
+          ) {
+            event.preventDefault();
+            if (event.code === 'KeyC') assignHeaders({ ...overrides, row }, `Row ${row + 1} is now the header row.`);
+            else assignHeaders({ ...overrides, column }, `Column ${columnLabel(column)} is now the header column.`);
+          } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
             event.preventDefault();
             const next = moveGridFocus(row, column, event.key, value.rows.length + 1, value.columns.length);
             focus(next.row, next.column);
@@ -152,7 +204,8 @@ export default function GridEditor({
     <section aria-label="Grid editor">
       <p>
         Arrow keys move between cells. Enter edits or saves an edit; Shift+Enter adds a line, Escape cancels. Space
-        sorts a header.
+        sorts a header. Alt+Shift+C makes the current row the header row; Alt+Shift+R makes the current column the
+        header column.
       </p>
       <table
         role="grid"
@@ -218,13 +271,17 @@ export default function GridEditor({
           </button>
           {onSave && (
             <>
-              <label>
-                Grid save format
-                <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'markdown')}>
-                  <option value="csv">CSV</option>
-                  <option value="markdown">Markdown</option>
-                </select>
-              </label>
+              {/* A fixed format (a Grid file is always Markdown) needs
+                  no chooser; offering CSV there only invites an error. */}
+              {defaultFormat === undefined ? (
+                <label>
+                  Grid save format
+                  <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'markdown')}>
+                    <option value="csv">CSV</option>
+                    <option value="markdown">Markdown</option>
+                  </select>
+                </label>
+              ) : null}
               <button
                 type="button"
                 onClick={() => onSave(format === 'csv' ? serializeCsv(value) : serializeGridMarkdown(value), format)}

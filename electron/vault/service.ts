@@ -23,6 +23,7 @@ import {
 } from '../../src/shared/calendar';
 import { sanitizeBookmarkAnchor } from '../../src/shared/bookmark-anchors';
 import { isFavoriteShortcutSlot, nextFavoriteOrder, normalizeFavorite, validateFavoritesList } from '../../src/shared/favorites';
+import { assetTypeIdForPath, libraryItemDisplayName } from '../../src/shared/assets';
 import { parseFrontMatter } from '../../src/shared/front-matter';
 import type { DocxStructure } from '../../src/shared/docx';
 import { parseDocxStructure } from './docx-parser';
@@ -2905,17 +2906,20 @@ export function createVaultService(
     const target = await resolveEntry(relativePath);
     const favorites = await getFavorites();
     if (favorites.some((favorite) => favorite.path === relativePath)) return favorites;
-    const cleanAssetType =
-      assetType === 'grid' || assetType === 'markdown-grid' || assetType === 'flashcards' || assetType === 'outline' || assetType === 'mindmap'
-        ? assetType
-        : undefined;
+    // The path settles the asset type, whichever surface asked: a
+    // '.grid.md' favorite is a Grid and a '.cards.md' favorite is
+    // Flashcards even when the caller passed no type, and a '.csv'
+    // file is a spreadsheet favorite, never a Grid, even when an older
+    // caller still passes the old 'grid' type for it.
+    const cleanAssetType = assetTypeIdForPath(relativePath);
+    void assetType;
     const next = [
       ...favorites,
       {
         id: randomUUID(),
         path: relativePath,
         kind: await favoriteKindFor(relativePath, target),
-        name: name?.trim() ? name.trim().slice(0, 200) : path.basename(relativePath, path.extname(relativePath)),
+        name: name?.trim() ? name.trim().slice(0, 200) : libraryItemDisplayName(relativePath),
         ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}),
         ...(cleanAssetType ? { assetType: cleanAssetType } : {}),
         order: nextFavoriteOrder(favorites),

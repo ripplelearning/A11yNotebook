@@ -2,7 +2,13 @@ import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { convertImportedBytes, readImport, readImportSource, readPointerFile, readPointerFileUrl } from '../../electron/vault/import';
+import {
+  convertImportedBytes,
+  readImport,
+  readImportSource,
+  readPointerFile,
+  readPointerFileUrl,
+} from '../../electron/vault/import';
 import { buildDocFixture } from './helpers/doc-fixture';
 import { zip } from './test-zip';
 
@@ -136,6 +142,15 @@ describe('RTF and legacy .doc import', () => {
     expect(explicit.extension).toBe('.csv');
   });
 
+  it('keeps a Grid compound extension on import, so it stays a Grid', () => {
+    const grid = '| Name | Count |\n| --- | --- |\n| Alpha | 1 |\n';
+    const converted = convertImportedBytes('Plan.grid.md', Buffer.from(grid, 'utf8'));
+    expect(converted.extension).toBe('.grid.md');
+    expect(converted.bytes.toString('utf8')).toBe(grid);
+    const deck = convertImportedBytes('Deck.cards.md', Buffer.from('Q :: A\n', 'utf8'), 'other');
+    expect(deck.extension).toBe('.cards.md');
+  });
+
   it('explains Google Docs pointer files instead of failing generically', async () => {
     const file = await writeTempFile('Shared.gdoc', '{"url": "https://docs.google.com/document/d/abc"}');
     await expect(readImport(file, assertCurrent)).rejects.toThrow(/contains no document text/);
@@ -222,11 +237,7 @@ describe('Google pointer files as links', () => {
     const cases: Array<[string, string, { reason: string }]> = [
       ['Empty.gdoc', '', { reason: 'The file is empty.' }],
       ['Broken.gdoc', 'not json at all', { reason: 'The file does not contain valid link data.' }],
-      [
-        'NoUrl.gdoc',
-        JSON.stringify({ resource_id: 'abc' }),
-        { reason: 'The file does not contain a web address.' },
-      ],
+      ['NoUrl.gdoc', JSON.stringify({ resource_id: 'abc' }), { reason: 'The file does not contain a web address.' }],
       [
         'Ftp.gdoc',
         JSON.stringify({ url: 'ftp://example.com/file' }),

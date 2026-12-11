@@ -403,9 +403,11 @@ describe('settings load conflict tolerance', () => {
         templatesSeeded: true,
         lastNotebookPath: 'Research',
         lastAutoBackupAt: '2026-11-28T00:00:00.000Z',
+        rootAssetMoveOfferDismissed: true,
       }),
     );
     expect(stripped.templatesSeeded).toBeUndefined();
+    expect(stripped.rootAssetMoveOfferDismissed).toBeUndefined();
     expect(stripped.lastNotebookPath).toBeUndefined();
     expect(stripped.lastAutoBackupAt).toBe('');
     expect(stripped.theme).toBe('light');

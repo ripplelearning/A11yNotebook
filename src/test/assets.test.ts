@@ -32,11 +32,11 @@ describe('asset registry', () => {
     expect(registry.resolve('Notes/PLAN.OUTLINE.MD')?.id).toBe('outline');
     expect(registry.resolve('cards.cards.md')?.id).toBe('flashcards');
     expect(registry.resolve('Map.mindmap.json')?.id).toBe('mindmap');
-    expect(registry.resolve('table.csv')?.id).toBe('grid');
+    expect(registry.resolve('table.csv')).toBeUndefined();
     expect(registry.resolve('table.grid.md')?.id).toBe('markdown-grid');
     expect(registry.resolve('plain.md')?.id).toBe('note');
     expect(registry.resolve('unknown.pdf')).toBeUndefined();
-    expect(registry.list()).toHaveLength(6);
+    expect(registry.list()).toHaveLength(5);
     expect(() => registry.register(registry.get('note')!)).toThrow('duplicate');
   });
 });

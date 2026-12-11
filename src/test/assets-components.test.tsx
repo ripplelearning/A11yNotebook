@@ -196,7 +196,8 @@ describe('GridEditor', () => {
         format="markdown"
       />,
     );
-    expect(screen.getByRole('combobox', { name: 'Grid save format' })).toHaveValue('markdown');
+    // A fixed format needs no chooser: a Grid file is always Markdown.
+    expect(screen.queryByRole('combobox', { name: 'Grid save format' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save grid' }));
     expect(save).toHaveBeenCalledWith('| Name |\n| --- |\n| Alpha |\n', 'markdown');
   });
