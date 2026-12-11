@@ -22,16 +22,21 @@ export function isFavoriteShortcutSlot(value: unknown): value is string {
 }
 
 /**
- * Display name for a favorite's target type in the list and Manage
- * dialog. The path settles a cognitive tool's label through the shared
- * asset registry, so a favorite saved before asset types were recorded
- * still reads "Grid" or "Flashcards", and a '.csv' Grid sheet from an
- * earlier version reads "CSV": it is a spreadsheet now.
+ * Display name for a favorite's target type in the list, Manage
+ * dialog, and browse dialog. When the path is known it settles a
+ * cognitive tool's label through the shared asset registry, so a
+ * favorite saved before asset types were recorded still reads "Grid"
+ * or "Flashcards", and a '.csv' Grid sheet from an earlier version
+ * reads "CSV": it is a spreadsheet now. Callers without a path (the
+ * browse dialog, which resolves the asset itself) pass kind and
+ * asset type only.
  */
-export function favoriteTypeLabel(favorite: VaultFavorite): string {
-  const assetLabel = assetTypeLabelForPath(favorite.path);
-  if (assetLabel) return assetLabel;
-  if (/\.csv$/i.test(favorite.path)) return 'CSV';
+export function favoriteTypeLabel(favorite: Pick<VaultFavorite, 'kind' | 'assetType'> & { path?: string }): string {
+  if (favorite.path) {
+    const assetLabel = assetTypeLabelForPath(favorite.path);
+    if (assetLabel) return assetLabel;
+    if (/\.csv$/i.test(favorite.path)) return 'CSV';
+  }
   if (favorite.assetType === 'grid' || favorite.assetType === 'markdown-grid') return 'Grid';
   if (favorite.assetType === 'flashcards') return 'Flashcards';
   if (favorite.assetType === 'outline') return 'Outline';
