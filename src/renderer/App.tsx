@@ -56,6 +56,7 @@ import TutorialDialog, { readTutorialState, writeTutorialState } from './compone
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
+import { addedToFavoritesMessage, favoriteGridSuffix } from '../shared/favorites';
 import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
 import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
 import UpdateDialog from './components/UpdateDialog';
@@ -5045,7 +5046,7 @@ export default function App() {
       // stale favorite drops, and say so once.
       const saved = await window.a11yNotebook?.vault.getFavorites().catch(() => undefined);
       if (saved) setFavorites(saved);
-      setStatusMessage('This favorite is no longer available.');
+      announceStatus('This favorite is no longer available.');
       return null;
     }
     if (isTemplateFavorite(favorite)) {
@@ -5063,12 +5064,20 @@ export default function App() {
         ]);
         setActiveDialog('template');
       } catch {
-        setStatusMessage('Could not load the template.');
+        announceStatus('Could not load the template.');
       }
       return null;
     }
     await openEntry(entry);
     return `Opened ${favorite.name}.`;
+  };
+
+  // Favorited items carry a spoken suffix in the Notes and Files and
+  // Notebooks grids ("Plan.md, favorite, Alt+1"), with the same text
+  // as the name cell's tooltip; non-favorites display exactly as before.
+  const favoriteNameSuffix = (entry: VaultEntry): string | undefined => {
+    const favorite = favorites.find((item) => item.path === entry.path);
+    return favorite ? favoriteGridSuffix(favorite) : undefined;
   };
 
   // The item add-to-favorites acts on: the selected library item first,
@@ -5088,12 +5097,12 @@ export default function App() {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge) return;
     if (!vault) {
-      setStatusMessage('Open a library before adding a favorite.');
+      announceStatus('Open a library before adding a favorite.');
       return;
     }
     const target = selectedFavoriteTarget();
     if (!target) {
-      setStatusMessage('Select an item before adding it to Favorites.');
+      announceStatus('Select an item before adding it to Favorites.');
       return;
     }
     try {
@@ -5101,10 +5110,11 @@ export default function App() {
       const next = await bridge.addFavorite(target.path, undefined, undefined, target.assetType);
       favoritesGenerationRef.current += 1;
       setFavorites(next);
-      if (next.length === before) setStatusMessage('Already a favorite.');
-      else setStatusMessage(`Added ${next.find((favorite) => favorite.path === target.path)?.name ?? 'item'} to Favorites.`);
+      const added = next.find((favorite) => favorite.path === target.path);
+      if (next.length === before) announceStatus('Already a favorite.');
+      else announceStatus(addedToFavoritesMessage(added?.name ?? 'item', added?.shortcut));
     } catch {
-      setStatusMessage('Could not add the favorite.');
+      announceStatus('Could not add the favorite.');
     }
   };
 
@@ -5116,13 +5126,13 @@ export default function App() {
       const next = await bridge.toggleFavorite(entry.path);
       favoritesGenerationRef.current += 1;
       setFavorites(next);
-      if (existing) setStatusMessage(`Removed ${existing.name} from Favorites.`);
-      else
-        setStatusMessage(
-          `Added ${next.find((favorite) => favorite.path === entry.path)?.name ?? entry.name} to Favorites.`,
-        );
+      if (existing) announceStatus(`Removed ${existing.name} from Favorites.`);
+      else {
+        const added = next.find((favorite) => favorite.path === entry.path);
+        announceStatus(addedToFavoritesMessage(added?.name ?? entry.name, added?.shortcut));
+      }
     } catch {
-      setStatusMessage('Could not change the favorite.');
+      announceStatus('Could not change the favorite.');
     }
   };
 
@@ -9059,6 +9069,14 @@ export default function App() {
       void addFavoriteForSelection();
       return;
     }
+    if (commandId === 'manage-favorites') {
+      if (!vault || securityLocked || switchingRef.current) {
+        announceStatus('Open and unlock a library before using Favorites.');
+        return;
+      }
+      setActiveDialog('manage-favorites');
+      return;
+    }
     if (commandId === 'save-as-template') {
       if (!vault) {
         setStatusMessage('Open a library before saving a note as a template.');
@@ -10392,6 +10410,7 @@ export default function App() {
               onCopy={(entry) => copyLibraryEntry(entry)}
               onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
               onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+              itemNameSuffix={favoriteNameSuffix}
             />
           ) : null}
           {tags.length ? (
@@ -10554,6 +10573,7 @@ export default function App() {
                 onCopy={(entry) => copyLibraryEntry(entry)}
                 onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+                itemNameSuffix={favoriteNameSuffix}
               />
             ) : selectedTab === 'notes-files' ? (
               <NotesFilesScreen
@@ -10576,6 +10596,7 @@ export default function App() {
                 onCopy={(entry) => copyLibraryEntry(entry)}
                 onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+                itemNameSuffix={favoriteNameSuffix}
               />
             ) : selectedTab === 'favorites' ? (
               <FavoritesScreen
@@ -11639,7 +11660,7 @@ export default function App() {
             const next = await window.a11yNotebook!.vault.saveFavorites(staged);
             favoritesGenerationRef.current += 1;
             setFavorites(next);
-            setStatusMessage('Favorites saved.');
+            announceStatus('Favorites saved.');
           }}
           onOpen={async (favorite) => {
             const message = await openFavorite(favorite);

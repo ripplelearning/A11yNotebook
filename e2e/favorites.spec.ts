@@ -56,23 +56,19 @@ async function openFavoritesView(page: Page): Promise<void> {
 }
 
 test.describe('favorites', () => {
-  test('Ctrl+Alt+F adds a favorite, Ctrl+8 lists it, and Alt+digit opens it after a slot is assigned', async () => {
+  test('Ctrl+Alt+F adds a favorite with an auto-assigned shortcut, Ctrl+8 lists it, and Alt+1 opens it', async () => {
     const { app, page, paths } = await launchFavoritesApp();
     try {
       await selectGridNote(page, 'Research', 'Plan.md');
       await pressShortcut(page, 'Control+Alt+F');
-      await expect(statusLine(page)).toHaveText('Added Plan to Favorites.', { timeout: 10000 });
+      await expect(statusLine(page)).toHaveText('Added Plan to Favorites, shortcut Alt+1.', {
+        timeout: 10000,
+      });
+      // The grid now speaks the favorite suffix for the item.
+      await expect(page.getByRole('gridcell', { name: 'Plan.md, favorite, Alt+1' })).toBeVisible();
 
       await openFavoritesView(page);
-      await expect(page.getByRole('button', { name: /Plan — Note/ })).toBeVisible();
-
-      // Assign Alt+1 in the Manage dialog, then Alt+1 opens the note.
-      await page.getByRole('button', { name: 'Manage Favorites' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Manage Favorites' });
-      await expect(dialog).toBeVisible();
-      await dialog.getByLabel('Shortcut for Plan').selectOption('Alt+1');
-      await dialog.getByRole('button', { name: 'Apply' }).click();
-      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
 
       await pressShortcut(page, 'Alt+1');
       await expect(page.getByRole('tab', { name: 'Plan' })).toBeVisible({ timeout: 10000 });
@@ -90,7 +86,9 @@ test.describe('favorites', () => {
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible({ timeout: 5000 });
       await page.getByRole('menuitem', { name: 'Add selected item to Favorites' }).click();
-      await expect(statusLine(page)).toHaveText('Added Plan to Favorites.', { timeout: 10000 });
+      await expect(statusLine(page)).toHaveText('Added Plan to Favorites, shortcut Alt+1.', {
+        timeout: 10000,
+      });
 
       await openFavoritesView(page);
       await page.getByRole('button', { name: 'Manage Favorites' }).click();
@@ -100,14 +98,14 @@ test.describe('favorites', () => {
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
       // Cancel discarded the rename.
-      await expect(page.getByRole('button', { name: /Plan — Note/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
 
       await page.getByRole('button', { name: 'Manage Favorites' }).click();
       const dialog2 = page.getByRole('dialog', { name: 'Manage Favorites' });
       await dialog2.getByLabel('Name for Plan').fill('Weekly plan');
       await dialog2.getByRole('button', { name: 'Apply' }).click();
       await expect(dialog2).toHaveCount(0);
-      await expect(page.getByRole('button', { name: /Weekly plan — Note/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Weekly plan \(Alt\+1\) — Note/ })).toBeVisible();
     } finally {
       await closeApp(app, paths);
     }
@@ -118,14 +116,18 @@ test.describe('favorites', () => {
     try {
       await selectGridNote(page, 'Research', 'Plan.md');
       await pressShortcut(page, 'Control+Alt+F');
-      await expect(statusLine(page)).toHaveText('Added Plan to Favorites.', { timeout: 10000 });
+      await expect(statusLine(page)).toHaveText('Added Plan to Favorites, shortcut Alt+1.', {
+        timeout: 10000,
+      });
       await selectGridNote(page, 'Templates', 'Meeting.md');
       await pressShortcut(page, 'Control+Alt+F');
-      await expect(statusLine(page)).toHaveText('Added Meeting to Favorites.', { timeout: 10000 });
+      await expect(statusLine(page)).toHaveText('Added Meeting to Favorites, shortcut Alt+2.', {
+        timeout: 10000,
+      });
 
       await openFavoritesView(page);
       // A template favorite opens the new-note-from-template dialog.
-      await page.getByRole('button', { name: /Meeting — Note/ }).click();
+      await page.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ }).click();
       const templateDialog = page.getByRole('dialog', { name: 'New note from template' });
       await expect(templateDialog).toBeVisible({ timeout: 10000 });
       await page.keyboard.press('Escape');
@@ -138,7 +140,7 @@ test.describe('favorites', () => {
       await dialog.getByRole('button', { name: 'Remove Plan' }).click();
       await expect(dialog.getByLabel('Name for Plan')).toBeVisible();
       await dialog.getByRole('button', { name: 'Cancel' }).click();
-      await expect(page.getByRole('button', { name: /Plan — Note/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
     } finally {
       await closeApp(app, paths);
     }
@@ -165,8 +167,106 @@ test.describe('favorites', () => {
     ]);
     try {
       await openFavoritesView(page);
-      await expect(page.getByRole('button', { name: /Plan — Note/ })).toBeVisible();
+      // The seeded shortcut-less favorite is backfilled with Alt+1.
+      await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /Gone/ })).toHaveCount(0);
+    } finally {
+      await closeApp(app, paths);
+    }
+  });
+
+  test('command palette adds the selected item and opens Manage Favorites', async () => {
+    const { app, page, paths } = await launchFavoritesApp();
+    try {
+      await selectGridNote(page, 'Research', 'Plan.md');
+      await pressShortcut(page, 'Control+Shift+P');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await expect(palette).toBeVisible({ timeout: 10000 });
+      await palette.getByRole('searchbox', { name: 'Search Command Palette' }).fill('Favorites');
+      // No dead context-menu duplicate in the palette.
+      await expect(palette.getByRole('button', { name: 'Add selected item to Favorites' })).toHaveCount(0);
+      await expect(palette.getByRole('button', { name: 'Add to Favorites', exact: true })).toBeVisible();
+      await expect(palette.getByRole('button', { name: 'Manage Favorites', exact: true })).toBeVisible();
+      await palette.getByRole('button', { name: 'Add to Favorites', exact: true }).click();
+      await expect(statusLine(page)).toHaveText('Added Plan to Favorites, shortcut Alt+1.', {
+        timeout: 10000,
+      });
+
+      await pressShortcut(page, 'Control+Shift+P');
+      const palette2 = page.getByRole('dialog', { name: 'Command palette' });
+      await palette2.getByRole('searchbox', { name: 'Search Command Palette' }).fill('Manage Favorites');
+      await palette2.getByRole('button', { name: 'Manage Favorites', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Manage Favorites' });
+      await expect(dialog).toBeVisible({ timeout: 10000 });
+      await expect(dialog.getByLabel('Name for Plan')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      await closeApp(app, paths);
+    }
+  });
+
+  test('Manage dialog add stages, announces, and Apply persists the favorite', async () => {
+    const { app, page, paths } = await launchFavoritesApp();
+    try {
+      await selectGridNote(page, 'Research', 'Plan.md');
+      await openFavoritesView(page);
+      await page.getByRole('button', { name: 'Manage Favorites' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Manage Favorites' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Add Plan.md to Favorites' }).click();
+      await expect(dialog.getByRole('status')).toHaveText(
+        'Added Plan to Favorites, shortcut Alt+1. Choose Apply to save.',
+      );
+      await expect(dialog.getByLabel('Shortcut for Plan')).toHaveValue('Alt+1');
+      // Focus landed on Apply, not <body>, after Add disabled itself.
+      await expect(dialog.getByRole('button', { name: 'Apply' })).toBeFocused();
+      await dialog.getByRole('button', { name: 'Apply' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
+    } finally {
+      await closeApp(app, paths);
+    }
+  });
+
+  test('Manage delete with keyboard keeps focus inside, Apply removes, and Ctrl+number works after', async () => {
+    const { app, page, paths } = await launchFavoritesApp();
+    try {
+      await selectGridNote(page, 'Research', 'Plan.md');
+      await pressShortcut(page, 'Control+Alt+F');
+      await expect(statusLine(page)).toHaveText('Added Plan to Favorites, shortcut Alt+1.', {
+        timeout: 10000,
+      });
+      await selectGridNote(page, 'Templates', 'Meeting.md');
+      await pressShortcut(page, 'Control+Alt+F');
+      await expect(statusLine(page)).toHaveText('Added Meeting to Favorites, shortcut Alt+2.', {
+        timeout: 10000,
+      });
+
+      await openFavoritesView(page);
+      await page.getByRole('button', { name: 'Manage Favorites' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Manage Favorites' });
+      await expect(dialog).toBeVisible();
+      page.on('dialog', (nativeDialog) => nativeDialog.accept());
+      const remove = dialog.getByRole('button', { name: 'Remove Plan' });
+      await remove.focus();
+      await page.keyboard.press('Enter');
+      // The dialog stays open and focus lands on the next Remove button.
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Remove Meeting' })).toBeFocused();
+      await expect(dialog.getByRole('status')).toHaveText(
+        'Removed Plan from Favorites. Choose Apply to save.',
+      );
+      await dialog.getByRole('button', { name: 'Apply' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Plan/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ })).toBeVisible();
+
+      // Ctrl+number view switching works again after the dialog closes.
+      await switchView(page, 'Control+2', async () =>
+        page.getByRole('gridcell', { name: 'Research', exact: true }).count(),
+      );
+      await openFavoritesView(page);
     } finally {
       await closeApp(app, paths);
     }

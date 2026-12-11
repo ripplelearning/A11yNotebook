@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NoteMetadataDialog from '../renderer/components/NoteMetadataDialog';
 import { fileMetadataToEntries } from '../shared/file-metadata';
@@ -333,3 +333,29 @@ describe('note metadata dialog for notes with comma-separated tags', () => {
     expect(applied).toContain('author: Sam');
   });
 });
+
+describe('note metadata dialog row-removal focus', () => {
+  it('keeps focus inside the dialog when the focused Remove button unmounts', async () => {
+    render(
+      <NoteMetadataDialog
+        noteTitle="Guide.pdf"
+        title="Tags and metadata — Guide.pdf"
+        initialEntries={fileMetadataToEntries({
+          tags: ['research', 'captured'],
+          fields: { author: 'Sam' },
+          removedTags: [],
+        })}
+        libraryTags={[]}
+        onApplyRecord={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const remove = screen.getByRole('button', { name: 'Remove author' });
+    remove.focus();
+    fireEvent.click(remove);
+    expect(screen.queryByRole('button', { name: 'Remove author' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  });
+});
+

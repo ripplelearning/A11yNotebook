@@ -32,7 +32,7 @@ const templateFavorite: VaultFavorite = {
   created: '2026-12-08T00:00:00.000Z',
 };
 
-function setup(favorites: VaultFavorite[] = [planFavorite]) {
+function setup(favorites: VaultFavorite[] = [planFavorite], addResult?: VaultFavorite[]) {
   const vault: VaultInfo = {
     path: '/study',
     name: 'Study',
@@ -76,6 +76,7 @@ function setup(favorites: VaultFavorite[] = [planFavorite]) {
       getBookmarks: vi.fn(async () => []),
       getFavorites: vi.fn(async () => favorites),
       saveFavorites: vi.fn(async (staged: VaultFavorite[]) => staged),
+      addFavorite: vi.fn(async () => addResult ?? favorites),
       getReminders: vi.fn(async () => []),
       search: vi.fn(async () => []),
       isNoteEncrypted: vi.fn(async () => false),
@@ -104,6 +105,17 @@ function shortcut(key: string, extra = {}) {
 
 function statusText() {
   return within(screen.getByLabelText('Status bar')).getByRole('status').textContent;
+}
+
+async function selectPlanInGrid() {
+  await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+  shortcut('2');
+  const notebook = await screen.findByRole('gridcell', { name: 'Research' }, { timeout: 10000 });
+  fireEvent.click(notebook);
+  fireEvent.keyDown(notebook, { key: 'Enter' });
+  const cell = await screen.findByRole('gridcell', { name: /Plan\.md/ }, { timeout: 10000 });
+  fireEvent.click(cell);
+  return cell;
 }
 
 async function openFavoritesView() {
@@ -241,5 +253,144 @@ describe('favorites view', () => {
     const saved = bridge.vault.saveFavorites.mock.calls[0][0] as VaultFavorite[];
     expect(saved.find((favorite) => favorite.id === 'fav-1')?.shortcut).toBeUndefined();
     expect(saved.find((favorite) => favorite.id === 'fav-2')?.shortcut).toBe('Alt+1');
+  });
+
+  it('Ctrl+Alt+F announces the added favorite with its auto-assigned shortcut', async () => {
+    const { bridge } = setup([], [planFavorite]);
+    await selectPlanInGrid();
+    fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true, altKey: true });
+    await waitFor(() => expect(bridge.vault.addFavorite).toHaveBeenCalled(), { timeout: 10000 });
+    await waitFor(() => expect(statusText()).toBe('Added Plan to Favorites, shortcut Alt+1.'), {
+      timeout: 10000,
+    });
+  });
+
+  it('palette lists Add to Favorites and Manage Favorites, with no dead duplicate, and add works', async () => {
+    const { bridge, menu } = setup([], [planFavorite]);
+    await selectPlanInGrid();
+    menu('command-search');
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    fireEvent.change(within(palette).getByRole('searchbox', { name: 'Search Command Palette' }), {
+      target: { value: 'Favorites' },
+    });
+    expect(within(palette).queryByRole('button', { name: 'Add selected item to Favorites' })).toBeNull();
+    expect(within(palette).getByRole('button', { name: 'Add to Favorites' })).toBeInTheDocument();
+    expect(within(palette).getByRole('button', { name: 'Manage Favorites' })).toBeInTheDocument();
+    fireEvent.click(within(palette).getByRole('button', { name: 'Add to Favorites' }));
+    await waitFor(() => expect(bridge.vault.addFavorite).toHaveBeenCalled(), { timeout: 10000 });
+    await waitFor(() => expect(statusText()).toBe('Added Plan to Favorites, shortcut Alt+1.'), {
+      timeout: 10000,
+    });
+  });
+
+  it('Manage dialog add stages with an auto-assigned shortcut, announces, and Apply saves it', async () => {
+    const { bridge } = setup([]);
+    await selectPlanInGrid();
+    shortcut('8');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Favorites in Study' });
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Favorites' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Favorites' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Plan.md to Favorites' }));
+    expect(within(dialog).getByRole('status')).toHaveTextContent(
+      'Added Plan to Favorites, shortcut Alt+1. Choose Apply to save.',
+    );
+    expect(within(dialog).getByLabelText('Shortcut for Plan')).toHaveValue('Alt+1');
+    // The Add button disabled itself; focus landed on Apply, not <body>.
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Apply' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+    await waitFor(
+      () =>
+        expect(bridge.vault.saveFavorites).toHaveBeenCalledWith([
+          expect.objectContaining({ path: 'Research/Plan.md', shortcut: 'Alt+1' }),
+        ]),
+      { timeout: 10000 },
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Manage Favorites' })).toBeNull(), {
+      timeout: 10000,
+    });
+    await waitFor(() => expect(statusText()).toBe('Favorites saved.'), { timeout: 10000 });
+  });
+
+  it('Manage delete lands focus on the next Remove button, Apply persists, Ctrl+number works after', async () => {
+    const { bridge } = setup([planFavorite, { ...templateFavorite, shortcut: 'Alt+2' }]);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await openFavoritesView();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Favorites' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Favorites' });
+    const remove = within(dialog).getByRole('button', { name: 'Remove Plan' });
+    remove.focus();
+    fireEvent.click(remove);
+    // Dialog stays open, focus inside on the next favorite's Remove.
+    expect(screen.getByRole('dialog', { name: 'Manage Favorites' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('status')).toHaveTextContent(
+      'Removed Plan from Favorites. Choose Apply to save.',
+    );
+    await waitFor(
+      () => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Remove Meeting' })),
+      { timeout: 10000 },
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+    await waitFor(
+      () =>
+        expect(bridge.vault.saveFavorites).toHaveBeenCalledWith([
+          expect.objectContaining({ id: 'fav-2' }),
+        ]),
+      { timeout: 10000 },
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Manage Favorites' })).toBeNull(), {
+      timeout: 10000,
+    });
+    shortcut('2');
+    await screen.findByRole('heading', { name: /Notebooks in Study/ }, { timeout: 10000 });
+    shortcut('8');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Favorites in Study' });
+  });
+
+  it('Manage delete of the only favorite lands focus on Apply', async () => {
+    setup();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await openFavoritesView();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Favorites' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Favorites' });
+    const remove = within(dialog).getByRole('button', { name: 'Remove Plan' });
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(
+      () => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Apply' })),
+      { timeout: 10000 },
+    );
+  });
+
+  it('grids speak the favorite suffix with tooltip; non-favorites are unchanged', async () => {
+    setup([
+      planFavorite,
+      {
+        id: 'fav-3',
+        path: 'Research',
+        kind: 'notebook',
+        name: 'Research',
+        shortcut: 'Alt+2',
+        order: 1,
+        created: '2026-12-08T00:00:00.000Z',
+      },
+    ]);
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('2');
+    const notebookCell = await screen.findByRole(
+      'gridcell',
+      { name: 'Research, favorite, Alt+2' },
+      { timeout: 10000 },
+    );
+    expect(notebookCell).toHaveAttribute('title', 'Research, favorite, Alt+2');
+    const templatesCell = screen.getByRole('gridcell', { name: 'Templates' });
+    expect(templatesCell).not.toHaveAttribute('title');
+    fireEvent.click(notebookCell);
+    fireEvent.keyDown(notebookCell, { key: 'Enter' });
+    const planCell = await screen.findByRole(
+      'gridcell',
+      { name: 'Plan.md, favorite, Alt+1' },
+      { timeout: 10000 },
+    );
+    expect(planCell).toHaveAttribute('title', 'Plan.md, favorite, Alt+1');
   });
 });
