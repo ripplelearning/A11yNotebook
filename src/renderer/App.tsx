@@ -11649,12 +11649,12 @@ export default function App() {
         />
       ) : null}
       {activeDialog === 'manage-favorites' ? (
+        // The browse dialog lists what the library views show: hidden
+        // originals stay hidden there too, unless "Show original
+        // files" is on.
         <ManageFavoritesDialog
           favorites={favorites}
-          selectedEntry={
-            treeSelection ? findEntry(vault?.entries ?? [], treeSelection) ?? null : null
-          }
-          selectedAsset={currentAssetRef.current}
+          entries={flattenEntries(displayEntries)}
           onClose={closeDialog}
           onApply={async (staged) => {
             const next = await window.a11yNotebook!.vault.saveFavorites(staged);

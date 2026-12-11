@@ -21,7 +21,7 @@ export function isFavoriteShortcutSlot(value: unknown): value is string {
 }
 
 /** Display name for a favorite's target type in the list and Manage dialog. */
-export function favoriteTypeLabel(favorite: VaultFavorite): string {
+export function favoriteTypeLabel(favorite: Pick<VaultFavorite, 'kind' | 'assetType'>): string {
   if (favorite.assetType === 'grid' || favorite.assetType === 'markdown-grid') return 'Grid';
   if (favorite.assetType === 'flashcards') return 'Flashcards';
   if (favorite.assetType === 'outline') return 'Outline';
