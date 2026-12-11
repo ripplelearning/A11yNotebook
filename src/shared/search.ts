@@ -41,6 +41,17 @@ export interface VaultChangedEvent {
    * and otherwise be mistaken for an external change.
    */
   changedAt?: number;
+  /**
+   * Epoch milliseconds when each path's own most recent change in this
+   * batch was observed, keyed by the same relative paths (the empty
+   * path means the whole library may have changed). A reader deciding
+   * whether ITS file changed must use its own path's time, not
+   * `changedAt`: an unrelated later change extends the debounced
+   * batch and re-stamps `changedAt`, which used to make a just-imported
+   * document opened quickly look externally changed when it had not
+   * changed since before it was opened.
+   */
+  changedAtByPath?: Record<string, number>;
 }
 
 /** The notebook (parent directory) a vault-relative path lives in; '' for the library root. */
