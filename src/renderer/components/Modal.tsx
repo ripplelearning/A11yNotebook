@@ -124,8 +124,48 @@ export default function Modal({
     };
     document.addEventListener('focusin', handleFocusIn);
 
+    // The focused control can also vanish from inside the dialog —
+    // a removed row unmounts its focused Remove button, a button
+    // disables itself — and focus then falls to <body> with no
+    // focusin for the trap above to catch. The dialog stays mounted
+    // (and keeps blocking global shortcuts) while focus sits outside
+    // it, which reads as "the dialog closed itself" (Manage
+    // Favorites delete, 1.9.37 retest). Deferred check: after the
+    // interaction settles, if this is still the top modal, the
+    // document has focus (not a native dialog), and focus is not
+    // inside, pull it back in. A dialog that lands focus
+    // deliberately after removing a row does so first, and this
+    // check then sees focus inside and leaves it alone.
+    let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleFocusRecovery = () => {
+      clearTimeout(focusOutTimer);
+      focusOutTimer = setTimeout(() => {
+        if (!isTopModal(modalId) || !dialog?.isConnected) return;
+        if (!document.hasFocus()) return;
+        if (dialog.contains(document.activeElement)) return;
+        focusInitialElement(dialog);
+      }, 0);
+    };
+    document.addEventListener('focusout', scheduleFocusRecovery);
+    // Removing the focused element may not fire focusout at all, so
+    // also watch the dialog's subtree: a row removal or a control
+    // disabling itself schedules the same deferred check.
+    const observer =
+      dialog && typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleFocusRecovery) : null;
+    if (dialog) {
+      observer?.observe(dialog, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled'],
+      });
+    }
+
     return () => {
       document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', scheduleFocusRecovery);
+      observer?.disconnect();
+      clearTimeout(focusOutTimer);
       const index = modalStack.indexOf(entry);
       const wasTop = index === modalStack.length - 1;
       if (index >= 0) {

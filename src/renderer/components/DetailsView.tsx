@@ -61,6 +61,13 @@ export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
    */
   typeLabelOverride?: (item: T) => string | undefined;
   /**
+   * Suffix spoken after the item's name in the Name cell and shown as
+   * the cell's tooltip (for example ", favorite, Alt+1"); return
+   * undefined for no suffix. The visible name, sorting, and type-ahead
+   * never include it.
+   */
+  itemNameSuffix?: (item: T) => string | undefined;
+  /**
    * Close the sub-section the grid is showing, for Alt+LeftArrow in the
    * Notes and Files grid. Return true when a sub-section was closed;
    * returning false lets the key reach the global Back in history
@@ -124,6 +131,7 @@ export default function DetailsView<T extends DetailsViewItem>({
   onCopy,
   onPaste,
   typeLabelOverride,
+  itemNameSuffix,
   onCloseSubSection,
   onContextMenu,
   emptyMessage = 'No items to display.',
@@ -484,6 +492,16 @@ export default function DetailsView<T extends DetailsViewItem>({
                 }}
                 role="gridcell"
                 aria-colindex={columnIndex + 1}
+                aria-label={
+                  column === 'name' && itemNameSuffix?.(item)
+                    ? `${item.name}${itemNameSuffix(item)}`
+                    : undefined
+                }
+                title={
+                  column === 'name' && itemNameSuffix?.(item)
+                    ? `${item.name}${itemNameSuffix(item)}`
+                    : undefined
+                }
                 data-context={CONTEXTS[item.kind as keyof typeof CONTEXTS]}
                 data-path={item.path}
                 tabIndex={activePath === item.path && focusedColumn === column ? 0 : -1}
@@ -504,9 +522,14 @@ export default function DetailsView<T extends DetailsViewItem>({
                 onDoubleClick={() => onOpen(item)}
                 onKeyDown={(event) => handleKeyDown(event, item, index)}
               >
-                {column === 'name'
-                  ? item.name
-                  : column === 'path'
+                {column === 'name' ? (
+                  <>
+                    {item.name}
+                    {itemNameSuffix?.(item) ? (
+                      <span className="sr-only">{itemNameSuffix(item)}</span>
+                    ) : null}
+                  </>
+                ) : column === 'path'
                     ? item.path
                     : column === 'created'
                       ? formatCreatedDate(item.createdMs)

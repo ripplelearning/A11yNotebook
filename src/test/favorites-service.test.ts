@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -161,5 +161,121 @@ describe('favorites service', () => {
     await service.createNote('Deck.cards.md');
     const favorites = await service.addFavorite('Deck.cards.md', undefined, undefined, 'flashcards');
     expect(favorites[0]).toMatchObject({ kind: 'note', assetType: 'flashcards' });
+  });
+});
+
+describe('favorites auto-assignment, staged adds, and backfill', () => {
+  it('auto-assigns Alt+1, Alt+2 on add and reuses a freed slot', async () => {
+    const service = await openService();
+    await service.createNote('A.md');
+    await service.createNote('B.md');
+    await service.createNote('C.md');
+    expect((await service.addFavorite('A.md'))[0].shortcut).toBe('Alt+1');
+    const two = await service.addFavorite('B.md');
+    expect(two.find((favorite) => favorite.path === 'B.md')?.shortcut).toBe('Alt+2');
+    await service.toggleFavorite('A.md');
+    const three = await service.addFavorite('C.md');
+    expect(three.find((favorite) => favorite.path === 'C.md')?.shortcut).toBe('Alt+1');
+    expect(new Set(three.map((favorite) => favorite.shortcut)).size).toBe(three.length);
+  });
+
+  it('adds an eleventh favorite without a shortcut when all ten slots are taken', async () => {
+    const service = await openService();
+    for (let index = 0; index < 11; index += 1) {
+      await service.createNote(`N${index}.md`);
+      await service.addFavorite(`N${index}.md`);
+    }
+    const favorites = await service.getFavorites();
+    expect(favorites).toHaveLength(11);
+    expect(favorites.map((favorite) => favorite.shortcut)).toEqual([
+      'Alt+1',
+      'Alt+2',
+      'Alt+3',
+      'Alt+4',
+      'Alt+5',
+      'Alt+6',
+      'Alt+7',
+      'Alt+8',
+      'Alt+9',
+      'Alt+0',
+      undefined,
+    ]);
+  });
+
+  it('saves a staged favorite that is new to the list when its target exists', async () => {
+    // Her Manage-dialog steps: stage an add, then Apply. The staged
+    // record is not in the old favorites list, but its target exists,
+    // so the save must accept it (and recompute its kind).
+    const service = await openService();
+    await service.createFolder('Research');
+    await service.createNote('Research/Plan.md');
+    const staged = [
+      {
+        id: 'staged-1',
+        path: 'Research/Plan.md',
+        kind: 'attachment' as const,
+        name: 'Plan',
+        shortcut: 'Alt+1',
+        order: 0,
+        created: '2026-12-11T00:00:00.000Z',
+      },
+    ];
+    const saved = await service.saveFavorites(staged);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ path: 'Research/Plan.md', kind: 'note', shortcut: 'Alt+1' });
+    expect(await service.getFavorites()).toEqual(saved);
+  });
+
+  it('backfills existing shortcut-less favorites on first access and persists it', async () => {
+    const service = await openService();
+    await service.createNote('A.md');
+    await service.createNote('B.md');
+    await service.createNote('C.md');
+    // A pre-auto-assignment favorites file: B already holds Alt+2, C
+    // was deliberately left without a shortcut.
+    const seeded = [
+      { id: 'a', path: 'A.md', kind: 'note', name: 'A', order: 0, created: '2026-12-08T00:00:00.000Z' },
+      {
+        id: 'b',
+        path: 'B.md',
+        kind: 'note',
+        name: 'B',
+        shortcut: 'Alt+2',
+        order: 1,
+        created: '2026-12-08T00:00:00.000Z',
+      },
+      {
+        id: 'c',
+        path: 'C.md',
+        kind: 'note',
+        name: 'C',
+        noShortcut: true,
+        order: 2,
+        created: '2026-12-08T00:00:00.000Z',
+      },
+    ];
+    await mkdir(path.join(temporaryDirectory, '.a11ynotebook'), { recursive: true });
+    await writeFile(
+      path.join(temporaryDirectory, '.a11ynotebook', 'favorites.json'),
+      JSON.stringify(seeded, null, 2),
+      'utf8',
+    );
+    const favorites = await service.getFavorites();
+    expect(favorites.find((favorite) => favorite.id === 'a')?.shortcut).toBe('Alt+1');
+    expect(favorites.find((favorite) => favorite.id === 'b')?.shortcut).toBe('Alt+2');
+    expect(favorites.find((favorite) => favorite.id === 'c')?.shortcut).toBeUndefined();
+    const persisted = JSON.parse(
+      await readFile(path.join(temporaryDirectory, '.a11ynotebook', 'favorites.json'), 'utf8'),
+    ) as Array<{ id: string; shortcut?: string }>;
+    expect(persisted.find((favorite) => favorite.id === 'a')?.shortcut).toBe('Alt+1');
+  });
+
+  it('keeps an explicitly cleared shortcut cleared across reads', async () => {
+    const service = await openService();
+    await service.createNote('A.md');
+    const added = await service.addFavorite('A.md');
+    expect(added[0].shortcut).toBe('Alt+1');
+    await service.updateFavorite(added[0].id, { shortcut: '' });
+    expect((await service.getFavorites())[0].shortcut).toBeUndefined();
   });
 });

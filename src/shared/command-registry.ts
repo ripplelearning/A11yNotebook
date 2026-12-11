@@ -71,6 +71,7 @@ export type CommandId =
   | 'show-assets'
   | 'show-favorites'
   | 'add-to-favorites'
+  | 'manage-favorites'
   | 'context-favorite'
   | 'format-bold'
   | 'format-italic'
@@ -214,6 +215,14 @@ export type CommandDefinition = {
   shortcutAliases?: readonly string[];
   contexts?: readonly MenuContext[];
   requiresSelection?: boolean;
+  /**
+   * Context-menu only: the handler needs the menu's target item, so
+   * the command palette must not list it. Listing these made palette
+   * entries that closed the palette and did nothing ("Command not
+   * recognized"), shadowing the working general command — the
+   * 1.9.37 palette Favorites failure.
+   */
+  contextOnly?: boolean;
 };
 
 export type KeyboardShortcutDefinition = {
@@ -338,7 +347,7 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['general'],
   },
   {
-    id: 'context-open',
+    id: 'context-open', contextOnly: true,
     label: 'Open selected item',
     description: 'Open the focused item.',
     contexts: ['tree-note', 'search-result', 'annotation', 'reminder', 'reader-link', 'document-preview', 'link'],
@@ -350,7 +359,7 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['link'],
   },
   {
-    id: 'alius-locate',
+    id: 'alius-locate', contextOnly: true,
     label: 'Locate the file',
     description: 'Choose the original file again for a broken Alius.',
     // No contexts: a plain link must never see this. App.tsx injects it
@@ -369,37 +378,37 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['general', 'tree-note', 'attachment', 'document-preview', 'search-result'],
   },
   {
-    id: 'context-open-with',
+    id: 'context-open-with', contextOnly: true,
     label: 'Open With…',
     description: 'Choose an external application for this file.',
     contexts: ['tree-note', 'attachment'],
   },
   {
-    id: 'context-open-with-default',
+    id: 'context-open-with-default', contextOnly: true,
     label: 'Choose default application…',
     description: 'Choose the Windows default application for this file type.',
     contexts: ['tree-note', 'attachment'],
   },
   {
-    id: 'context-rename',
+    id: 'context-rename', contextOnly: true,
     label: 'Rename selected item',
     description: 'Rename the selected library item.',
     contexts: ['tree-note', 'tree-folder', 'link'],
   },
   {
-    id: 'context-move',
+    id: 'context-move', contextOnly: true,
     label: 'Move selected item',
     description: 'Move the selected library item.',
     contexts: ['tree-note', 'tree-folder', 'link'],
   },
   {
-    id: 'context-delete',
+    id: 'context-delete', contextOnly: true,
     label: 'Delete selected item',
     description: 'Delete the selected library item.',
     contexts: ['tree-note', 'tree-folder', 'attachment', 'annotation', 'reminder', 'link'],
   },
   {
-    id: 'context-delete-library',
+    id: 'context-delete-library', contextOnly: true,
     label: 'Delete library',
     description: 'Delete the selected library and everything inside it.',
     contexts: ['library'],
@@ -411,69 +420,69 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['tree-note', 'tree-folder', 'attachment', 'tab', 'link'],
   },
   {
-    id: 'context-bookmark',
+    id: 'context-bookmark', contextOnly: true,
     label: 'Bookmark selected note',
     description: 'Toggle a bookmark for the selected note.',
     contexts: ['tree-note'],
   },
   {
-    id: 'context-favorite',
+    id: 'context-favorite', contextOnly: true,
     label: 'Add selected item to Favorites',
     description: 'Add the selected item to Favorites.',
     contexts: ['tree-note', 'tree-folder', 'attachment', 'link', 'search-result'],
   },
   {
-    id: 'context-new-note',
+    id: 'context-new-note', contextOnly: true,
     label: 'New note in this notebook',
     description: 'Create a note in this notebook.',
     contexts: ['tree-folder'],
   },
   {
-    id: 'context-protect',
+    id: 'context-protect', contextOnly: true,
     label: 'Protect selected item',
     description: 'Prevent renaming, moving, deleting, or editing this item until it is unprotected.',
     contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
   },
   {
-    id: 'context-properties',
+    id: 'context-properties', contextOnly: true,
     label: 'Properties',
     description: 'Show details and counts for the selected item.',
     contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
   },
   {
-    id: 'context-email-item',
+    id: 'context-email-item', contextOnly: true,
     label: 'Send to email',
     description: 'Open a new email in the default mail app with this file attached.',
     contexts: ['tree-note', 'attachment', 'link'],
   },
-  { id: 'context-close-tab', label: 'Close tab', description: 'Close this tab.', contexts: ['tab'] },
+  { id: 'context-close-tab', contextOnly: true, label: 'Close tab', description: 'Close this tab.', contexts: ['tab'] },
   {
-    id: 'context-close-other-tabs',
+    id: 'context-close-other-tabs', contextOnly: true,
     label: 'Close other tabs',
     description: 'Close all other unpinned tabs.',
     contexts: ['tab'],
   },
   {
-    id: 'context-pin-tab',
+    id: 'context-pin-tab', contextOnly: true,
     label: 'Pin tab',
     description: 'Keep this tab open when closing other tabs.',
     contexts: ['tab'],
   },
   {
-    id: 'context-cut',
+    id: 'context-cut', contextOnly: true,
     label: 'Cut',
     description: 'Cut the selected text.',
     contexts: ['editor-selection'],
     requiresSelection: true,
   },
   {
-    id: 'context-copy',
+    id: 'context-copy', contextOnly: true,
     label: 'Copy',
     description: 'Copy the selected text.',
     contexts: ['editor-selection'],
     requiresSelection: true,
   },
-  { id: 'context-paste', label: 'Paste', description: 'Paste text into the editor.', contexts: ['editor-selection'] },
+  { id: 'context-paste', contextOnly: true, label: 'Paste', description: 'Paste text into the editor.', contexts: ['editor-selection'] },
   {
     // Library entry clipboard for the Notes and Files and Notebooks
     // grids, mirroring the Organize Library dialog's model: cutting and
@@ -502,56 +511,56 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['tree-note', 'tree-folder', 'attachment', 'link'],
   },
   {
-    id: 'context-open-external',
+    id: 'context-open-external', contextOnly: true,
     label: 'Open external link',
     description: 'Open the link in the default application.',
     contexts: ['reader-link', 'attachment', 'document-preview'],
   },
-  { id: 'context-copy-link', label: 'Copy link', description: 'Copy the link address.', contexts: ['reader-link'] },
+  { id: 'context-copy-link', contextOnly: true, label: 'Copy link', description: 'Copy the link address.', contexts: ['reader-link'] },
   {
-    id: 'context-toggle-task',
+    id: 'context-toggle-task', contextOnly: true,
     label: 'Toggle task',
     description: 'Change the task completion state.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-set-due-date',
+    id: 'context-set-due-date', contextOnly: true,
     label: 'Set due date',
     description: 'Set a due date, due time, and optional reminder for this task.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-set-priority',
+    id: 'context-set-priority', contextOnly: true,
     label: 'Set priority',
     description: 'Set this task priority, and manage the priority options.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-open-source',
+    id: 'context-open-source', contextOnly: true,
     label: 'Open source note',
     description: 'Open the note containing this task.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-link-task-note',
+    id: 'context-link-task-note', contextOnly: true,
     label: 'Link to note',
     description: 'Link this task to a note.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-link-task-file',
+    id: 'context-link-task-file', contextOnly: true,
     label: 'Link to file',
     description: 'Link this task to a file.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-link-task-notebook',
+    id: 'context-link-task-notebook', contextOnly: true,
     label: 'Link to Notebook',
     description: 'Link this task to a notebook.',
     contexts: ['task-row'],
   },
   {
-    id: 'context-encrypt-note',
+    id: 'context-encrypt-note', contextOnly: true,
     label: 'Encrypt this note',
     description: 'Protect this note with a separate password.',
     contexts: ['tree-note', 'editor-selection'],
@@ -883,6 +892,12 @@ export const COMMANDS: CommandDefinition[] = [
     contexts: ['general'],
   },
   {
+    id: 'manage-favorites',
+    label: 'Manage Favorites',
+    description: 'Rename, reorder, assign shortcuts to, or remove favorites.',
+    contexts: ['general'],
+  },
+  {
     id: 'bookmark-heading-at-cursor',
     label: 'Bookmark heading at cursor',
     description:
@@ -1041,6 +1056,12 @@ export const FOCUS_REGION_ORDER: readonly FocusRegion[] = ['navigation', 'tabs',
 
 export function getCommandById(commandId: CommandId) {
   return COMMANDS.find((command) => command.id === commandId);
+}
+
+/** Commands the command palette may list: every command whose handler
+ * does not need a context-menu target. */
+export function getPaletteCommands(): CommandDefinition[] {
+  return COMMANDS.filter((command) => !command.contextOnly);
 }
 
 export function getContextMenuCommands(context: MenuContext, hasSelection = false) {

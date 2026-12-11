@@ -139,6 +139,19 @@ export default function SettingsDialog({
   const [credentialId, setCredentialId] = useState('');
   const [credentialUsername, setCredentialUsername] = useState('');
   const [credentialPassword, setCredentialPassword] = useState('');
+  // Deleting a credential unmounts its focused Delete button; focus
+  // lands on the next credential's Delete button (the previous one's
+  // for the last row, the Service name field when none remain)
+  // instead of ejecting to <body> inside the modal.
+  const credentialDeleteRefs = useRef(new Map<string, HTMLButtonElement>());
+  const credentialIdInputRef = useRef<HTMLInputElement>(null);
+  const pendingCredentialFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pending = pendingCredentialFocusRef.current;
+    if (pending === null) return;
+    pendingCredentialFocusRef.current = null;
+    (credentialDeleteRefs.current.get(pending) ?? credentialIdInputRef.current)?.focus();
+  }, [credentials]);
   const pdfPreferences = usePdfReadingPreferences();
   const [pdfLoading, setPdfLoading] = useState(true);
   const [pdfSaving, setPdfSaving] = useState(false);
@@ -1005,14 +1018,22 @@ export default function SettingsDialog({
             <>
               <h4>Encrypted service credentials</h4>
               <ul>
-                {credentials.map((credential) => (
+                {credentials.map((credential, index) => (
                   <li key={credential.id}>
                     {credential.id} — {credential.username}{' '}
                     <button
                       type="button"
+                      ref={(element) => {
+                        if (element) credentialDeleteRefs.current.set(credential.id, element);
+                        else credentialDeleteRefs.current.delete(credential.id);
+                      }}
                       onClick={() => {
+                        const landing = credentials[index + 1] ?? credentials[index - 1];
                         void onDeleteCredential(credential.id)
-                          .then(() => setCredentials((items) => items.filter((item) => item.id !== credential.id)))
+                          .then(() => {
+                            pendingCredentialFocusRef.current = landing?.id ?? '';
+                            setCredentials((items) => items.filter((item) => item.id !== credential.id));
+                          })
                           .catch(() => setError('Could not remove credential.'));
                       }}
                     >
@@ -1023,7 +1044,12 @@ export default function SettingsDialog({
               </ul>
               <label>
                 Service name
-                <input maxLength={120} value={credentialId} onChange={(event) => setCredentialId(event.target.value)} />
+                <input
+                  ref={credentialIdInputRef}
+                  maxLength={120}
+                  value={credentialId}
+                  onChange={(event) => setCredentialId(event.target.value)}
+                />
               </label>
               <label>
                 Username

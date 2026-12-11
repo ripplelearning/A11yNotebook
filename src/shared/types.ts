@@ -178,6 +178,13 @@ export interface VaultFavorite {
   note?: string;
   /** Keyboard slot such as 'Alt+3'; absent when the favorite has no shortcut. */
   shortcut?: string;
+  /**
+   * True when the user deliberately chose "No shortcut" for this
+   * favorite (or had its slot moved to another favorite). Shortcut
+   * backfill fills in favorites that never had a slot assigned, but
+   * must never undo this explicit choice.
+   */
+  noShortcut?: boolean;
   /** Cognitive-tool asset type (for example 'grid' or 'flashcards') when the
    * target opens in the Assets workspace instead of the normal open path. */
   assetType?: string;
