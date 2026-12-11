@@ -1266,8 +1266,12 @@ overwriting an export that already exists. Grids use arrow keys, Home
 and End, and Ctrl+Home/End to move; Enter or F2 to edit, Enter to save
 the cell, Escape to cancel, and Shift+Enter for a line break inside a
 cell. Space sorts the focused column header; labelled controls sort and
-change rows and columns. The save format starts as the current file
-type; pick the matching format before saving. Flashcard decks use
+change rows and columns. Alt+Shift+C makes the current row the header
+row and Alt+Shift+R makes the current column the header column, the
+same as in a spreadsheet; the choice is saved with the grid file, so
+it is still in force when you reopen it. The save format starts as
+the current file type; pick the matching format before saving.
+Flashcard decks use
 `question :: answer` or `Q:`/`A:` blocks. Show the answer, then rate it
 Again, Hard, Good, or Easy. Review schedules in the SM-2 style are saved
 in `.a11ynotebook/flashcards.json`, and changing a question or answer
@@ -1477,11 +1481,14 @@ cell announces its value first and then its coordinate, for example
 headers: when you move into a cell, the screen reader also announces
 the column header and the row header for that cell, for example the
 column header "Amount" and the row header "Rent". To use a different
-row or column as the headers, open the context menu on a cell
-(Shift+F10, Applications key, or right-click) and choose **Set row N
-as header row** or **Set column X as header column**; on Windows,
-NVDA+Shift+C and NVDA+Shift+R do the same for the active cell.
-**Reset automatic headers** goes back to the first row and column with text.
+row or column as the headers, press **Alt+Shift+C** to make the
+current row the header row or **Alt+Shift+R** to make the current
+column the header column — the same keys on Windows and Mac, working
+while the grid has focus and no cell edit is open. The context menu on
+a cell (Shift+F10, Applications key, or right-click) does the same:
+choose **Set row N as header row** or **Set column X as header
+column**. **Reset automatic headers** goes back to the first row and
+column with text.
 A header choice is saved with the spreadsheet, per sheet, so it is
 still in force when you close and reopen the file. Column letters
 continue past Z — AA, AB, and so on — so a column grown past the
@@ -1490,11 +1497,10 @@ no two columns share a letter.
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
 typing — typing replaces the cell with what you type, including
-capital letters. A screen-reader command such as NVDA+Shift+C (set
-column headers) never types into a cell: on Windows the app catches
-the command before NVDA swallows the Insert key and assigns the
-headers instead.
-Double-clicking a cell edits it too. **Enter** saves the new value and moves down,
+capital letters. NVDA's own header commands (Shift+Insert+C and
+Shift+Insert+R) belong to Word and Excel and do not assign headers
+here; use Alt+Shift+C and Alt+Shift+R instead. Double-clicking a cell
+edits it too. **Enter** saves the new value and moves down,
 **Shift+Enter** saves and moves up, **Tab** saves and moves to the next
 cell, and **Escape** cancels and restores the old value. To undo a
 change you already saved in the cell, press **Ctrl+Z** while the grid

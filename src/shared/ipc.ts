@@ -201,10 +201,6 @@ export const IPC_CHANNELS = {
   vaultCaptureWeb: 'vault:capture-web',
   vaultExportNote: 'vault:export-note',
   vaultSecurityLocked: 'vault:security-locked',
-  /** Windows NVDA chord dispatched by the low-level hook (main → renderer). */
-  nvdaHookChord: 'nvda-hook:chord',
-  /** Windows NVDA hook status (renderer → main, request/response). */
-  nvdaHookStatus: 'nvda-hook:status',
 } as const;
 
 /** Channels the renderer may invoke (renderer → main, request/response). */

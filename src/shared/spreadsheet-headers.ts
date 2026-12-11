@@ -106,3 +106,18 @@ export function normalizeSpreadsheetHeaders(value: unknown): SpreadsheetHeadersS
 export function isEmptySpreadsheetHeadersBySheet(bySheet: SpreadsheetHeadersBySheet): boolean {
   return Object.keys(bySheet).length === 0;
 }
+
+/**
+ * The sheet key a Cognitive Tools grid file stores its header
+ * assignment under in this same sidecar: the file's base name without
+ * its grid extension. For a `.csv` grid that is exactly the sheet name
+ * the spreadsheet reader gives the same file, so a header assignment
+ * made in the Cognitive Tools grid is the one the spreadsheet view
+ * shows for that CSV, and the other way round. A `.grid.md` grid has
+ * no spreadsheet sheet, so its base name is simply its own key.
+ */
+export function gridHeaderSheetName(relativePath: string): string {
+  const base = relativePath.split(/[\\/]/).at(-1) ?? '';
+  const name = base.replace(/\.grid\.md$/i, '').replace(/\.(csv|md)$/i, '');
+  return name.trim() === '' ? 'Sheet' : name;
+}
