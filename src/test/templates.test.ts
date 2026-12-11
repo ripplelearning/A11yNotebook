@@ -121,3 +121,25 @@ describe('built-in template seeding', () => {
     expect(templateNameExists([], 'Daily')).toBe(false);
   });
 });
+
+describe('template list for the Templates view', () => {
+  it('includes built-ins and nested templates flat, sorted by folder then name, with folder path in the label', async () => {
+    const { listTemplateEntries, templateButtonLabel } = await import('../shared/templates');
+    const entries = [
+      { path: 'Templates/Work/Report.md', name: 'Report.md', kind: 'note' },
+      { path: 'Templates/Meeting.md', name: 'Meeting.md', kind: 'note' },
+      { path: 'Templates/Daily.md', name: 'Daily.md', kind: 'note' },
+      { path: 'Templates/Work', name: 'Work', kind: 'notebook' },
+      { path: 'Templates/Grid.grid.md', name: 'Grid.grid.md', kind: 'note' },
+      { path: 'Research/Plan.md', name: 'Plan.md', kind: 'note' },
+    ];
+    const listed = listTemplateEntries(entries, (path) => path.endsWith('.grid.md'));
+    expect(listed.map((entry) => entry.path)).toEqual([
+      'Templates/Daily.md',
+      'Templates/Meeting.md',
+      'Templates/Work/Report.md',
+    ]);
+    expect(templateButtonLabel(listed[0])).toBe('Daily — Template');
+    expect(templateButtonLabel(listed[2])).toBe('Report — Template — Templates/Work');
+  });
+});

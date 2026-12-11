@@ -47,10 +47,12 @@ it walks through what the app can do, feature by feature.
 
 The app is built around a few main views: **Libraries**, **Notebooks**,
 **Notes and Files**, **Tasks**, **Cognitive Tools**, the **Calendar**,
-**Reminders**, and the **Contents view**. Jump between them with Ctrl+1
+**Reminders**, **Favorites**, **Templates**, and the **Contents view**.
+Jump between them with Ctrl+1
 for Libraries, Ctrl+2 for Notebooks, Ctrl+3 for Notes and Files, Ctrl+4
 for Tasks, Ctrl+5 for the Calendar, Ctrl+6 for Reminders, Ctrl+7
-for Cognitive Tools, and Ctrl+0 for the Contents view. Each shortcut also
+for Cognitive Tools, Ctrl+8 for Favorites, Ctrl+9 for Templates, and
+Ctrl+0 for the Contents view. Each shortcut also
 announces where you are; pressing it again announces the view again.
 
 Across the top is a menu bar — **File**, **Edit**, **View**, **Insert**,
@@ -1217,6 +1219,14 @@ You can cancel the password at any time from the same Apple ID page.
 Never type your main Apple ID password into the app.
 
 ### Templates and cognitive tools
+
+The **Templates view** (Ctrl+9, or from the View menu, the command
+palette, or the Templates section in Contents) lists every template in
+the library, built-ins included; a template in a sub-folder of
+`Templates/` is listed flat with its folder path. Activating a template
+there creates a new note from it, and **Edit template** on its context
+menu (Shift+F10) opens the template itself for editing. The Templates
+folder also stays in the Notebooks view.
 
 **New note from template** (Ctrl+Shift+N) lists the templates in the
 library's `Templates/` folder with a read-only preview and a

@@ -194,10 +194,13 @@ import EditorTools, { type EditorToolsHandle } from './features/editor/EditorToo
 import NewFromTemplateDialog from './features/templates/NewFromTemplateDialog';
 import SaveAsTemplateDialog, { type SaveAsTemplateResult } from './features/templates/SaveAsTemplateDialog';
 import FilledCopyDialog from './features/templates/FilledCopyDialog';
+import TemplatesScreen from './features/templates/TemplatesScreen';
 import {
   TEMPLATES_FOLDER,
   expandTemplate,
+  listTemplateEntries,
   missingBuiltInTemplates,
+  templateDisplayName,
   templateNotePath,
   type NoteTemplate,
 } from '../shared/templates';
@@ -340,6 +343,7 @@ const NAVIGATION_SCREENS = [
   { id: 'notebooks', label: 'Notebooks' },
   { id: 'notes-files', label: 'Notes & Files' },
   { id: 'favorites', label: 'Favorites' },
+  { id: 'templates', label: 'Templates' },
 ] as const;
 // Views whose titlebar names the currently open notebook instead of the
 // library; the Libraries, Notebooks, and Contents views keep the library.
@@ -445,6 +449,7 @@ const menuGroups: { label: string; items: CommandId[] }[] = [
       'show-notebooks',
       'show-notes-files',
       'show-favorites',
+      'show-templates',
       'organize-library',
       'toggle-right-pane',
       'toggle-read-only-mode',
@@ -1522,6 +1527,12 @@ export default function App() {
   const [imageAlt, setImageAlt] = useState('');
   const [noteAnnotations, setNoteAnnotations] = useState<NoteAnnotation[]>([]);
   const [userTemplates, setUserTemplates] = useState<NoteTemplate[]>([]);
+  // The template the New note from template dialog pre-selects (the one
+  // activated in the Templates view), and an explicit starting notebook
+  // for it: from the Templates view the new note starts at the library
+  // root, never inside the Templates folder itself.
+  const [initialTemplateId, setInitialTemplateId] = useState<string | undefined>(undefined);
+  const [templateInitialNotebookPath, setTemplateInitialNotebookPath] = useState<string | undefined>(undefined);
   const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null);
   // A status announcement queued to fire once a pending focus move has
   // landed. A live-region update landing in the same tick as a focus
@@ -1596,7 +1607,9 @@ export default function App() {
             ? 'new-asset'
             : selectedTab === 'reminders'
               ? 'create-reminder'
-              : 'new-note';
+              : selectedTab === 'templates'
+                ? 'new-from-template'
+                : 'new-note';
   const currentEditLockKey = currentNote && vault ? `${vault.path}\0${currentNote.path}` : null;
   const currentNoteEditLocked = !!currentEditLockKey && lockedEditPaths.has(currentEditLockKey);
   const currentNoteProtected =
@@ -1773,6 +1786,10 @@ export default function App() {
     });
   };
   const allEntries = flattenEntries(vault?.entries ?? []);
+  // Every template in the library (built-ins included, nested flat),
+  // for the Templates view and the Contents count. The Templates folder
+  // itself stays in the Notebooks grid and count as before.
+  const templateEntries = listTemplateEntries(allEntries, (path) => Boolean(assetRegistry.resolve(path)));
   const notebooks = allEntries.filter((entry) => entry.kind === 'notebook').map((entry) => entry.path);
   // Notes that can hold a task or be linked to one. Origin records are
   // deliberately NOT required here: a cloud sync that replaces a file
@@ -1897,6 +1914,10 @@ export default function App() {
   // the other views, so the screen reader announces "Favorites"
   // instead of the tab panel's pre-change name.
   const favoritesHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The Templates view's own heading, focused when Templates opens
+  // from the keyboard (Ctrl+9): the same heading-focus pattern as
+  // Favorites, so the screen reader announces "Templates".
+  const templatesHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingViewHeadingFocusRef = useRef<string | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
@@ -1912,6 +1933,8 @@ export default function App() {
         return contentsHeadingRef;
       case 'favorites':
         return favoritesHeadingRef;
+      case 'templates':
+        return templatesHeadingRef;
       default:
         return null;
     }
@@ -1944,6 +1967,7 @@ export default function App() {
     reminders: `Reminders${libraryContext}`,
     calendar: `Calendar${libraryContext}`,
     favorites: `Favorites${libraryContext}`,
+    templates: `Templates${libraryContext}`,
   };
   const activeViewTitle =
     viewTitles[selectedTab] ?? currentNote?.title ?? tabs.find((tab) => tab.id === selectedTab)?.label ?? 'Welcome';
@@ -4949,6 +4973,57 @@ export default function App() {
     favorite.kind === 'note' && favorite.path.startsWith('Templates/') && !assetRegistry.resolve(favorite.path);
 
   /**
+   * Load every template's content and open the New note from template
+   * dialog, pre-selecting initialPath when given (the template
+   * activated in the Templates view). A template is a template because
+   * it is a file in the Templates folder; provenance is not required,
+   * so a cloud-sync replacement cannot hide it (see
+   * listTemplateEntries).
+   */
+  const openNewNoteFromTemplate = (initialPath?: string) => {
+    if (!vault) {
+      setStatusMessage('Open a library before using a template.');
+      return;
+    }
+    const root = vault.path;
+    void Promise.all(
+      templateEntries.map(async (entry) => ({
+        id: `user:${entry.path}`,
+        name: templateDisplayName(entry.name),
+        content: await window.a11yNotebook!.vault.readNote(entry.path),
+        format: /\.html?$/i.test(entry.path) ? ('html' as const) : ('markdown' as const),
+      })),
+    )
+      .then((templates) => {
+        if (switchingRef.current || vaultPathRef.current !== root) return;
+        setUserTemplates(templates);
+        setInitialTemplateId(initialPath ? `user:${initialPath}` : undefined);
+        setActiveDialog('template');
+      })
+      .catch(() => setStatusMessage('Could not load templates.'));
+  };
+
+  /**
+   * Activating a template in the Templates view creates a new note
+   * from it, exactly like opening a template favorite. The dialog
+   * starts at the library root so the new note never lands inside the
+   * Templates folder.
+   */
+  const createNoteFromTemplateEntry = (entry: VaultEntry) => {
+    setTemplateInitialNotebookPath('');
+    openNewNoteFromTemplate(entry.path);
+  };
+
+  /** "Edit template": open the template itself, in editing mode. */
+  const editTemplateEntry = async (entry: VaultEntry) => {
+    await openEntry(entry);
+    forceEditNoteRef.current = entry.path;
+    pendingEditorFocusRef.current = { path: entry.path };
+    setMode('edit');
+    announceStatus(`Editing template ${templateDisplayName(entry.name)}.`);
+  };
+
+  /**
    * Open a favorite and return the announcement for it, or null when
    * nothing announces (a template opens the new-note dialog, which
    * speaks for itself; a deleted target is dropped and reported by the
@@ -4976,6 +5051,8 @@ export default function App() {
     if (isTemplateFavorite(favorite)) {
       try {
         const content = await window.a11yNotebook!.vault.readNote(entry.path);
+        setInitialTemplateId(undefined);
+        setTemplateInitialNotebookPath(undefined);
         setUserTemplates([
           {
             id: `user:${entry.path}`,
@@ -6811,6 +6888,13 @@ export default function App() {
       Array.from(request.invoker.querySelectorAll<HTMLButtonElement>('button'))
         .find((button) => /dismiss/i.test(button.textContent ?? ''))
         ?.click();
+    } else if (commandId === 'context-edit-template' && entry) {
+      await editTemplateEntry(entry);
+    } else if (commandId === 'context-open' && entry && selectedTab === 'templates') {
+      // In the Templates view, opening a template means creating a
+      // note from it (Enter does the same); "Edit template" is the
+      // menu item that opens the template itself.
+      createNoteFromTemplateEntry(entry);
     } else if (commandId === 'context-open' && entry) {
       await openEntry(entry);
     } else if (commandId === 'context-open-external') {
@@ -7599,6 +7683,7 @@ export default function App() {
       reminders: 'Reminders',
       calendar: 'Calendar',
       favorites: 'Favorites',
+      templates: 'Templates',
     };
     if (labels[screen]) announceStatus(labels[screen]);
   };
@@ -7834,6 +7919,11 @@ export default function App() {
       openCreateReminder();
     } else if (selectedTab === 'calendar') {
       setCalendarCreateRequest((request) => request + 1);
+    } else if (selectedTab === 'templates') {
+      // Ctrl+N in the Templates view creates a note from a template,
+      // starting at the library root like activating a template there.
+      setTemplateInitialNotebookPath('');
+      openNewNoteFromTemplate();
     } else {
       void createNote();
     }
@@ -8955,6 +9045,15 @@ export default function App() {
       openViewWithHeadingFocus('favorites', 'Favorites');
       return;
     }
+    if (commandId === 'show-templates') {
+      if (activeDialog === 'palette') setActiveDialog(null);
+      if (!vault || securityLocked || switchingRef.current) {
+        setStatusMessage('Open and unlock a library before using Templates.');
+        return;
+      }
+      openViewWithHeadingFocus('templates', 'Templates');
+      return;
+    }
     if (commandId === 'add-to-favorites') {
       if (activeDialog === 'palette') setActiveDialog(null);
       void addFavoriteForSelection();
@@ -8977,39 +9076,8 @@ export default function App() {
         setStatusMessage('Select a notebook before creating a note from a template.');
         return;
       }
-      if (!vault) {
-        setStatusMessage('Open a library before using a template.');
-        return;
-      }
-      const root = vault.path;
-      void Promise.all(
-        allEntries
-          .filter(
-            (entry) =>
-              entry.kind === 'note' &&
-              // A template is a template because it is a file in the
-              // Templates folder. Do not require a provenance record
-              // here: a cloud-sync replacement gives the file a new
-              // identity and drops its origin record, which used to
-              // hide the template from this picker while it still
-              // showed in the Templates notebook (same bug class #259
-              // fixed for the Create Task list).
-              !assetRegistry.resolve(entry.path) &&
-              entry.path.startsWith('Templates/'),
-          )
-          .map(async (entry) => ({
-            id: `user:${entry.path}`,
-            name: entry.name.replace(/\.(?:md|html|htm|txt)$/i, ''),
-            content: await window.a11yNotebook!.vault.readNote(entry.path),
-            format: /\.html?$/i.test(entry.path) ? ('html' as const) : ('markdown' as const),
-          })),
-      )
-        .then((templates) => {
-          if (switchingRef.current || vaultPathRef.current !== root) return;
-          setUserTemplates(templates);
-          setActiveDialog('template');
-        })
-        .catch(() => setStatusMessage('Could not load templates.'));
+      setTemplateInitialNotebookPath(undefined);
+      openNewNoteFromTemplate();
       return;
     }
     if (commandId === 'annotate-selection') {
@@ -9496,6 +9564,7 @@ export default function App() {
           'show-calendar',
           'show-reminders',
           'show-favorites',
+          'show-templates',
         ].includes(command.id)
       )
         return;
@@ -9821,7 +9890,9 @@ export default function App() {
             command.id !== 'edit-link' || !contextEntry || !isAliusPath(contextEntry.path),
         )
         .map((command) =>
-          command.id === 'annotate-pdf-selection'
+          command.id === 'context-open' && selectedTab === 'templates'
+            ? { ...command, label: 'New note from template' }
+            : command.id === 'annotate-pdf-selection'
             ? { ...command, label: 'Add note' }
             : command.id === 'context-pin-tab' && contextMenu.tabId && pinnedTabs.has(contextMenu.tabId)
               ? { ...command, label: 'Unpin tab' }
@@ -9859,6 +9930,13 @@ export default function App() {
   // and any Alius gets "Open With…" for its original. They are injected
   // here, right after "Open selected item", so plain links never see them.
   const contextCommands = (() => {
+    if (selectedTab === 'templates' && contextEntry && templateEntries.some((entry) => entry.path === contextEntry.path)) {
+      const editTemplate = getCommandById('context-edit-template');
+      if (!editTemplate) return baseContextCommands;
+      const openIndex = baseContextCommands.findIndex((command) => command.id === 'context-open');
+      const at = openIndex >= 0 ? openIndex + 1 : 0;
+      return [...baseContextCommands.slice(0, at), editTemplate, ...baseContextCommands.slice(at)];
+    }
     if (!contextEntry || !isAliusPath(contextEntry.path)) return baseContextCommands;
     const extra: NonNullable<ReturnType<typeof getCommandById>>[] = [];
     if (contextEntry.aliusBroken) {
@@ -10433,6 +10511,7 @@ export default function App() {
                 vault={vault}
                 entries={displayEntries}
                 favoriteCount={favorites.length}
+                templateCount={templateEntries.length}
                 onNavigate={navigateScreen}
                 headingRef={contentsHeadingRef}
               />
@@ -10509,6 +10588,15 @@ export default function App() {
                   if (message) announceStatus(message);
                 }}
                 onManage={() => setActiveDialog('manage-favorites')}
+              />
+            ) : selectedTab === 'templates' ? (
+              <TemplatesScreen
+                title={viewTitles.templates}
+                templates={templateEntries}
+                hasLibrary={!!vault}
+                headingRef={templatesHeadingRef}
+                onCreate={createNoteFromTemplateEntry}
+                onNewFromTemplate={() => handleCommand('new-from-template')}
               />
             ) : selectedTab === 'calendar' ? (
               vault && !switchingVault ? (
@@ -11509,7 +11597,8 @@ export default function App() {
       ) : null}
       {activeDialog === 'template' ? (
         <NewFromTemplateDialog
-          initialNotebookPath={selectedNotebookPath}
+          initialNotebookPath={templateInitialNotebookPath ?? selectedNotebookPath}
+          initialTemplateId={initialTemplateId}
           notebooks={[
             ...(selectedNotebookPath ? [{ path: selectedNotebookPath, name: selectedNotebookPath }] : []),
             { path: '', name: 'Library root' },

@@ -43,6 +43,7 @@ On macOS, use Command (⌘) in place of Ctrl and Option in place of Alt.
 | Ctrl+5         | Calendar                                  |
 | Ctrl+7         | Cognitive tools                           |
 | Ctrl+8         | Favorites view                            |
+| Ctrl+9         | Templates view                            |
 | Ctrl+B         | Bold                                      |
 | Ctrl+I         | Italic                                    |
 | Ctrl+Alt+1     | Heading 1                                 |

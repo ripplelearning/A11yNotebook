@@ -70,6 +70,8 @@ export type CommandId =
   | 'show-calendar'
   | 'show-assets'
   | 'show-favorites'
+  | 'show-templates'
+  | 'context-edit-template'
   | 'add-to-favorites'
   | 'context-favorite'
   | 'format-bold'
@@ -697,6 +699,22 @@ export const COMMANDS: CommandDefinition[] = [
     description: 'Show the Favorites list.',
     shortcut: 'Ctrl+8',
     contexts: ['general'],
+  },
+  {
+    id: 'show-templates',
+    label: 'Templates view',
+    description: 'Show the Templates list. Activating a template creates a new note from it.',
+    shortcut: 'Ctrl+9',
+    contexts: ['general'],
+  },
+  {
+    // No contexts: this only appears on a template's context menu in
+    // the Templates view, where App.tsx injects it (like the Alius
+    // actions), so other notes never see it.
+    id: 'context-edit-template',
+    label: 'Edit template',
+    description: 'Open this template itself for editing, instead of creating a note from it.',
+    contexts: [],
   },
   {
     id: 'format-bold',
