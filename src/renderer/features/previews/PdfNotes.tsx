@@ -643,7 +643,7 @@ export default function PdfNotes({
       {notes.length ? (
         <>
           <h4 id="pdf-annotations-heading">Annotations</h4>
-          <ul aria-labelledby="pdf-annotations-heading">
+          <ul className="plain-list" role="list" aria-labelledby="pdf-annotations-heading">
             {notes.map((item) => {
               const { note, resolutions } = item;
               const orphaned = resolutions.some((resolution) => !isLocated(resolution));

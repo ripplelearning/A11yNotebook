@@ -137,7 +137,7 @@ export default function UserGuideDialog({
       <p role="status">{statusText}</p>
       <div className="guide-layout">
         <nav aria-label="Table of contents" className="guide-toc">
-          <ul>
+          <ul className="plain-list" role="list">
             {visibleSections.map((section) => (
               <li key={section.id} className={section.level === 3 ? 'guide-toc-sub' : undefined}>
                 <button type="button" onClick={() => jumpToSection(section.id)}>

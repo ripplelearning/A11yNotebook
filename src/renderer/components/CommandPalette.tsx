@@ -46,7 +46,7 @@ export default function CommandPalette({ onRun, onClose, shortcuts = {}, isMac =
       <p id="command-count" className="sr-only" role="status" aria-live="polite">
         {filteredCommands.length === 1 ? '1 command' : `${filteredCommands.length} commands`}
       </p>
-      <ul className="command-list" aria-label="Command list">
+      <ul className="plain-list command-list" role="list" aria-label="Command list">
         {filteredCommands.map((command) => (
           <li key={command.id}>
             <button

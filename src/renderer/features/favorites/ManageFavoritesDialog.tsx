@@ -146,7 +146,7 @@ export default function ManageFavoritesDialog({
       {ordered.length === 0 ? (
         <p>No favorites yet.</p>
       ) : (
-        <ul>
+        <ul className="plain-list" role="list">
           {ordered.map((favorite, index) => (
             <li key={favorite.id}>
               <label>

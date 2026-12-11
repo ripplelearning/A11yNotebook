@@ -520,15 +520,33 @@ a:focus-visible,
   list-style: none;
 }
 
-/* The Bookmarks list keeps its <ul> semantics but hides the bullets
-   (1.9.23 retest item 5): a bullet marker at the start of a list
-   item's line can take a screen reader's activation instead of the
-   bookmark button, so activating a bookmark from the list did
-   nothing. */
-.bookmarks-list {
+/* Lists of buttons, links, and controls carry no bullet or number
+   markers (1.9.37 retest: "Remove all bullets in front of buttons or
+   links", numbers too), while keeping their list semantics: the
+   markup pairs this class with role="list", so a screen reader still
+   announces the list and each item's position, just with no marker
+   spoken in front of the control. A marker at the start of a list
+   item's line can also take a screen reader's activation instead of
+   the button itself — the Bookmarks list proved that in the 1.9.23
+   retest, and this class generalises its fix to every such list.
+   New button/link lists use this class; text lists in notes, the
+   guide, and other authored content never do, so their markers stay.
+   Defined before the more specific list classes below (Bookmarks,
+   guide table of contents, command list) so those keep their own
+   spacing and layout on top of this. */
+.plain-list {
   list-style: none;
   padding: 0;
   margin: 0;
+}
+
+/* A nested plain list (an ePub table of contents, say) keeps a visual
+   indent for its level even though the markers are gone. */
+.plain-list .plain-list {
+  padding-left: 1.25rem;
+}
+
+.bookmarks-list {
   display: grid;
   gap: 0.25rem;
 }

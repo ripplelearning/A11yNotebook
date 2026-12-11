@@ -134,7 +134,7 @@ export function AnnotationPane({
     <section aria-label="Annotations">
       <h3>Annotations</h3>
       {!annotations.length && <p>No annotations for this note.</p>}
-      <ul>
+      <ul className="plain-list" role="list">
         {annotations.map((annotation) => (
           <li
             key={annotation.id}

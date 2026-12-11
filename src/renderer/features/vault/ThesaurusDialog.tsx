@@ -152,7 +152,7 @@ export default function ThesaurusDialog({ initialWord, canReplace, onReplace, on
           {groups.map((group) => (
             <section key={group.partOfSpeech} aria-labelledby={`thesaurus-${group.partOfSpeech}`}>
               <h3 id={`thesaurus-${group.partOfSpeech}`}>{group.partOfSpeech}</h3>
-              <ul>
+              <ul className="plain-list" role="list">
                 {group.synonyms.map((synonym) => {
                   const regionId = `thesaurus-def-${slug(group.partOfSpeech)}-${slug(synonym)}`;
                   const isExpanded = expanded.has(synonym);

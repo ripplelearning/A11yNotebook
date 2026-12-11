@@ -122,3 +122,72 @@ test('Ctrl+5 from the Notes and Files grid announces Calendar, not the grid', as
     await closeApp(app, paths);
   }
 });
+
+test('Ctrl+1/2/3/4 land in the grid and announce the view; button lists have no markers', async () => {
+  let app: ElectronApplication | null = null;
+  const paths = seedLibrary([
+    { name: 'Seeded', files: [{ name: 'Seeded note.md', content: '# Seeded note\n\nA seeded note.\n' }] },
+  ]);
+  try {
+    ({ app } = await launchApp(paths.userDataDir));
+    const page = await app.firstWindow();
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+    await waitForApp(page);
+    await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
+    await dismissTutorial(page);
+
+    // Ctrl+1 Libraries: focus in the grid, view announced with context.
+    await pressShortcut(page, 'Control+1');
+    await expect(statusLine(page)).toHaveText('Libraries in library', { timeout: 30000 });
+    await expect(page.getByRole('gridcell', { name: 'library' })).toBeFocused();
+
+    // Ctrl+2 Notebooks.
+    await pressShortcut(page, 'Control+2');
+    await expect(statusLine(page)).toHaveText('Notebooks in library', { timeout: 30000 });
+    await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeFocused();
+
+    // Open the notebook, leave for the Calendar, and return with
+    // Ctrl+3: the announcement includes the notebook name and focus
+    // is back in the Notes and Files grid, never on the tab panel.
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('gridcell', { name: 'Seeded note.md' })).toBeVisible({
+      timeout: 30000,
+    });
+    await pressShortcut(page, 'Control+5');
+    await expect(statusLine(page)).toHaveText('Calendar', { timeout: 30000 });
+    await pressShortcut(page, 'Control+3');
+    await expect(statusLine(page)).toHaveText('Notes and Files in Seeded', { timeout: 30000 });
+    await expect(page.getByRole('gridcell', { name: 'Seeded note.md' })).toBeFocused();
+    await expect(
+      page.getByRole('tabpanel', { name: 'Notes and Files in Seeded' }),
+    ).not.toBeFocused();
+
+    // Ctrl+4 Tasks: no tasks seeded, so focus lands on the Tasks
+    // heading and the view is announced with its library context.
+    await pressShortcut(page, 'Control+4');
+    await expect(statusLine(page)).toHaveText('Tasks in library', { timeout: 30000 });
+    await expect(page.getByRole('heading', { name: 'Tasks in library' })).toBeFocused();
+
+    // Bullets: the Contents section buttons are a list with list
+    // semantics kept and no marker — computed list-style-type is
+    // none in Chromium, so no bullet is exposed to the
+    // accessibility tree in front of the buttons.
+    await pressShortcut(page, 'Control+0');
+    await expect(statusLine(page)).toHaveText('Contents', { timeout: 30000 });
+    const list = page.getByRole('list');
+    await expect(list).toBeVisible({ timeout: 30000 });
+    await expect(list.getByRole('listitem')).toHaveCount(4);
+    await expect(list).toHaveCSS('list-style-type', 'none');
+    const markerContent = await list.evaluate((element) => {
+      const item = element.querySelector('li');
+      return item ? getComputedStyle(item, '::marker').content : null;
+    });
+    expect(markerContent).toBe('none');
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});

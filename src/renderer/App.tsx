@@ -54,7 +54,7 @@ import { AboutDialog, FeedbackDialog, KeyboardShortcutsDialog } from './componen
 import UserGuideDialog from './components/UserGuideDialog';
 import TutorialDialog, { readTutorialState, writeTutorialState } from './components/TutorialDialog';
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
-import { findGridFocusTarget } from './grid-focus';
+import { findGridFocusTarget, findViewGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
 import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
 import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
@@ -1898,6 +1898,18 @@ export default function App() {
   // instead of the tab panel's pre-change name.
   const favoritesHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingViewHeadingFocusRef = useRef<string | null>(null);
+  // Ctrl+1/2/3/4 (Libraries, Notebooks, Notes and Files, Tasks) land
+  // focus in the view's grid instead of on its heading — her Dec 11,
+  // 2026 decision: "Land in the grid, announce the view", with the
+  // notebook name included. The request is state, not a ref like the
+  // heading one, so the focus effect also runs on a re-press of the
+  // current view's shortcut (selectedTab does not change, but focus
+  // may still need to move into the grid, e.g. from the command
+  // palette). The queued announcement fires once focus has landed,
+  // exactly as on the heading path, so the live-region update never
+  // collides with the focus change and the spoken name is the new
+  // view's, never the tab panel's pre-change label.
+  const [pendingViewGridFocus, setPendingViewGridFocus] = useState<string | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
   const viewHeadingRef = useCallback((tab: string): RefObject<HTMLHeadingElement> | null => {
@@ -2750,6 +2762,47 @@ export default function App() {
     if (announcement) announceStatus(announcement);
   }, [selectedTab, focusNow, announceStatus, viewHeadingRef]);
 
+  // A requested Ctrl+1/2/3/4 grid landing, once the view has
+  // rendered: focus goes to the selected row's cell (or the Tasks
+  // table's first row), then the queued announcement names the view
+  // with its notebook/library context. Declared after the heading
+  // effect and before the auto-focus-grids effect; when that setting
+  // is also on, it targets the same cell, so the second focus is a
+  // no-op rather than a competing move. A request for a view that is
+  // no longer selected drops its announcement too.
+  useEffect(() => {
+    if (!pendingViewGridFocus) return;
+    const requestedTab = pendingViewGridFocus;
+    setPendingViewGridFocus(null);
+    const announcement = pendingAnnouncementRef.current;
+    pendingAnnouncementRef.current = null;
+    if (selectedTab !== requestedTab) return;
+    const preferredPath =
+      requestedTab === 'libraries'
+        ? (vault?.path ?? null)
+        : requestedTab === 'notebooks'
+          ? (selectedNotebookPath ?? treeSelection)
+          : requestedTab === 'notes-files'
+            ? treeSelection
+            : null;
+    const target = findViewGridFocusTarget(tabPanelRef.current, requestedTab, preferredPath);
+    if (target) {
+      target.focus();
+      setActiveRegion('main');
+    } else {
+      focusNow('main');
+    }
+    if (announcement) announceStatus(announcement);
+  }, [
+    pendingViewGridFocus,
+    selectedTab,
+    vault?.path,
+    selectedNotebookPath,
+    treeSelection,
+    focusNow,
+    announceStatus,
+  ]);
+
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
   // tab-panel focus that opening a note requests. The pending request is
@@ -2846,12 +2899,26 @@ export default function App() {
     if (!settings.autoFocusGridsOnViewSwitch) return;
     if (selectedTab !== 'libraries' && selectedTab !== 'notebooks' && selectedTab !== 'notes-files') return;
     if (activeDialog || itemDialog) return;
-    const target = findGridFocusTarget(tabPanelRef.current);
+    const preferredPath =
+      selectedTab === 'libraries'
+        ? (vault?.path ?? null)
+        : selectedTab === 'notebooks'
+          ? (selectedNotebookPath ?? treeSelection)
+          : treeSelection;
+    const target = findGridFocusTarget(tabPanelRef.current, preferredPath);
     if (target) {
       target.focus();
       setActiveRegion('main');
     }
-  }, [selectedTab, settings.autoFocusGridsOnViewSwitch, activeDialog, itemDialog]);
+  }, [
+    selectedTab,
+    settings.autoFocusGridsOnViewSwitch,
+    activeDialog,
+    itemDialog,
+    vault?.path,
+    selectedNotebookPath,
+    treeSelection,
+  ]);
 
   // Keep the highlighted region in sync when focus moves by mouse or Tab.
   useEffect(() => {
@@ -7628,6 +7695,42 @@ export default function App() {
     }
   };
 
+  // The name announced when a Ctrl+1/2/3/4 view lands: the view with
+  // its context, "Notes and Files in Recipes" — the notebook for
+  // Notes and Files, the library for the others. This matches the
+  // view's own heading (viewTitles), except Libraries, whose heading
+  // is just the library name and would not say which view landed.
+  const gridViewAnnouncement = (tab: string): string =>
+    tab === 'libraries' ? `Libraries${libraryContext}` : (viewTitles[tab] ?? tab);
+
+  // Open a grid view from the keyboard (Ctrl+1/2/3/4) and land focus
+  // in its grid, announcing the view once focus has landed — the
+  // grid-view counterpart of openViewWithHeadingFocus, aligning all
+  // nine view shortcuts on one announcement path. The announcement
+  // is queued, not fired in the same tick as the tab change: focus
+  // stays on whatever element held it (often the persistent tab
+  // panel, whose aria-label is about to change) until the grid
+  // effect moves it, and a live-region update colliding with that
+  // move is announced only sometimes. A re-press with focus already
+  // in the grid has no move to wait for, so it announces at once and
+  // leaves focus on the current cell.
+  const openGridView = (tab: string) => {
+    const label = gridViewAnnouncement(tab);
+    const active = document.activeElement;
+    if (
+      selectedTab === tab &&
+      active instanceof HTMLElement &&
+      tabPanelRef.current?.contains(active) &&
+      active.closest('[role="grid"], [data-context="task-row"]')
+    ) {
+      announceStatus(label);
+      return;
+    }
+    pendingAnnouncementRef.current = label;
+    setPendingViewGridFocus(tab);
+    setSelectedTab(tab);
+  };
+
   const refreshRecentLibraries = () => {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge?.getRecentLibraries) return;
@@ -8663,6 +8766,7 @@ export default function App() {
     // user has moved on.
     pendingAnnouncementRef.current = null;
     pendingViewHeadingFocusRef.current = null;
+    setPendingViewGridFocus(null);
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
@@ -9316,15 +9420,15 @@ export default function App() {
       navigateBack: goBackInHistory,
       navigateForward: goForwardInHistory,
       showContents: () => openViewWithHeadingFocus('contents', 'Contents'),
-      showLibraries: () => navigateScreen('libraries'),
-      showNotebooks: () => navigateScreen('notebooks'),
-      showNotesFiles: () => navigateScreen('notes-files'),
+      showLibraries: () => openGridView('libraries'),
+      showNotebooks: () => openGridView('notebooks'),
+      showNotesFiles: () => openGridView('notes-files'),
       saveNote: () => void saveActiveNote(),
       nextSpreadsheetSheet: () => spreadsheetSheetRef.current?.nextSheet() ?? false,
       previousSpreadsheetSheet: () => spreadsheetSheetRef.current?.previousSheet() ?? false,
       showTasks: () => {
         setTaskTabOpen(true);
-        navigateScreen('tasks');
+        openGridView('tasks');
       },
       toggleDictationMicrophone,
       toggleBookmark: () => void toggleActiveBookmark(),
@@ -10319,7 +10423,7 @@ export default function App() {
           {tags.length ? (
             <section aria-label="Tags">
               <h3>Tags</h3>
-              <ul>
+              <ul className="plain-list" role="list">
                 {tags.map((tag) => (
                   <li key={tag}>
                     <button
@@ -10433,7 +10537,11 @@ export default function App() {
                 vault={vault}
                 entries={displayEntries}
                 favoriteCount={favorites.length}
-                onNavigate={navigateScreen}
+                onNavigate={(screen) =>
+                  screen === 'favorites'
+                    ? openViewWithHeadingFocus('favorites', 'Favorites')
+                    : openGridView(screen)
+                }
                 headingRef={contentsHeadingRef}
               />
             ) : selectedTab === 'libraries' ? (
@@ -10617,7 +10725,9 @@ export default function App() {
               </div>
             ) : selectedTab === 'tasks' ? (
               <section aria-labelledby="tasks-heading">
-                <h2 id="tasks-heading">{viewTitles.tasks}</h2>
+                <h2 id="tasks-heading" tabIndex={-1}>
+                  {viewTitles.tasks}
+                </h2>
                 {showCommandButtons && (
                   <button type="button" disabled={!vault} onClick={() => handleCommand('new-task')}>
                     New task
@@ -10985,7 +11095,7 @@ export default function App() {
                 {annotationTools.pane}
                 <section aria-labelledby="outgoing-links-heading">
                   <h3 id="outgoing-links-heading">Outgoing links</h3>
-                  <ul>
+                  <ul className="plain-list" role="list">
                     {links
                       .filter((link) => link.sourcePath === currentNote.path)
                       .map((link, index) => (
@@ -11014,7 +11124,7 @@ export default function App() {
                 </section>
                 <section aria-labelledby="backlinks-heading">
                   <h3 id="backlinks-heading">Backlinks</h3>
-                  <ul>
+                  <ul className="plain-list" role="list">
                     {links
                       .filter((link) => link.targetPath === currentNote.path)
                       .map((link) => (
@@ -11045,7 +11155,7 @@ export default function App() {
                   role="list" keeps the list announced as a list where
                   hiding the markers would otherwise strip that
                   semantics. */}
-              <ul className="bookmarks-list" role="list">
+              <ul className="plain-list bookmarks-list" role="list">
                 {/* Only the scoped file's bookmarks: bookmarks for other
                     files open those files when activated, so listing
                     them here reads as bookmarks of the file on screen.

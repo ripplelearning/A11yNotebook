@@ -25,7 +25,7 @@ const appointments: CalendarAppointment[] = [
   },
 ];
 
-function setup() {
+function setup(options: { tasks?: VaultTask[]; autoFocusGrids?: boolean } = {}) {
   const vault: VaultInfo = {
     path: '/study',
     name: 'Study',
@@ -57,8 +57,15 @@ function setup() {
       get: vi.fn(async () => vault),
       open: vi.fn(async () => vault),
       createLibrary: vi.fn(async () => ({ name: 'New library', path: '/new', entries: [] })),
-      getSettings: vi.fn(async () => ({ ...DEFAULT_SETTINGS, showCommandButtons: true }) as NotebookSettings),
-      getTasks: vi.fn(async () => [] as VaultTask[]),
+      getSettings: vi.fn(
+        async () =>
+          ({
+            ...DEFAULT_SETTINGS,
+            showCommandButtons: true,
+            autoFocusGridsOnViewSwitch: options.autoFocusGrids ?? false,
+          }) as NotebookSettings,
+      ),
+      getTasks: vi.fn(async () => options.tasks ?? ([] as VaultTask[])),
       getLinkIndex: vi.fn(async () => ({ links: [] })),
       getBookmarks: vi.fn(async () => []),
       getReminders: vi.fn(async () => []),
@@ -267,5 +274,116 @@ describe('calendar view announcements', () => {
     await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
     // The appointment itself opens for editing once it loads.
     await screen.findByRole('dialog', { name: 'Edit appointment' }, { timeout: 10000 });
+  });
+
+  it('Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4 land in the grid and announce the view with its context', async () => {
+    // Dec 11, 2026 decisions: align Ctrl+1/2/3/4 with the other view
+    // shortcuts, land in the grid, and include the notebook name.
+    // Focus must be inside the grid/table — not on the tab panel,
+    // whose pre-change aria-label is what a screen reader announced
+    // instead of the new view in the Calendar bug — and the status
+    // announcement must name the landed view with its context.
+    setup({
+      tasks: [
+        { id: 't1', path: 'Research/Plan.md', text: 'Write plan', complete: false },
+      ],
+    });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    const panel = () => screen.getByRole('tabpanel');
+
+    shortcut('1');
+    await within(panel()).findByRole('heading', { name: 'Study' });
+    await waitFor(() => expect(statusText()).toBe('Libraries in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(
+      within(panel()).getByRole('gridcell', { name: 'Study' }),
+    );
+    expect(document.activeElement).not.toBe(panel());
+
+    shortcut('2');
+    await within(panel()).findByRole('heading', { name: 'Notebooks in Study' });
+    await waitFor(() => expect(statusText()).toBe('Notebooks in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(
+      within(panel()).getByRole('gridcell', { name: 'Research' }),
+    );
+
+    // Open the notebook so Notes and Files has a notebook context,
+    // then leave and come back with Ctrl+3.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Enter' });
+    await within(panel()).findByRole('heading', { name: 'Notes and Files in Research' });
+    shortcut('5');
+    await within(panel()).findByRole('heading', { name: 'Calendar in Study' });
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
+
+    shortcut('3');
+    await within(panel()).findByRole('heading', { name: 'Notes and Files in Research' });
+    await waitFor(() => expect(statusText()).toBe('Notes and Files in Research'), {
+      timeout: 10000,
+    });
+    expect(document.activeElement).toBe(
+      within(panel()).getByRole('gridcell', { name: 'Plan.md' }),
+    );
+    expect(document.activeElement).not.toBe(panel());
+
+    shortcut('4');
+    await within(panel()).findByRole('heading', { name: 'Tasks in Study' });
+    await waitFor(() => expect(statusText()).toBe('Tasks in Study'), { timeout: 10000 });
+    const row = document.activeElement as HTMLElement;
+    expect(row.dataset.context).toBe('task-row');
+    expect(row.textContent).toContain('Write plan');
+  });
+
+  it('pressing Ctrl+3 again with focus already in the grid announces again and keeps focus', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('2');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Notebooks in Study',
+    });
+    await waitFor(() => expect(statusText()).toBe('Notebooks in Study'), { timeout: 10000 });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Enter' });
+    await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Notes and Files in Research',
+    });
+    shortcut('3');
+    await waitFor(() => expect(statusText()).toBe('Notes and Files in Research'), {
+      timeout: 10000,
+    });
+    const cell = within(screen.getByRole('tabpanel')).getByRole('gridcell', { name: 'Plan.md' });
+    expect(document.activeElement).toBe(cell);
+
+    shortcut('3');
+    expect(statusText()).toBe('');
+    await waitFor(() => expect(statusText()).toBe('Notes and Files in Research'), {
+      timeout: 10000,
+    });
+    expect(document.activeElement).toBe(cell);
+  });
+
+  it('Ctrl+4 with no tasks lands on the Tasks heading and announces Tasks in Study', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('4');
+    const heading = await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Tasks in Study',
+    });
+    await waitFor(() => expect(statusText()).toBe('Tasks in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(heading);
+    expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+  });
+
+  it('auto-focus grids on does not fight the Ctrl+2 landing or its announcement', async () => {
+    setup({ autoFocusGrids: true });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('5');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', { name: 'Calendar in Study' });
+    await waitFor(() => expect(statusText()).toBe('Calendar'), { timeout: 10000 });
+    shortcut('2');
+    await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Notebooks in Study',
+    });
+    await waitFor(() => expect(statusText()).toBe('Notebooks in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(
+      within(screen.getByRole('tabpanel')).getByRole('gridcell', { name: 'Research' }),
+    );
   });
 });

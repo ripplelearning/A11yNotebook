@@ -47,7 +47,7 @@ export default function PdfUnavailableNotes({ path, reason }: { path: string; re
       <p role="status">{message}</p>
       {error ? <p role="alert">{error}</p> : null}
       {notes.length ? (
-        <ul aria-label="Retained PDF notes">
+        <ul className="plain-list" role="list" aria-label="Retained PDF notes">
           {notes.map((note) => (
             <li key={note.id}>
               <h5>{note.label || 'PDF note'}</h5>

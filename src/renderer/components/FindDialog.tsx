@@ -105,6 +105,8 @@ export default function FindDialog({
             list; Enter moves to the match.
           </p>
           <ul
+            className="plain-list"
+            role="list"
             aria-labelledby="find-matches-heading"
             onKeyDown={(event) => {
               if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;

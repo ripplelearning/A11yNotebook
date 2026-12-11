@@ -1522,7 +1522,7 @@ function PdfReader({
           {missingRequired.length ? (
             <>
               <p>Required fields still empty:</p>
-              <ul>
+              <ul className="plain-list" role="list">
                 {missingRequired.map((field) => (
                   <li key={field.name}>
                     <button type="button" onClick={() => goToFormField(field)}>
@@ -1587,7 +1587,7 @@ function PdfReader({
 
 function EpubToc({ items, onSelect }: { items: EpubTocItem[]; onSelect: (href: string) => void }) {
   return (
-    <ol>
+    <ol className="plain-list" role="list">
       {items.map((item) => (
         <li key={item.href}>
           <button type="button" onClick={() => onSelect(item.href)}>
@@ -2412,7 +2412,7 @@ function EpubReader({
         <h4>Annotations</h4>
         {epubStatus ? <p role="status">{epubStatus}</p> : null}
         {!epubAnnotations.length ? <p>No annotations for this book.</p> : null}
-        <ul>
+        <ul className="plain-list" role="list">
           {epubAnnotations.map((annotation) => {
             const status = epubStatuses.get(annotation.id) ?? 'anchored';
             return (

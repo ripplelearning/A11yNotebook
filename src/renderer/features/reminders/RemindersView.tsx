@@ -214,7 +214,7 @@ export default function RemindersView({
             <section key={heading} aria-label={heading}>
               <h3>{heading}</h3>
               {items.length ? (
-                <ul>
+                <ul className="plain-list" role="list">
                   {items.map((item) => (
                     <li
                       key={item.id}

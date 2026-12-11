@@ -334,7 +334,7 @@ export default function CalendarScreen({
         {[...groups.values()].map((group) => (
           <section key={dayKey(group.date)} aria-label={fullDate(group.date)}>
             <h2>{fullDate(group.date)}</h2>
-            <ul>{group.items.map((item) => renderOccurrence(item))}</ul>
+            <ul className="plain-list" role="list">{group.items.map((item) => renderOccurrence(item))}</ul>
           </section>
         ))}
         {!groups.size && <p>No appointments in this period.</p>}
@@ -426,7 +426,7 @@ export default function CalendarScreen({
         <section aria-label={`Appointments on ${fullDate(selectedDay)}`}>
           <h2>Appointments on {fullDate(selectedDay)}</h2>
           {selectedOccurrences.length ? (
-            <ul>{selectedOccurrences.map((item) => renderOccurrence(item))}</ul>
+            <ul className="plain-list" role="list">{selectedOccurrences.map((item) => renderOccurrence(item))}</ul>
           ) : (
             <p>No appointments on this day.</p>
           )}

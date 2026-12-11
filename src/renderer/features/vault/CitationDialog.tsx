@@ -445,7 +445,7 @@ export default function CitationDialog({
             In Markdown and plain-text notes the hanging indent, line spacing, and font cannot be applied, so the
             inserted list follows the style only as far as plain text allows. HTML notes get the full formatting.
           </p>
-          <ul>
+          <ul className="plain-list" role="list">
             {sorted.map((entry) => (
               <li
                 key={entry.id}
