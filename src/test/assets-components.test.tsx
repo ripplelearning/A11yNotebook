@@ -309,12 +309,16 @@ describe('GridEditor', () => {
       fireEvent.click(alpha);
       fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
       expect(announce).toHaveBeenCalledWith('Row 3 is now the header row.');
-      expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.grid.md', {
-        Budget: { row: 2, column: 1 },
-      });
+      // The save waits for the stored assignment to load first, so it
+      // lands a tick after the keypress.
+      await waitFor(() =>
+        expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.grid.md', {
+          Budget: { row: 2, column: 1 },
+        }),
+      );
     });
 
-    it('stores a CSV grid assignment under the spreadsheet sheet name for that file', () => {
+    it('stores a CSV grid assignment under the spreadsheet sheet name for that file', async () => {
       announce.mockClear();
       const saveSpreadsheetHeaders = vi.fn(async () => undefined);
       vi.stubGlobal('a11yNotebook', {
@@ -327,9 +331,11 @@ describe('GridEditor', () => {
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-      expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.csv', {
-        Budget: { column: 0 },
-      });
+      await waitFor(() =>
+        expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.csv', {
+          Budget: { column: 0 },
+        }),
+      );
     });
   });
 });
