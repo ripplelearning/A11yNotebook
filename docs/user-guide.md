@@ -629,8 +629,17 @@ from the Favorites section in Contents): activating a favorite opens
 its item, and opening a template favorite creates a new note from that
 template instead of editing the template. **Manage Favorites**, in the
 Favorites view and the command palette, opens a dialog where you can
-add the selected item, rename a favorite, give it a note, move it up
-or down, open it, or remove it (removal asks first). Changes in that
+rename a favorite, give it a note, move it up
+or down, open it, or remove it (removal asks first). Its
+**Add Favorite…** button opens a browse dialog listing everything in
+the library grouped by type — Notebooks, Notes, Files, Links,
+Webpages, Templates, and Cognitive tools — with a checkbox for each
+item, so several favorites can be added at once. Items that are
+already favorites are checked, marked "already a favorite", and
+cannot be changed there. Choosing **Add selected to Favorites**
+stages the checked items in Manage Favorites, each with its
+automatically assigned shortcut announced; they are saved only when
+you choose Apply there. Changes in that
 dialog apply only when you choose Apply; Cancel discards them. A
 favorite's shortcut slot can be changed or cleared from a list in the
 dialog — pressing the slot opens that favorite, and a favorite you

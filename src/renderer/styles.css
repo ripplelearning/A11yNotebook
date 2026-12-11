@@ -533,6 +533,23 @@ a:focus-visible,
   gap: 0.25rem;
 }
 
+/* A list of controls (buttons, links, checkboxes) keeps its list
+   semantics — role="list" in the markup restores what list-style:
+   none removes in some browsers — but shows no bullet or number
+   markers in front of the controls. */
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Belt and braces: list-style: none already removes the marker box,
+   and this removes the marker's content too, so nothing marker-shaped
+   is left for Chromium to expose to the accessibility tree. */
+.plain-list > li::marker {
+  content: none;
+}
+
 .side-panel h2 {
   margin-top: 0;
 }

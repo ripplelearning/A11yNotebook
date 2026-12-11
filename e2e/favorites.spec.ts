@@ -206,24 +206,53 @@ test.describe('favorites', () => {
     }
   });
 
-  test('Manage dialog add stages, announces, and Apply persists the favorite', async () => {
+  test('Add Favorite browse stages several, announces, Apply persists, already-favorited marked', async () => {
     const { app, page, paths } = await launchFavoritesApp();
     try {
-      await selectGridNote(page, 'Research', 'Plan.md');
       await openFavoritesView(page);
       await page.getByRole('button', { name: 'Manage Favorites' }).click();
       const dialog = page.getByRole('dialog', { name: 'Manage Favorites' });
       await expect(dialog).toBeVisible();
-      await dialog.getByRole('button', { name: 'Add Plan.md to Favorites' }).click();
+      const addButton = dialog.getByRole('button', { name: 'Add Favorite…' });
+      await addButton.click();
+      const browse = page.getByRole('dialog', { name: 'Add Favorite' });
+      await expect(browse).toBeVisible();
+      await expect(browse.getByRole('heading', { name: 'Notes' })).toBeVisible();
+      await expect(browse.getByRole('heading', { name: 'Templates' })).toBeVisible();
+      // Focus lands on the first checkable item.
+      await expect(
+        browse.getByRole('checkbox', { name: 'Research — Notebook — Library root' }),
+      ).toBeFocused();
+      await browse.getByRole('checkbox', { name: 'Plan — Note — Research' }).check();
+      await browse.getByRole('checkbox', { name: 'Meeting — Template — Templates' }).check();
+      await browse.getByRole('button', { name: 'Add selected to Favorites' }).click();
+      await expect(browse).toHaveCount(0);
       await expect(dialog.getByRole('status')).toHaveText(
-        'Added Plan to Favorites, shortcut Alt+1. Choose Apply to save.',
+        'Added Plan to Favorites, shortcut Alt+1. Added Meeting to Favorites, shortcut Alt+2. ' +
+          'Choose Apply to save.',
       );
       await expect(dialog.getByLabel('Shortcut for Plan')).toHaveValue('Alt+1');
-      // Focus landed on Apply, not <body>, after Add disabled itself.
-      await expect(dialog.getByRole('button', { name: 'Apply' })).toBeFocused();
+      await expect(dialog.getByLabel('Shortcut for Meeting')).toHaveValue('Alt+2');
+      // Focus returned to the Add Favorite… button in Manage.
+      await expect(addButton).toBeFocused();
+
+      // Reopening browse marks the staged items as already favorites,
+      // checked and disabled; Escape returns to Manage staging nothing.
+      await addButton.click();
+      const browse2 = page.getByRole('dialog', { name: 'Add Favorite' });
+      const planBox = browse2.getByRole('checkbox', {
+        name: 'Plan — Note — Research, already a favorite',
+      });
+      await expect(planBox).toBeChecked();
+      await expect(planBox).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(browse2).toHaveCount(0);
+      await expect(addButton).toBeFocused();
+
       await dialog.getByRole('button', { name: 'Apply' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ })).toBeVisible();
     } finally {
       await closeApp(app, paths);
     }

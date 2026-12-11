@@ -2,18 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { VaultEntry, VaultFavorite } from '../../../shared/types';
 import {
   FAVORITE_SHORTCUT_SLOTS,
-  addedToFavoritesMessage,
   favoriteTypeLabel,
-  nextAvailableFavoriteShortcut,
-  nextFavoriteOrder,
   sortFavorites,
 } from '../../../shared/favorites';
+import {
+  stageBrowseFavorites,
+  type FavoriteBrowseItem,
+} from '../../../shared/favorite-browse';
 import Modal from '../../components/Modal';
+import AddFavoriteBrowseDialog from './AddFavoriteBrowseDialog';
 
 interface ManageFavoritesDialogProps {
   favorites: VaultFavorite[];
-  selectedEntry: VaultEntry | null;
-  selectedAsset: { path: string; type: string } | null;
+  /** Every library item that can be a favorite, flattened, for the browse dialog. */
+  entries: VaultEntry[];
   onClose: () => void;
   onApply: (staged: VaultFavorite[]) => Promise<void>;
   onOpen: (favorite: VaultFavorite) => void;
@@ -23,23 +25,23 @@ interface ManageFavoritesDialogProps {
  * Manage Favorites: staged edits like Organize Library — nothing writes
  * until Apply. Each row can be renamed, given a note, assigned a
  * shortcut slot (Alt+1..Alt+9, then Alt+0, picked from a list), moved
- * up or down, opened, or removed (with confirmation first). The
- * selected library item or open cognitive-tool asset can be added from
- * here too; a staged add is auto-assigned the lowest free slot against
- * the staged list, so the row shows it and it can be changed or cleared
- * before Apply.
+ * up or down, opened, or removed (with confirmation first). Adding
+ * happens through the "Add Favorite…" browse dialog, the only add
+ * path here: it lists everything in the library grouped by type, and
+ * confirming stages the checked items into this list, each
+ * auto-assigned the lowest free slot against the staged list, so the
+ * row shows it and it can be changed or cleared before Apply.
  *
  * Staged add/remove announce in a live region inside the dialog (the
  * shared status announcer would retry behind the open modal) and land
  * focus deliberately: removing a row unmounts its focused Remove
- * button, and the Add button disables itself after staging — both used
- * to eject focus to <body>, stranding the dialog open but unreachable
- * (1.9.37 retest).
+ * button, which used to eject focus to <body>, stranding the dialog
+ * open but unreachable (1.9.37 retest). The browse dialog stacks over
+ * this one; closing it returns focus to the "Add Favorite…" button.
  */
 export default function ManageFavoritesDialog({
   favorites,
-  selectedEntry,
-  selectedAsset,
+  entries,
   onClose,
   onApply,
   onOpen,
@@ -48,6 +50,7 @@ export default function ManageFavoritesDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const [browseOpen, setBrowseOpen] = useState(false);
 
   const ordered = useMemo(() => sortFavorites(staged), [staged]);
 
@@ -80,43 +83,18 @@ export default function ManageFavoritesDialog({
     }
   }, [staged]);
 
-  const selectedTarget = useMemo(() => {
-    if (selectedEntry) return { path: selectedEntry.path, kind: selectedEntry.kind, name: selectedEntry.name };
-    if (selectedAsset) {
-      const assetKind: VaultFavorite['kind'] = /\.(?:cards|grid|outline)\.md$/i.test(selectedAsset.path)
-        ? 'note'
-        : 'attachment';
-      return {
-        path: selectedAsset.path,
-        kind: assetKind,
-        name: selectedAsset.path.split('/').at(-1) ?? selectedAsset.path,
-        assetType: selectedAsset.type,
-      };
-    }
-    return null;
-  }, [selectedEntry, selectedAsset]);
+  const stagedPaths = useMemo(() => new Set(staged.map((favorite) => favorite.path)), [staged]);
 
-  const alreadyFavorite = !!selectedTarget && staged.some((favorite) => favorite.path === selectedTarget.path);
-
-  const addSelected = () => {
-    if (!selectedTarget || alreadyFavorite) return;
-    const name = selectedTarget.name.replace(/\.(?:md|html?|txt|pdf|docx|xlsx|csv|json)$/i, '');
-    // Auto-assign against the staged list, which already reflects
-    // staged removals and slot moves.
-    const shortcut = nextAvailableFavoriteShortcut(staged);
-    const favorite: VaultFavorite = {
-      id: crypto.randomUUID(),
-      path: selectedTarget.path,
-      kind: selectedTarget.kind,
-      name,
-      ...(shortcut ? { shortcut } : {}),
-      ...(selectedTarget.assetType ? { assetType: selectedTarget.assetType } : {}),
-      order: nextFavoriteOrder(staged),
-      created: new Date().toISOString(),
-    };
-    pendingFocusRef.current = { kind: 'apply' };
-    setStaged((current) => [...current, favorite]);
-    setAnnouncement(`${addedToFavoritesMessage(name, shortcut)} Choose Apply to save.`);
+  const stageBrowseSelection = (items: FavoriteBrowseItem[]) => {
+    const { next, announcement: message } = stageBrowseFavorites(
+      staged,
+      items,
+      () => crypto.randomUUID(),
+      () => new Date().toISOString(),
+    );
+    setStaged(next);
+    setAnnouncement(message);
+    setBrowseOpen(false);
   };
 
   const updateRow = (id: string, patch: Partial<VaultFavorite>) => {
@@ -204,15 +182,13 @@ export default function ManageFavoritesDialog({
       <p role="status" aria-live="polite">
         {announcement}
       </p>
-      {selectedTarget && (
-        <button type="button" onClick={addSelected} disabled={alreadyFavorite}>
-          {alreadyFavorite ? 'Selected item is already a favorite' : `Add ${selectedTarget.name} to Favorites`}
-        </button>
-      )}
+      <button type="button" onClick={() => setBrowseOpen(true)}>
+        Add Favorite…
+      </button>
       {ordered.length === 0 ? (
         <p>No favorites yet.</p>
       ) : (
-        <ul>
+        <ul className="plain-list" role="list">
           {ordered.map((favorite, index) => (
             <li key={favorite.id}>
               <label>
@@ -303,6 +279,14 @@ export default function ManageFavoritesDialog({
       <button type="button" onClick={onClose}>
         Cancel
       </button>
+      {browseOpen ? (
+        <AddFavoriteBrowseDialog
+          entries={entries}
+          stagedPaths={stagedPaths}
+          onCancel={() => setBrowseOpen(false)}
+          onConfirm={stageBrowseSelection}
+        />
+      ) : null}
     </Modal>
   );
 }
