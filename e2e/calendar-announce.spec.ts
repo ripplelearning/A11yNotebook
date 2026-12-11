@@ -164,11 +164,12 @@ test('Ctrl+1/2/3/4 land in the grid and announce the view; button lists have no 
       page.getByRole('tabpanel', { name: 'Notes and Files in Seeded' }),
     ).not.toBeFocused();
 
-    // Ctrl+4 Tasks: no tasks seeded, so focus lands on the Tasks
-    // heading and the view is announced with its library context.
+    // Ctrl+4 Tasks: focus lands on the first task row (the seeded
+    // built-in templates contribute checkbox tasks) and the view is
+    // announced with its library context.
     await pressShortcut(page, 'Control+4');
     await expect(statusLine(page)).toHaveText('Tasks in library', { timeout: 30000 });
-    await expect(page.getByRole('heading', { name: 'Tasks in library' })).toBeFocused();
+    await expect(page.locator('[data-context="task-row"]').first()).toBeFocused();
 
     // Bullets: the Contents section buttons are a list with list
     // semantics kept and no marker — computed list-style-type is
@@ -176,7 +177,7 @@ test('Ctrl+1/2/3/4 land in the grid and announce the view; button lists have no 
     // accessibility tree in front of the buttons.
     await pressShortcut(page, 'Control+0');
     await expect(statusLine(page)).toHaveText('Contents', { timeout: 30000 });
-    const list = page.getByRole('list');
+    const list = page.getByRole('tabpanel').getByRole('list');
     await expect(list).toBeVisible({ timeout: 30000 });
     await expect(list.getByRole('listitem')).toHaveCount(4);
     await expect(list).toHaveCSS('list-style-type', 'none');

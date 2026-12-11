@@ -540,6 +540,13 @@ a:focus-visible,
   margin: 0;
 }
 
+/* Belt and braces: list-style: none already removes the marker box,
+   and this removes the marker's content too, so nothing marker-shaped
+   is left for Chromium to expose to the accessibility tree. */
+.plain-list > li::marker {
+  content: none;
+}
+
 /* A nested plain list (an ePub table of contents, say) keeps a visual
    indent for its level even though the markers are gone. */
 .plain-list .plain-list {
