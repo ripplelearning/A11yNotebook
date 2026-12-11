@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlashcardReview, GridEditor, MindMapEditor, OutlineEditor } from '../renderer/features/assets';
 import { parseOutline, type GridData, type OutlineNode } from '../shared/assets';
 
@@ -212,6 +212,132 @@ describe('GridEditor', () => {
     rerender(<GridEditor value={{ columns: ['Only'], rows: [] }} onChange={change} />);
     expect(screen.getByRole('button', { name: 'Delete selected column' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Delete selected row' })).toBeDisabled();
+  });
+
+  // Header assignment in a Cognitive Tools grid works exactly as in a
+  // spreadsheet: Alt+Shift+C makes the current row the header row,
+  // Alt+Shift+R makes the current column the header column, with the
+  // same announcements.
+  describe('header assignment', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    function HeaderHarness({ path }: { path?: string }) {
+      const [value, setValue] = useState<GridData>({
+        columns: ['Name', 'Count'],
+        rows: [
+          ['Beta', '2'],
+          ['Alpha', '1'],
+        ],
+      });
+      return <GridEditor value={value} onChange={setValue} path={path} announce={announce} />;
+    }
+    const announce = vi.fn();
+
+    it('Alt+Shift+C makes the current row the header row and announces it', () => {
+      announce.mockClear();
+      render(<HeaderHarness />);
+      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      fireEvent.click(beta);
+      fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
+      expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+      // Row 2 cells are the column headers now; the columns row is not.
+      expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
+      expect(screen.getByRole('columnheader', { name: '2' })).toBeInTheDocument();
+      expect(screen.queryByRole('columnheader', { name: 'Column 1: Name' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    });
+
+    it('Alt+Shift+R makes the current column the header column and announces it', () => {
+      announce.mockClear();
+      render(<HeaderHarness />);
+      const count = screen.getByRole('gridcell', { name: '2' });
+      fireEvent.click(count);
+      fireEvent.keyDown(count, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+      expect(announce).toHaveBeenCalledWith('Column B is now the header column.');
+      expect(screen.getByRole('rowheader', { name: '2' })).toHaveFocus();
+      expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
+      // The columns row stays the header row; its corner cell heads both.
+      expect(screen.getByRole('columnheader', { name: 'Column 2: Count' })).toBeInTheDocument();
+      expect(screen.getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+    });
+
+    it('assigns on Mac-shaped events, where Option+Shift types Ç and ‰', () => {
+      announce.mockClear();
+      render(<HeaderHarness />);
+      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      fireEvent.click(beta);
+      fireEvent.keyDown(beta, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
+      expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+      fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), {
+        key: '‰',
+        code: 'KeyR',
+        altKey: true,
+        shiftKey: true,
+      });
+      expect(announce).toHaveBeenCalledWith('Column A is now the header column.');
+    });
+
+    it('does nothing while a cell edit is open', () => {
+      announce.mockClear();
+      render(<HeaderHarness />);
+      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      fireEvent.click(beta);
+      fireEvent.keyDown(beta, { key: 'Enter' });
+      const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+      fireEvent.keyDown(editor, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
+      fireEvent.keyDown(editor, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+      expect(announce).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toBeInTheDocument();
+    });
+
+    it('persists the assignment for the grid file and restores it on reopen', async () => {
+      announce.mockClear();
+      const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+      vi.stubGlobal('a11yNotebook', {
+        vault: {
+          getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1, column: 1 } })),
+          saveSpreadsheetHeaders,
+        },
+      });
+      render(<HeaderHarness path="Data/Budget.grid.md" />);
+      // The stored assignment is in force from the load: row 2 heads
+      // the columns and column B heads the rows.
+      expect(await screen.findByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
+      expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
+      const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
+      fireEvent.click(alpha);
+      fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
+      expect(announce).toHaveBeenCalledWith('Row 3 is now the header row.');
+      // The save waits for the stored assignment to load first, so it
+      // lands a tick after the keypress.
+      await waitFor(() =>
+        expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.grid.md', {
+          Budget: { row: 2, column: 1 },
+        }),
+      );
+    });
+
+    it('stores a CSV grid assignment under the spreadsheet sheet name for that file', async () => {
+      announce.mockClear();
+      const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+      vi.stubGlobal('a11yNotebook', {
+        vault: {
+          getSpreadsheetHeaders: vi.fn(async () => null),
+          saveSpreadsheetHeaders,
+        },
+      });
+      render(<HeaderHarness path="Data/Budget.csv" />);
+      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      fireEvent.click(beta);
+      fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+      await waitFor(() =>
+        expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.csv', {
+          Budget: { column: 0 },
+        }),
+      );
+    });
   });
 });
 

@@ -2,6 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { moveGridFocus, serializeCsv, serializeGridMarkdown, sortGrid, type GridData } from '../../../shared/assets';
 import { columnLabel } from '../../../shared/spreadsheet';
 import { headerCellIdentity, headersForCell, type HeaderOverrides } from '../../../shared/spreadsheet-grid';
+import {
+  gridHeaderSheetName,
+  isEmptyHeaderOverrides,
+  type SpreadsheetHeadersBySheet,
+} from '../../../shared/spreadsheet-headers';
+import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
 
 export interface GridEditorProps {
   value: GridData;
@@ -10,15 +16,15 @@ export interface GridEditorProps {
   format?: 'csv' | 'markdown';
   readOnly?: boolean;
   /**
-   * Header re-assignments for this grid, in the spreadsheet header
-   * model: `row` is the header row, `column` the header column, both
-   * zero-based over the whole grid (row 0 is the column-names row).
-   * Alt+Shift+C assigns the focused row and Alt+Shift+R the focused
-   * column, exactly as in a spreadsheet; the owner persists the
-   * result. Uncontrolled when omitted.
+   * The library-relative path of the grid file, when it is one. Header
+   * assignments (Alt+Shift+C / Alt+Shift+R) persist for this path in
+   * the same sidecar spreadsheet headers use, so they survive closing
+   * and reopening — and for a `.csv` grid they are the same assignment
+   * the spreadsheet view shows for that file. Without a path, an
+   * assignment lasts only while the editor is open.
    */
-  headerOverrides?: HeaderOverrides;
-  onHeaderOverridesChange?: (overrides: HeaderOverrides) => void;
+  path?: string;
+  /** Announces a header assignment, in the spreadsheet's own wording. */
   announce?: (message: string) => void;
 }
 
@@ -28,33 +34,87 @@ export default function GridEditor({
   onSave,
   format: defaultFormat,
   readOnly = false,
-  headerOverrides,
-  onHeaderOverridesChange,
+  path,
   announce,
 }: GridEditorProps) {
   const [active, setActive] = useState({ row: 0, column: 0 });
   const [editing, setEditing] = useState<{ row: number; column: number; text: string }>();
   const [sort, setSort] = useState<{ column: number; direction: 'ascending' | 'descending' }>();
   const [format, setFormat] = useState<'csv' | 'markdown'>(defaultFormat ?? 'csv');
-  const [ownHeaderOverrides, setOwnHeaderOverrides] = useState<HeaderOverrides>({});
-  const overrides = headerOverrides ?? ownHeaderOverrides;
-  // The column-names row heads the columns until Alt+Shift+C says
-  // otherwise; no column heads the rows until Alt+Shift+R assigns one.
-  const headerRow =
-    overrides.row !== undefined && overrides.row >= 0 && overrides.row <= value.rows.length ? overrides.row : 0;
-  const headerColumn =
-    overrides.column !== undefined && overrides.column >= 0 && overrides.column < value.columns.length
-      ? overrides.column
-      : undefined;
-  const headerCellIdPrefix = `${useId()}-header-cell`;
-  const assignHeaders = (next: HeaderOverrides, message: string) => {
-    if (headerOverrides === undefined) setOwnHeaderOverrides(next);
-    onHeaderOverridesChange?.(next);
-    announce?.(message);
-  };
   const cells = useRef(new Map<string, HTMLTableCellElement>());
   const ignoreBlur = useRef(false);
   const pendingFocus = useRef(false);
+  // The header row and column in force. The columns row (row 1) is the
+  // header row until Alt+Shift+C assigns another row, exactly as a
+  // spreadsheet's automatic headers stand until re-assigned; there is
+  // no header column until Alt+Shift+R assigns one. An assignment
+  // that no longer points at a row or column the grid has (rows or
+  // columns deleted since) falls back the same way.
+  const [headerOverrides, setHeaderOverrides] = useState<HeaderOverrides>({});
+  const storedHeadersRef = useRef<SpreadsheetHeadersBySheet>({});
+  const assignedBeforeLoadRef = useRef(false);
+  const headersLoadRef = useRef<Promise<unknown> | null>(null);
+  const headerDescriptionId = useId();
+  const columnHeaderId = `${headerDescriptionId}-column-header`;
+  const rowHeaderId = `${headerDescriptionId}-row-header`;
+  const headerCellIdPrefix = `${headerDescriptionId}-header-cell`;
+  const headerRow =
+    headerOverrides.row !== undefined && headerOverrides.row < value.rows.length + 1 ? headerOverrides.row : 0;
+  const headerColumn =
+    headerOverrides.column !== undefined && headerOverrides.column < value.columns.length
+      ? headerOverrides.column
+      : undefined;
+  const loadedPathRef = useRef(path);
+  useEffect(() => {
+    // A different grid file starts from its own stored assignment.
+    if (loadedPathRef.current !== path) {
+      loadedPathRef.current = path;
+      setHeaderOverrides({});
+      storedHeadersRef.current = {};
+      assignedBeforeLoadRef.current = false;
+    }
+    if (!path) return;
+    let cancelled = false;
+    const bridge = window.a11yNotebook?.vault;
+    const load = (bridge?.getSpreadsheetHeaders?.(path).catch(() => null) ?? Promise.resolve(null)).then((stored) => {
+      if (cancelled || !stored) return;
+      storedHeadersRef.current = stored;
+      // An assignment made before the stored one arrived wins: the
+      // load must not silently undo the keypress the user just made.
+      if (!assignedBeforeLoadRef.current) {
+        setHeaderOverrides(stored[gridHeaderSheetName(path)] ?? {});
+      }
+    });
+    headersLoadRef.current = load;
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+  const assignHeaders = (next: HeaderOverrides, message: string) => {
+    assignedBeforeLoadRef.current = true;
+    setHeaderOverrides(next);
+    // Header cells change element (th/td) when the assignment moves,
+    // which replaces the focused cell; put focus back on the same
+    // coordinates once the new cells render.
+    pendingFocus.current = true;
+    announce?.(message);
+    if (!path) return;
+    const saveHeaders = window.a11yNotebook?.vault?.saveSpreadsheetHeaders;
+    if (!saveHeaders) return;
+    // Wait for the stored assignment to arrive before writing, so an
+    // assignment made in the first moments cannot wipe another
+    // sheet's stored entry for this file.
+    void (headersLoadRef.current ?? Promise.resolve()).then(() => {
+      const bySheet: SpreadsheetHeadersBySheet = { ...storedHeadersRef.current };
+      const sheetName = gridHeaderSheetName(path);
+      if (isEmptyHeaderOverrides(next)) delete bySheet[sheetName];
+      else bySheet[sheetName] = next;
+      storedHeadersRef.current = bySheet;
+      return saveHeaders(path, bySheet);
+    }).catch(() => {
+      announce?.('The header setting could not be saved. It will last only until this file is closed.');
+    });
+  };
   useEffect(() => {
     if (readOnly) setEditing(undefined);
   }, [readOnly]);
@@ -68,7 +128,7 @@ export default function GridEditor({
       cells.current.get(key(position.row, position.column))?.focus();
       pendingFocus.current = false;
     }
-  }, [editing, position.row, position.column, value]);
+  }, [editing, position.row, position.column, value, headerOverrides]);
   const focus = (row: number, column: number) => {
     setActive({ row, column });
     cells.current.get(key(row, column))?.focus();
@@ -92,21 +152,32 @@ export default function GridEditor({
     onChange(sortGrid(value, column, direction));
   };
   const renderCell = (text: string, row: number, column: number) => {
-    // The element type follows the row's position, never its header
-    // role, so re-assigning headers cannot unmount the focused cell.
-    const Component = row === 0 ? 'th' : 'td';
-    const isEditing = !readOnly && editing?.row === row && editing.column === column;
+    // A header cell is a real th with its header role, and every data
+    // cell points at the header cells that head it through its headers
+    // attribute, so a screen reader announces the header text on
+    // entering the cell — the same identification the spreadsheet grid
+    // gives its headers. The description adds "Column header" or "Row
+    // header" after the cell's own name.
     const identity = headerCellIdentity(headerRow, headerColumn, row, column, headerCellIdPrefix);
+    const Component = identity ? 'th' : 'td';
+    const isEditing = !readOnly && editing?.row === row && editing.column === column;
+    const describedBy =
+      row === headerRow || column === headerColumn
+        ? [row === headerRow ? columnHeaderId : '', column === headerColumn ? rowHeaderId : '']
+            .filter(Boolean)
+            .join(' ')
+        : undefined;
     return (
       <Component
         key={column}
+        role={identity?.role ?? 'gridcell'}
         id={identity?.id}
         headers={headersForCell(row, column, headerRow, headerColumn, headerCellIdPrefix)}
-        role={identity?.role ?? 'gridcell'}
-        scope={identity?.role === 'columnheader' ? 'col' : identity?.role === 'rowheader' ? 'row' : undefined}
+        scope={identity ? (identity.role === 'columnheader' ? 'col' : 'row') : undefined}
         aria-colindex={column + 1}
         aria-label={row === 0 ? `Column ${column + 1}: ${text || 'Empty'}` : undefined}
-        aria-sort={row === 0 ? (sort?.column === column ? sort.direction : 'none') : undefined}
+        aria-describedby={describedBy}
+        aria-sort={row === 0 && headerRow === 0 ? (sort?.column === column ? sort.direction : 'none') : undefined}
         ref={(element) => {
           if (element) cells.current.set(key(row, column), element);
           else cells.current.delete(key(row, column));
@@ -119,23 +190,32 @@ export default function GridEditor({
           if (!isEditing) focus(row, column);
         }}
         onKeyDown={(event) => {
+          // While a cell edit is open its textarea owns the keys, so
+          // the header shortcuts never fire mid-edit; and this handler
+          // only runs for the focused cell, so they never fire when
+          // the grid does not have focus. Alt+Shift+C makes this row
+          // the header row, Alt+Shift+R makes this column the header
+          // column — the same keys, assignment, and announcement as
+          // in a spreadsheet, matched by physical key so Mac
+          // Option+Shift assigns too.
           if (isEditing || event.target !== event.currentTarget) return;
-          // Alt+Shift+C makes the focused row the header row and
-          // Alt+Shift+R the focused column the header column, the same
-          // fixed chords as in a spreadsheet. event.code, not key:
-          // Option+Shift+C types a different character on a Mac.
-          if (
-            !readOnly &&
-            event.altKey &&
-            event.shiftKey &&
-            !event.ctrlKey &&
-            !event.metaKey &&
-            (event.code === 'KeyC' || event.code === 'KeyR')
-          ) {
+          const headerAssignment = headerAssignmentForKey(event);
+          if (headerAssignment === 'row') {
             event.preventDefault();
-            if (event.code === 'KeyC') assignHeaders({ ...overrides, row }, `Row ${row + 1} is now the header row.`);
-            else assignHeaders({ ...overrides, column }, `Column ${columnLabel(column)} is now the header column.`);
-          } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            event.stopPropagation();
+            assignHeaders({ ...headerOverrides, row }, `Row ${row + 1} is now the header row.`);
+            return;
+          }
+          if (headerAssignment === 'column') {
+            event.preventDefault();
+            event.stopPropagation();
+            assignHeaders(
+              { ...headerOverrides, column },
+              `Column ${columnLabel(column)} is now the header column.`,
+            );
+            return;
+          }
+          if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
             event.preventDefault();
             const next = moveGridFocus(row, column, event.key, value.rows.length + 1, value.columns.length);
             focus(next.row, next.column);
@@ -202,6 +282,12 @@ export default function GridEditor({
   };
   return (
     <section aria-label="Grid editor">
+      <span id={columnHeaderId} className="visually-hidden">
+        Column header
+      </span>
+      <span id={rowHeaderId} className="visually-hidden">
+        Row header
+      </span>
       <p>
         Arrow keys move between cells. Enter edits or saves an edit; Shift+Enter adds a line, Escape cancels. Space
         sorts a header. Alt+Shift+C makes the current row the header row; Alt+Shift+R makes the current column the

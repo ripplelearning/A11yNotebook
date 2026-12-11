@@ -1,5 +1,4 @@
 import type { MenuCommand, NativeMenuState } from './ipc';
-import type { NvdaHookChordKind, NvdaHookStatus } from './nvda-hook';
 import type { UpdaterStatus } from './updater';
 import type {
   ItemStats,
@@ -438,14 +437,6 @@ export interface NotebookBridge {
   onPdfReadingPreferencesChanged?(callback: (preferences: PdfReadingPreferences) => void): () => void;
   /** Subscribe to commands chosen from the native application menu. Returns an unsubscribe function. */
   onMenuCommand: (callback: (command: MenuCommand) => void) => () => void;
-  /**
-   * Subscribe to NVDA header chords caught by the Windows low-level
-   * hook (main process). Absent on Mac/Linux and on older builds;
-   * callers must tolerate it being missing.
-   */
-  onNvdaHookChord?: (callback: (kind: NvdaHookChordKind) => void) => () => void;
-  /** Whether the Windows NVDA hook is running; absent on older builds. */
-  getNvdaHookStatus?: () => Promise<NvdaHookStatus>;
   setMenuState?: (state: NativeMenuState) => void;
   /** Host platform (process.platform) for platform-specific key and label handling. */
   platform?: string;

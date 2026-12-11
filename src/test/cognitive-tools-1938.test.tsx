@@ -198,7 +198,6 @@ describe('Notes and Files grid presence', () => {
 describe('Grid header assignment', () => {
   it('Alt+Shift+C and Alt+Shift+R assign headers and announce them', () => {
     const announce = vi.fn();
-    const onHeaderOverridesChange = vi.fn();
     render(
       <GridEditor
         value={{
@@ -211,21 +210,17 @@ describe('Grid header assignment', () => {
         onChange={vi.fn()}
         format="markdown"
         announce={announce}
-        onHeaderOverridesChange={onHeaderOverridesChange}
       />,
     );
     const beta = screen.getByRole('gridcell', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    expect(onHeaderOverridesChange).toHaveBeenLastCalledWith({ row: 2 });
     expect(announce).toHaveBeenLastCalledWith('Row 3 is now the header row.');
-    expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
-    expect(beta).toHaveFocus();
+    expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
 
     const two = screen.getByRole('columnheader', { name: '2' });
     act(() => two.focus());
     fireEvent.keyDown(two, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(onHeaderOverridesChange).toHaveBeenLastCalledWith({ row: 2, column: 1 });
     expect(announce).toHaveBeenLastCalledWith('Column B is now the header column.');
     expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
   });

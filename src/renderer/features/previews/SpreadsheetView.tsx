@@ -33,6 +33,7 @@ import {
   type HeaderOverrides,
 } from '../../../shared/spreadsheet-grid';
 import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
+import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
 import {
   isEmptyHeaderOverrides,
   type SpreadsheetHeadersBySheet,
@@ -85,11 +86,6 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   const [sheetIndex, setSheetIndex] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
-  // The latest selection, for the NVDA chord handler below: the
-  // subscription is installed once, so it reads the selection from
-  // this ref instead of closing over a stale one.
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
   // How the open edit started: typing a character commits on an arrow
@@ -458,36 +454,6 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
     announce('Automatic headers restored.');
     closeCellMenu();
   };
-
-  // The latest header actions, for the NVDA chord handler below: the
-  // subscription is installed once, so it reads them from this ref
-  // instead of closing over stale ones.
-  const headerActionsRef = useRef({ setHeaderRow, setHeaderColumn });
-  headerActionsRef.current = { setHeaderRow, setHeaderColumn };
-
-  // NVDA header chords from the Windows low-level hook (see
-  // electron/nvda-hook). NVDA swallows the Insert key in its own
-  // hook, so the chord never reaches the page as a keydown; the
-  // main-process hook sees the raw Insert press, suppresses the
-  // letter, and dispatches here by IPC. NVDA+Shift+C sets the column
-  // headers — the header row for the active cell — and NVDA+Shift+R
-  // sets the row headers — the header column. The assignment is the
-  // same one the context menu makes, including the announcement and
-  // saving it for the next open. The subscription is only live while
-  // this spreadsheet is the open preview, and only on Windows: the
-  // bridge has no chord subscription on Mac or Linux, and the
-  // context menu stays the way to assign headers there. Chords that
-  // do reach the page (another reader, the CapsLock modifier) are
-  // still gated by the leaked-chord check in the grid key handler.
-  useEffect(() => {
-    const bridge = window.a11yNotebook;
-    if (!bridge?.onNvdaHookChord) return;
-    return bridge.onNvdaHookChord((kind) => {
-      const { row, column } = selectionRef.current.active;
-      if (kind === 'column') headerActionsRef.current.setHeaderRow(row);
-      else headerActionsRef.current.setHeaderColumn(column);
-    });
-  }, []);
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     // While the cell menu is open, its keys stay here: the app's global
@@ -916,8 +882,30 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
   };
 
   const onGridKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
-    // The editor input handles its own keys while it is open.
+    // The editor input handles its own keys while it is open, so the
+    // header shortcuts below never fire mid-edit; and this handler
+    // only runs while the grid itself has focus, so they never fire
+    // from another view, a text field, or a dialog either.
     if (editing || !sheet) return;
+    // Alt+Shift+C makes the current row the header row and
+    // Alt+Shift+R makes the current column the header column — the
+    // same assignment (and announcement) as the cell context menu,
+    // on the same keys on Windows and Mac. Matching is by physical
+    // key, so Mac Option+Shift, which types a different character,
+    // still assigns. See utils/grid-header-shortcut.
+    const headerAssignment = headerAssignmentForKey(event);
+    if (headerAssignment) {
+      event.preventDefault();
+      event.stopPropagation();
+      // The cell focus is on, like the cell menu: focus and selection
+      // travel together, but the focused cell is the current one.
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+      const row = target ? Number(target.dataset.row) : selection.active.row;
+      const column = target ? Number(target.dataset.column) : selection.active.column;
+      if (headerAssignment === 'row') setHeaderRow(row);
+      else setHeaderColumn(column);
+      return;
+    }
     // Shift+F10 and the Applications key open the cell menu for the
     // active cell. This stops here so the app's global handler does not
     // open its own menu underneath.
@@ -1118,13 +1106,15 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
         // arrow key from such an edit commits and leaves the cell,
         // while an F2 edit keeps the arrows for the caret. A leaked
         // screen-reader chord never starts editing: NVDA+Shift+C and
-        // NVDA+Shift+R (set column/row headers) have no binding in a
-        // web page, so in focus mode NVDA passes them through — but
-        // those commands include the Insert (NVDA) key, while typing
-        // a capital is just Shift+letter, so only a character typed
-        // while the NVDA modifier is held is treated as a chord.
-        // Capital letters therefore type directly, like plain letters,
-        // digits, and shifted symbols. See utils/screen-reader-keys.
+        // NVDA+Shift+R have no binding in a web page, so in focus mode
+        // NVDA passes them through — but those commands include the
+        // Insert (NVDA) key, while typing a capital is just
+        // Shift+letter, so only a character typed while the NVDA
+        // modifier is held (and reaches the page) is treated as a
+        // chord. Capital letters therefore type directly, like plain
+        // letters, digits, and shifted symbols. Header assignment is
+        // Alt+Shift+C / Alt+Shift+R above. See
+        // utils/screen-reader-keys.
         if (
           event.key.length === 1 &&
           !event.ctrlKey &&
@@ -1515,10 +1505,20 @@ export default function SpreadsheetView({ path, announce, spreadsheetSaveRef, sp
               closeCellMenu();
           }}
         >
-          <button type="button" role="menuitem" onClick={() => setHeaderRow(cellMenu.row)}>
+          <button
+            type="button"
+            role="menuitem"
+            aria-keyshortcuts="Alt+Shift+C"
+            onClick={() => setHeaderRow(cellMenu.row)}
+          >
             <span>Set row {cellMenu.row + 1} as header row</span>
           </button>
-          <button type="button" role="menuitem" onClick={() => setHeaderColumn(cellMenu.column)}>
+          <button
+            type="button"
+            role="menuitem"
+            aria-keyshortcuts="Alt+Shift+R"
+            onClick={() => setHeaderColumn(cellMenu.column)}
+          >
             <span>Set column {columnLabel(cellMenu.column)} as header column</span>
           </button>
           <button

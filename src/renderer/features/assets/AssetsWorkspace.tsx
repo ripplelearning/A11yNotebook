@@ -14,7 +14,6 @@ import {
   type GridData,
   type CardSchedule,
 } from '../../../shared/assets';
-import type { HeaderOverrides } from '../../../shared/spreadsheet-grid';
 import type { VaultAsset } from '../../../shared/asset-bridge';
 import type { AssetDraft, AssetDraftRecovery } from '../../../shared/asset-drafts';
 import { OutlineEditor, MindMapEditor, GridEditor, FlashcardReview } from './index';
@@ -96,7 +95,6 @@ export default function AssetsWorkspace({
   const [newType, setNewType] = useState('outline');
   const [name, setName] = useState('');
   const [saveLocation, setSaveLocation] = useState(defaultSaveLocation);
-  const [gridHeaderOverrides, setGridHeaderOverrides] = useState<HeaderOverrides>({});
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -244,37 +242,6 @@ export default function AssetsWorkspace({
   useEffect(() => {
     onCurrentAsset?.(asset ? { path: asset.path, type: asset.type } : null);
   }, [asset, onCurrentAsset]);
-
-  // A Grid's header re-assignments persist in the same sidecar a
-  // spreadsheet's do, keyed by the file path under the sheet name
-  // 'Grid', so Alt+Shift+C/R assignments survive closing the file and
-  // follow it on rename or move.
-  useEffect(() => {
-    if (asset?.type !== 'markdown-grid') {
-      setGridHeaderOverrides({});
-      return;
-    }
-    let cancelled = false;
-    const bridge = window.a11yNotebook?.vault;
-    void (bridge?.getSpreadsheetHeaders?.(asset.path).catch(() => null) ?? Promise.resolve(null)).then((stored) => {
-      if (!cancelled) setGridHeaderOverrides(stored?.Grid ?? {});
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [asset?.path, asset?.type]);
-
-  const changeGridHeaders = (next: HeaderOverrides) => {
-    setGridHeaderOverrides(next);
-    if (!asset) return;
-    const bridge = window.a11yNotebook?.vault;
-    if (!bridge?.saveSpreadsheetHeaders) return;
-    const bySheet: Record<string, HeaderOverrides> =
-      next.row === undefined && next.column === undefined ? {} : { Grid: next };
-    void bridge.saveSpreadsheetHeaders(asset.path, bySheet).catch(() => {
-      announce('The header setting could not be saved. It will last only until this file is closed.');
-    });
-  };
 
   const source = sourceRecovery
     ? sourceRecovery.text
@@ -677,11 +644,10 @@ export default function AssetsWorkspace({
         {!sourceRecovery && asset?.type === 'markdown-grid' ? (
           <GridEditor
             value={grid}
+            path={asset.path}
+            announce={announce}
             format="markdown"
             readOnly={busy || !!recovery?.draft}
-            headerOverrides={gridHeaderOverrides}
-            onHeaderOverridesChange={changeGridHeaders}
-            announce={announce}
             onChange={(value) => {
               setGrid(value);
               setDirty(true);
