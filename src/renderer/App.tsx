@@ -5322,14 +5322,25 @@ export default function App() {
   // document selection back where it was when the dialog opened, so the
   // next bookmark set, or Ctrl+Alt+J's "current position", reads the
   // line the reader was on instead of falling back to the first heading.
-  // The dialog's own focus restore (to the previously focused element)
-  // runs on unmount, after this, and leaves the selection alone.
+  // The restore runs in an effect after the dialog has unmounted, not
+  // here: the Modal's own focus restore (to the previously focused
+  // element) runs during unmount, and focusing that element can
+  // collapse a selection restored before it — intermittently, which is
+  // how a second Ctrl+Alt+B from the same spot sometimes suggested the
+  // first heading and would have stored offset 0 (Windows release E2E,
+  // 12/11/2026). Restoring after unmount makes the selection the last
+  // word, deterministically.
   const closeBookmarkNameDialog = () => {
     setBookmarkNameRequest(null);
+  };
+
+  useEffect(() => {
+    if (bookmarkNameRequest) return;
     const captured = bookmarkSelectionRef.current;
+    if (!captured) return;
     bookmarkSelectionRef.current = null;
     restoreDocumentSelection(captured);
-  };
+  }, [bookmarkNameRequest]);
 
   // Jump to the next bookmark after the cursor in the open note or PDF,
   // wrapping to the first bookmark when past the last. A single bookmark

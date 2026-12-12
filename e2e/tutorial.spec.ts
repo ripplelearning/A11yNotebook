@@ -80,8 +80,8 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.38 re-fixes the 1.9.37
-    // retest findings and adds the Templates screen.
+    // Only the running version's entries: 1.9.39 re-ships the
+    // unpublished 1.9.38 batch (1.9.37 retest re-fixes, Templates screen).
     await expect(whatsNew.getByText(/Alt\+Shift\+C makes the current row/)).toBeVisible();
     await expect(whatsNew.getByText(/Templates have their own screen/)).toBeVisible();
     await expect(whatsNew.getByText(/keyboard hook from 1\.9\.37 is removed/)).toBeVisible();
