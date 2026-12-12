@@ -179,7 +179,8 @@ test('Ctrl+1/2/3/4 land in the grid and announce the view; button lists have no 
     await expect(statusLine(page)).toHaveText('Contents', { timeout: 30000 });
     const list = page.getByRole('tabpanel').getByRole('list');
     await expect(list).toBeVisible({ timeout: 30000 });
-    await expect(list.getByRole('listitem')).toHaveCount(4);
+    await expect(list.getByRole('listitem')).toHaveCount(5);
+    await expect(list.getByRole('button', { name: /^Templates \(\d+\)$/ })).toBeVisible();
     await expect(list).toHaveCSS('list-style-type', 'none');
     const markerContent = await list.evaluate((element) => {
       const item = element.querySelector('li');
