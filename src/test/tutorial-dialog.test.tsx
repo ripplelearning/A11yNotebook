@@ -65,8 +65,8 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.38 re-fixes the 1.9.37
-    // retest findings and adds the Templates screen.
+    // Only the running version's entries: 1.9.39 re-ships the
+    // unpublished 1.9.38 batch (1.9.37 retest re-fixes, Templates screen).
     expect(screen.getByText(/Alt\+Shift\+C makes the current row/)).toBeInTheDocument();
     expect(screen.getByText(/Templates have their own screen/)).toBeInTheDocument();
     expect(screen.getByText(/keyboard hook from 1\.9\.37 is removed/)).toBeInTheDocument();

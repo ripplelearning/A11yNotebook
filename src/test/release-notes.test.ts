@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.39')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.40')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -167,6 +167,20 @@ describe('release notes by version', () => {
     );
   });
 
+  it("1.9.39 re-ships the unpublished 1.9.38 batch plus the bookmark selection fix: six new items and nine fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.39');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(15);
+    expect(allItems(sections).join('\n')).toContain('The Windows keyboard hook from 1.9.37 is removed');
+    expect(allItems(sections).join('\n')).toContain('Shift+Insert+C and Shift+Insert+R type');
+    expect(allItems(sections).join('\n')).toContain('Existing .csv Grid sheets are not converted');
+    expect(allItems(sections).join('\n')).toContain('Templates have their own screen (Ctrl+9)');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: “Remove all tags” is offered whenever any tags are showing');
+    expect(allItems(sections).join('\n')).toContain(
+      'Setting a second bookmark from the same reading position now reliably suggests that line again.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -186,11 +200,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(131);
+    expect(items).toHaveLength(132);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'The native View menu now includes Favorites view, which was missing, alongside Templates view.',
+      'Setting a second bookmark from the same reading position now reliably suggests that line again. Closing the bookmark naming dialog could intermittently lose the reader’s place, so the second set suggested the first heading and would have stored the top of the note.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

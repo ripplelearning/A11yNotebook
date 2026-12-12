@@ -1002,6 +1002,30 @@ describe('bookmark jump from the side pane', () => {
     );
   });
 
+  it('a second Ctrl+Alt+B from the same reading position suggests the same line, not the first heading', async () => {
+    // Regression (Windows release E2E, 12/11/2026): closing the naming
+    // dialog restored the document selection synchronously, then the
+    // Modal's focus restore on unmount intermittently collapsed it, so
+    // the second set from the same spot suggested the first heading
+    // and would have stored offset 0. The restore now runs after
+    // unmount; the selection — and the next suggestion — must stay on
+    // the line the reader is on.
+    setup([headingBookmark]);
+    await openNote();
+    placeReadingSelection('Details here.');
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true, altKey: true });
+    const firstDialog = await screen.findByRole('dialog', { name: 'Name bookmark' });
+    expect(within(firstDialog).getByLabelText('Bookmark name')).toHaveValue('Details here.');
+    fireEvent.click(within(firstDialog).getByRole('button', { name: 'Save bookmark' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Name bookmark' })).not.toBeInTheDocument(),
+    );
+    expect(window.getSelection()?.anchorNode?.textContent).toContain('Details here.');
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true, altKey: true });
+    const secondDialog = await screen.findByRole('dialog', { name: 'Name bookmark' });
+    expect(within(secondDialog).getByLabelText('Bookmark name')).toHaveValue('Details here.');
+  });
+
   it("shows only the open note's bookmarks under the Bookmarks heading", async () => {
     // A bookmark for another note used to list alongside the open
     // note's bookmarks, reading as if it belonged to the note on
