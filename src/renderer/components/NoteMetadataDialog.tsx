@@ -10,6 +10,7 @@ import {
   type FrontMatterEntry,
   type ScalarType,
 } from '../../shared/front-matter';
+import { extractHashtags } from '../../shared/tags';
 
 interface NoteMetadataDialogProps {
   noteTitle: string;
@@ -35,7 +36,9 @@ interface NoteMetadataDialogProps {
   libraryTags: string[];
   /** Library field names with their values; suggestions are hidden when absent. */
   libraryFields?: Record<string, string[]>;
-  onApply?: (content: string) => void;
+  /** Note apply: the rewritten content, plus the body hashtags the
+   * user removed, to store beside the note (its text is not edited). */
+  onApply?: (content: string, removedTags?: string[]) => void;
   onApplyRecord?: (entries: FrontMatterEntry[], removedTags?: string[]) => void;
   onClose: () => void;
 }
@@ -117,7 +120,7 @@ export default function NoteMetadataDialog({
   noteTitle,
   content,
   initialEntries,
-  fileTags = [],
+  fileTags: fileTagsProp,
   removedFileTags = [],
   title,
   libraryTags,
@@ -137,6 +140,11 @@ export default function NoteMetadataDialog({
         : parseFrontMatter(content ?? ''),
     [content, initialEntries],
   );
+  // A note's own tags are the hashtags in its body: they show beside
+  // the front-matter tags and hide the same way a captured page's
+  // author tags do, without editing the note text. Files without
+  // front matter get theirs from the index through the prop.
+  const fileTags = fileTagsProp ?? (initialEntries ? [] : extractHashtags(document.body));
   const [rows, setRows] = useState<Row[]>(() => toRows(document.entries));
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
@@ -162,7 +170,6 @@ export default function NoteMetadataDialog({
   const tagsRowIndex = rows.findIndex((row) => row.key.toLowerCase() === 'tags');
   const tagsRow = tagsRowIndex === -1 ? undefined : rows[tagsRowIndex];
   const currentTags = tagsRow && tagsRow.kind === 'list' ? tagsRow.items : [];
-  const suggestions = suggestTags(libraryTags, currentTags);
   // File tags still showing: the file's own tags minus the removed
   // ones, each with its own remove button below.
   const visibleFileTags = fileTags.filter(
@@ -171,13 +178,32 @@ export default function NoteMetadataDialog({
   const removedFileTagsShown = removedFileTagsState.filter((removed) =>
     fileTags.some((tag) => tag.toLocaleLowerCase() === removed),
   );
-
+  // Suggestions never offer a tag already showing on this file —
+  // neither a front-matter/sidecar tag nor a visible file tag, which
+  // would only duplicate it. A hidden (removed) file tag stays in
+  // the suggestions on purpose: picking it brings it back.
+  const suggestions = suggestTags(
+    [...libraryTags, ...removedFileTagsState],
+    [...currentTags, ...visibleFileTags],
+  );
   const removeFileTag = (tag: string) => {
     const lowered = tag.toLocaleLowerCase();
     const remaining = visibleFileTags.filter((item) => item.toLocaleLowerCase() !== lowered);
     setRemovedFileTagsState((current) =>
       current.some((item) => item === lowered) ? current : [...current, lowered],
     );
+    // The same tag can also sit in the tags row (added earlier, or in
+    // the front matter): removing the file tag alone would leave it
+    // showing, so the row copy goes too.
+    if (tagsRowIndex !== -1) {
+      setRows((current) =>
+        current.map((row, i) =>
+          i === tagsRowIndex
+            ? { ...row, items: row.items.filter((item) => item.trim().toLocaleLowerCase() !== lowered) }
+            : row,
+        ),
+      );
+    }
     setAnnouncement(`Removed tag ${tag}.`);
     // Focus the next file tag's remove button, or the Tags group's
     // add field when none remain.
@@ -221,6 +247,17 @@ export default function NoteMetadataDialog({
     setRows((current) =>
       current.map((currentRow, i) => (i === rowIndex ? { ...currentRow, items: remaining } : currentRow)),
     );
+    // Removing tags one by one must hide a same-name file tag too,
+    // exactly as remove-all does — otherwise the author tag is still
+    // showing after its row copy is removed.
+    const lowered = removed.trim().toLocaleLowerCase();
+    if (
+      row.key.toLowerCase() === 'tags' &&
+      lowered &&
+      visibleFileTags.some((tag) => tag.toLocaleLowerCase() === lowered)
+    ) {
+      setRemovedFileTagsState((current) => (current.includes(lowered) ? current : [...current, lowered]));
+    }
     setAnnouncement(
       removed.trim()
         ? `Removed ${describeItem(row, removed.trim())}.`
@@ -239,7 +276,8 @@ export default function NoteMetadataDialog({
     if (!row) return;
     if (
       row.key.toLowerCase() === 'tags' &&
-      row.items.some((item) => item.toLowerCase() === cleaned.toLowerCase())
+      (row.items.some((item) => item.toLowerCase() === cleaned.toLowerCase()) ||
+        visibleFileTags.some((tag) => tag.toLowerCase() === cleaned.toLowerCase()))
     ) {
       setError(`The tag "${cleaned}" is already on this file.`);
       return;
@@ -257,6 +295,31 @@ export default function NoteMetadataDialog({
     setAnnouncement(`Added ${describeItem(row, cleaned)}.`);
   };
 
+  /**
+   * Remove every tag showing on this file: the tags row (front matter
+   * or sidecar) and the tags the file itself carries. Offered
+   * whenever any tag is showing — including a captured page whose
+   * only tags are the author's, with no tags row at all, which used
+   * to have no remove-all button.
+   */
+  const removeAllTags = () => {
+    const hidden = visibleFileTags.map((tag) => tag.toLocaleLowerCase());
+    if (hidden.length > 0) {
+      setRemovedFileTagsState((current) => [...current, ...hidden.filter((tag) => !current.includes(tag))]);
+    }
+    setAnnouncement(
+      hidden.length > 0
+        ? `Removed all tags. Hidden ${hidden.length === 1 ? '1 tag' : `${hidden.length} tags`} from the file.`
+        : 'Removed all tags.',
+    );
+    if (tagsRowIndex !== -1) {
+      setRows((current) => current.filter((_, i) => i !== tagsRowIndex));
+    }
+    // Focus the Tags group's add field, which is where adding a tag
+    // after remove-all starts.
+    focusInput('row:-1:add');
+  };
+
   const removeRow = (index: number) => {
     const row = rows[index];
     if (!row) return;
@@ -269,15 +332,8 @@ export default function NoteMetadataDialog({
     // hidden from the Tags list, and adding a tag with the same name
     // shows it again.
     if (row.key.toLowerCase() === 'tags') {
-      const hidden = visibleFileTags.map((tag) => tag.toLocaleLowerCase());
-      if (hidden.length > 0) {
-        setRemovedFileTagsState((current) => [...current, ...hidden.filter((tag) => !current.includes(tag))]);
-      }
-      setAnnouncement(
-        hidden.length > 0
-          ? `Removed all tags. Hidden ${hidden.length === 1 ? '1 tag' : `${hidden.length} tags`} from the file.`
-          : 'Removed all tags.',
-      );
+      removeAllTags();
+      return;
     } else {
       setAnnouncement(`Removed field ${row.key}.`);
     }
@@ -302,6 +358,11 @@ export default function NoteMetadataDialog({
   const addTag = (tag: string) => {
     const cleaned = tag.trim();
     if (!cleaned) return;
+    if (visibleFileTags.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
+      setError(`The tag "${cleaned}" is already on this file.`);
+      return;
+    }
+    setError('');
     if (tagsRowIndex === -1) {
       unremoveFileTag(cleaned);
       setRows((current) => [...current, { key: 'tags', kind: 'list', text: '', items: [cleaned] }]);
@@ -538,12 +599,17 @@ export default function NoteMetadataDialog({
                   the same name to show it again.
                 </p>
               ) : null}
+              {tagsRowIndex === -1 && visibleFileTags.length ? (
+                <button type="button" onClick={removeAllTags}>
+                  Remove all tags
+                </button>
+              ) : null}
             </div>
           ) : null}
           {tagsRowIndex === -1 ? (
             <div role="group" aria-labelledby={`${groupLabelIdBase}-empty`}>
               <span id={`${groupLabelIdBase}-empty`}>Tags</span>
-              <p>No tags yet. Add one below.</p>
+              <p>{visibleFileTags.length ? 'Add a tag below.' : 'No tags yet. Add one below.'}</p>
               <div>
                 <label>
                   New tag
@@ -612,7 +678,7 @@ export default function NoteMetadataDialog({
               type="button"
               onClick={() => {
                 if (onApplyRecord) onApplyRecord(toEntries(rows), removedFileTagsState);
-                else onApply?.(serializeFrontMatter(toEntries(rows), document.body));
+                else onApply?.(serializeFrontMatter(toEntries(rows), document.body), removedFileTagsState);
               }}
             >
               Apply metadata

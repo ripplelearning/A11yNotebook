@@ -573,6 +573,8 @@ export default function App() {
     title: string;
     content: string;
     noteId?: string;
+    /** Stored record beside the note: its removed body hashtags. */
+    record: FileMetadataRecord;
   } | null>(null);
   /** Sidecar target for the metadata dialog: a file that cannot carry front matter. */
   const [fileMetadataTarget, setFileMetadataTarget] = useState<{
@@ -1220,7 +1222,22 @@ export default function App() {
   const [selectedNotebookPath, setSelectedNotebookPath] = useState<string>();
   const [relocatingPath, setRelocatingPath] = useState<string>();
   const [searchResults, setSearchResults] = useState<VaultSearchResult[]>([]);
+  // The Tags list shows the current notebook only; suggestions in
+  // the metadata dialog still draw on the whole library.
   const [tags, setTags] = useState<string[]>([]);
+  const [libraryTags, setLibraryTags] = useState<string[]>([]);
+  const selectedNotebookPathRef = useRef(selectedNotebookPath);
+  selectedNotebookPathRef.current = selectedNotebookPath;
+  const refreshTags = useCallback(async () => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) return;
+    const [notebookTags, allTags] = await Promise.all([
+      bridge.getTags(selectedNotebookPathRef.current ?? ''),
+      bridge.getTags(),
+    ]);
+    setTags(notebookTags);
+    setLibraryTags(allTags);
+  }, []);
   const [metadataIndex, setMetadataIndex] = useState<Record<string, string[]>>({});
   const [searchFilters, setSearchFilters] = useState<Omit<VaultSearchQuery, 'text'>>({});
   const [searchScope, setSearchScope] = useState<SearchScope>(() => {
@@ -2263,6 +2280,7 @@ export default function App() {
       setSearchText('');
       setSearchFilters({});
       setTags([]);
+      setLibraryTags([]);
       setUserTemplates([]);
       setActiveDialog(null);
       setItemDialog(null);
@@ -2423,21 +2441,16 @@ export default function App() {
     };
   }, [vault]);
   useEffect(() => {
-    let cancelled = false;
     if (!vault) {
       setTags([]);
+      setLibraryTags([]);
       return;
     }
-    void window.a11yNotebook?.vault
-      .getTags()
-      .then((items) => {
-        if (!cancelled) setTags(items);
-      })
-      .catch(() => setStatusMessage('Could not load tags.'));
-    return () => {
-      cancelled = true;
-    };
-  }, [vault]);
+    // The list follows the current notebook, so changing notebooks
+    // reloads it; a library change (a save, a watcher refresh)
+    // reloads it too.
+    void refreshTags().catch(() => setStatusMessage('Could not load tags.'));
+  }, [vault, selectedNotebookPath, refreshTags]);
 
   useEffect(() => {
     let cancelled = false;
@@ -7209,6 +7222,7 @@ export default function App() {
       setStatusMessage(`Saved ${note.title}.`);
       await refreshVault();
       await refreshLinkIndex();
+      await refreshTags().catch(() => undefined);
     } catch {
       setStatusMessage(`Could not save ${note.title}.`);
       await synchronization.checkDisk(note.path);
@@ -7562,6 +7576,8 @@ export default function App() {
           });
           setStatusMessage(`Saved ${note.title}.`);
           void refreshLinkIndex();
+          // A saved note's tags may have changed with its text.
+          void refreshTags().catch(() => undefined);
         })
         .catch(() => {
           setStatusMessage(`Could not save ${note.title}.`);
@@ -7584,6 +7600,7 @@ export default function App() {
     itemDialog,
     vault?.path,
     saveNoteTracked,
+    refreshTags,
   ]);
 
   const navigateScreen = (screen: string) => {
@@ -8637,7 +8654,17 @@ export default function App() {
           return;
         }
       }
-      setMetadataTarget({ path: targetPath, title: entry.name, content, noteId: open?.id });
+      // The note's removed body hashtags live in the record beside
+      // it, like a captured page's author tags: hiding them never
+      // edits the note text.
+      let record: FileMetadataRecord;
+      try {
+        record = (await bridge.getFileMetadata?.(targetPath)) ?? { tags: [], fields: {}, removedTags: [] };
+      } catch {
+        setStatusMessage('Could not load this note’s tags and metadata.');
+        return;
+      }
+      setMetadataTarget({ path: targetPath, title: entry.name, content, noteId: open?.id, record });
       setFileMetadataTarget(null);
       setActiveDialog('note-metadata');
       return;
@@ -11357,25 +11384,44 @@ export default function App() {
         <NoteMetadataDialog
           noteTitle={metadataTarget.title}
           content={metadataTarget.content}
-          libraryTags={tags}
+          removedFileTags={metadataTarget.record.removedTags}
+          libraryTags={libraryTags}
           libraryFields={metadataIndex}
           onClose={() => setActiveDialog(null)}
-          onApply={async (nextContent) => {
+          onApply={async (nextContent, removedTags) => {
+            const bridge = window.a11yNotebook?.vault;
+            // Removed body hashtags are stored beside the note; the
+            // note text itself is never edited to hide them.
+            const saveRemovedTags = async () => {
+              if (!bridge?.saveFileMetadata) return;
+              await bridge.saveFileMetadata(metadataTarget.path, {
+                ...metadataTarget.record,
+                removedTags: removedTags ?? [],
+              });
+            };
             if (metadataTarget.noteId) {
-              updateNoteContent(metadataTarget.noteId, nextContent);
-            } else if (window.a11yNotebook?.vault.saveNote) {
               try {
-                await window.a11yNotebook.vault.saveNote(
-                  metadataTarget.path,
-                  nextContent,
-                  metadataTarget.content,
-                );
+                await saveRemovedTags();
+              } catch {
+                setStatusMessage('Could not save the note metadata.');
+                return;
+              }
+              updateNoteContent(metadataTarget.noteId, nextContent);
+            } else if (bridge?.saveNote) {
+              try {
+                await bridge.saveNote(metadataTarget.path, nextContent, metadataTarget.content);
+                await saveRemovedTags();
                 await refreshVault();
               } catch {
                 setStatusMessage('Could not save the note metadata.');
                 return;
               }
             }
+            // Refresh the Tags list at once: an open note's edit used
+            // to leave the list showing the pre-edit tags until an
+            // unrelated refresh. The autosave refresh covers the
+            // front-matter change landing on disk a moment later.
+            await refreshTags().catch(() => undefined);
             setMetadataTarget(null);
             setActiveDialog(null);
             setStatusMessage('Note metadata updated.');
@@ -11389,7 +11435,7 @@ export default function App() {
           initialEntries={fileMetadataToEntries(fileMetadataTarget.record)}
           fileTags={fileMetadataTarget.fileTags}
           removedFileTags={fileMetadataTarget.record.removedTags}
-          libraryTags={tags}
+          libraryTags={libraryTags}
           libraryFields={metadataIndex}
           onClose={() => setActiveDialog(null)}
           onApplyRecord={async (entries, removedTags) => {
@@ -11402,8 +11448,7 @@ export default function App() {
               const record = entriesToFileMetadata(entries);
               record.removedTags = removedTags ?? [];
               await bridge.saveFileMetadata(fileMetadataTarget.path, record);
-              const nextTags = await bridge.getTags();
-              setTags(nextTags);
+              await refreshTags();
             } catch {
               setStatusMessage('Could not save the file metadata.');
               return;

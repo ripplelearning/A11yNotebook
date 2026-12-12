@@ -10,13 +10,17 @@ import {
   type FileMetadataRecord,
 } from '../../src/shared/file-metadata';
 import { formatReminderDateTime } from '../../src/shared/reminders';
+import { extractHashtags } from '../../src/shared/tags';
 import { normalizeTaskDateTime, TASK_DATE_PATTERN, TASK_DATE_TIME_PATTERN } from '../../src/shared/task-line';
 import { extractDocText } from './doc';
 import { extractEpubPages, extractPdfPages } from './document-preview';
 import { docxSearchText, parseDocxStructure } from './docx-parser';
 import { convertRtfToHtml } from './rtf';
 
-const VERSION = 5;
+// Version 6: .txt and .htm tags are extracted, and a note's hashtags
+// come from its body only, so cached documents from earlier versions
+// (which stored no .txt/.htm tags) must be rebuilt, not reused.
+const VERSION = 6;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_INDEXED_DOCUMENT_BYTES = 40 * 1024 * 1024;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024;
@@ -221,8 +225,11 @@ function extractText(content: string, extension: string) {
 }
 
 function extractTags(content: string) {
-  const tags = new Set<string>();
-  for (const match of content.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) tags.add(match[1].toLowerCase());
+  // Hashtags come from the body only: a #word inside the front-matter
+  // block (a title, say) is not a tag, and the metadata dialog — which
+  // lists the body's hashtags for removal — must see the same set.
+  const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+  const tags = new Set<string>(extractHashtags(body));
   const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
   const tagLine = frontmatter?.match(/^tags:[ \t]*([^\r\n]*)/m)?.[1];
   const block = frontmatter?.match(/^tags:[ \t]*\r?\n((?:[ \t]+-[ \t]+[^\r\n]+\r?\n?)+)/m)?.[1];
@@ -316,6 +323,18 @@ export interface SearchIndexProtectionAdapter {
    * leaking container bytes into the index).
    */
   decryptBytes?(relativePath: string, bytes: Buffer): Buffer | null;
+  /**
+   * The file-metadata sidecar under encrypted protection. When that
+   * store has been migrated, the dialog reads and writes the records
+   * through the protected store, so the index must read them from
+   * there too — the plaintext file no longer holds them, and reading
+   * it (or finding it gone) resurrects every removed author tag in
+   * the Tags list. While locked or not yet ready the read throws and
+   * the rebuild proceeds with no sidecar records rather than falling
+   * back to plaintext.
+   */
+  isFileMetadataProtected?(): boolean;
+  readFileMetadata?(): Promise<unknown>;
 }
 
 export function createSearchIndex(root: string, protection?: SearchIndexProtectionAdapter) {
@@ -489,9 +508,9 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
                     : 'attachment',
               notebook: path.posix.dirname(relative) === '.' ? '' : path.posix.dirname(relative),
               tags:
-                extension === '.md'
+                extension === '.md' || extension === '.txt'
                   ? extractTags(content)
-                  : extension === '.html'
+                  : extension === '.html' || extension === '.htm'
                     ? extractTags(extractText(content, extension))
                     : [],
               text: isDocument ? documentText.text : extractText(content, extension),
@@ -522,15 +541,21 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
     // sidecar means no sidecar tags, never a failed rebuild.
     const records = new Map<string, FileMetadataRecord>();
     try {
-      const sidecar = await readSafeText(root, `.a11ynotebook/${FILE_METADATA_FILENAME}`, MAX_FILE_METADATA_BYTES);
-      if (sidecar) {
-        const parsed: unknown = JSON.parse(sidecar.content);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          for (const [relative, value] of Object.entries(parsed as Record<string, unknown>)) {
-            const record = normalizeFileMetadata(value);
-            if (!record) continue;
-            records.set(relative, record);
-          }
+      // A migrated file-metadata store lives only in the protected
+      // store (see the adapter): read the records from there, never
+      // from a plaintext file that no longer holds them.
+      let parsed: unknown = null;
+      if (protection?.isFileMetadataProtected?.()) {
+        parsed = await protection.readFileMetadata?.();
+      } else {
+        const sidecar = await readSafeText(root, `.a11ynotebook/${FILE_METADATA_FILENAME}`, MAX_FILE_METADATA_BYTES);
+        if (sidecar) parsed = JSON.parse(sidecar.content) as unknown;
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [relative, value] of Object.entries(parsed as Record<string, unknown>)) {
+          const record = normalizeFileMetadata(value);
+          if (!record) continue;
+          records.set(relative, record);
         }
       }
     } catch {
@@ -635,10 +660,20 @@ export function createSearchIndex(root: string, protection?: SearchIndexProtecti
     return results.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, query.limit ?? 50);
   }
 
-  async function getTags(): Promise<string[]> {
+  /**
+   * The tags in use, sorted. With no notebook argument the whole
+   * library answers (tag suggestions); with one, only that notebook
+   * and its sub-sections answer (the Tags list shows the current
+   * notebook only), and '' means the library root alone.
+   */
+  async function getTags(notebook?: string): Promise<string[]> {
     await queue;
     if (disposed) throw new Error('Search index is closed.');
-    return [...new Set([...documents.values()].flatMap((doc) => tagsFor(doc)))].sort();
+    const inScope = (doc: IndexedDocument) =>
+      notebook === undefined ||
+      doc.notebook === notebook ||
+      (notebook !== '' && doc.notebook.startsWith(`${notebook}/`));
+    return [...new Set([...documents.values()].filter(inScope).flatMap((doc) => tagsFor(doc)))].sort();
   }
 
   /**
