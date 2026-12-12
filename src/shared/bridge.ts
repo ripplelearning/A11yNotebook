@@ -151,7 +151,12 @@ export interface VaultBridge {
   /** Open a new email with the file attached; absent on older bridges. */
   emailItem?(path: string): Promise<void>;
   search(query: VaultSearchQuery): Promise<VaultSearchResult[]>;
-  getTags(): Promise<string[]>;
+  /**
+   * Tags in use, sorted: the whole library with no argument, or one
+   * notebook (and its sub-sections) when a notebook path is given;
+   * '' is the library root alone.
+   */
+  getTags(notebookPath?: string): Promise<string[]>;
   /** Library front-matter field names with their values; absent on older bridges. */
   getFrontMatterIndex?(): Promise<Record<string, string[]>>;
   onChanged(callback: (event: VaultChangedEvent) => void): () => void;

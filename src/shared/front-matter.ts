@@ -265,10 +265,16 @@ export function tagsOf(document: FrontMatterDocument): string[] {
   return splitFlowList(entry.value);
 }
 
-/** Tag suggestions: library tags not already on the note, in library order. */
+/** Tag suggestions: library tags not already on the note, in library order, each once. */
 export function suggestTags(libraryTags: string[], current: string[]): string[] {
   const present = new Set(current.map((tag) => tag.toLowerCase()));
-  return libraryTags.filter((tag) => !present.has(tag.toLowerCase()));
+  const seen = new Set<string>();
+  return libraryTags.filter((tag) => {
+    const lowered = tag.toLowerCase();
+    if (present.has(lowered) || seen.has(lowered)) return false;
+    seen.add(lowered);
+    return true;
+  });
 }
 
 /** Field-name suggestions: library field names not already on the note, sorted. */

@@ -365,9 +365,9 @@ export function createVaultService(
     return searchIndex.search(query);
   }
 
-  async function getTags(): Promise<string[]> {
+  async function getTags(notebook?: string): Promise<string[]> {
     if (!searchIndex || disposed) throw new Error('Open a library first.');
-    return searchIndex.getTags();
+    return searchIndex.getTags(notebook);
   }
 
   /**

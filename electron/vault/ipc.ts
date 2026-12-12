@@ -832,6 +832,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
   // cell filled from the security config read just below, before
   // initialize. Once the store exists, protects() is authoritative.
   const searchProtectionHint = { value: false };
+  // Same hint for the file-metadata sidecar: its first index rebuild
+  // must not read the plaintext file when the store has migrated.
+  const fileMetadataProtectionHint = { value: false };
   const nextService = createVaultService(vaultPath, undefined, {
     isProtected: (name) =>
       service === nextService &&
@@ -898,6 +901,15 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
         if (!protectedMetadata) throw new Error('Protected metadata is not ready yet.');
         return protectedMetadata.write('search-index', value);
       },
+      // The index merges the file-metadata records at read time, so
+      // it reads them from the same place the dialog writes them:
+      // the protected store once that store has migrated.
+      isFileMetadataProtected: () =>
+        fileMetadataProtectionHint.value || (protectedMetadata?.protects('file-metadata') ?? false),
+      readFileMetadata: () => {
+        if (!protectedMetadata) throw new Error('Protected metadata is not ready yet.');
+        return protectedMetadata.read('file-metadata');
+      },
     },
   },
   {
@@ -936,6 +948,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
     } | null;
     searchProtectionHint.value = Boolean(
       preSecurity?.version === 3 && preSecurity.metadataProtection?.stores?.['search-index'],
+    );
+    fileMetadataProtectionHint.value = Boolean(
+      preSecurity?.version === 3 && preSecurity.metadataProtection?.stores?.['file-metadata'],
     );
     vault = await nextService.initialize();
     // Whole-library encryption manifest (plaintext metadata holding
@@ -1853,6 +1868,31 @@ export function setupVaultIpc(
           if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
             throw new Error('Invalid metadata.');
           legacy = raw ?? {};
+        } else if (
+          store === 'file-metadata' ||
+          store === 'spreadsheet-headers' ||
+          store === 'pdf-form-values' ||
+          store === 'template-links'
+        ) {
+          // The records themselves, keyed by library-relative path:
+          // migrating anything else would drop every stored tag and
+          // removed-tag record on the first protected read.
+          const filename =
+            store === 'file-metadata'
+              ? FILE_METADATA_FILENAME
+              : store === 'spreadsheet-headers'
+                ? 'spreadsheet-headers.json'
+                : store === 'pdf-form-values'
+                  ? 'pdf-form-values.json'
+                  : 'template-links.json';
+          const raw = await metadataFor(vault).read(filename);
+          if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
+            throw new Error('Invalid metadata.');
+          legacy = raw ?? {};
+        } else if (store === 'favorites') {
+          const raw = await metadataFor(vault).read('favorites.json');
+          if (raw !== null && !Array.isArray(raw)) throw new Error('Invalid favorites metadata.');
+          legacy = raw ?? [];
         } else {
           // Links: the index is a pure rebuildable cache, so the
           // current rebuilt index is the value to protect.
@@ -1861,6 +1901,11 @@ export function setupVaultIpc(
         access.assertCurrent();
         try {
           await protectedMetadata.extend(store, legacy);
+          if (store === 'file-metadata') {
+            // The index now reads the records from the protected
+            // store; rebuild so it stops using the plaintext copy.
+            await vault.refreshSearchIndex().catch(() => undefined);
+          }
           if (store === 'settings') {
             // Remove the stale global mirror of these settings: it is
             // a plaintext copy of exactly what was just encrypted.
@@ -1923,6 +1968,10 @@ export function setupVaultIpc(
         masterKey = key;
         audit.committed();
         resetIdleLock();
+        // The index was built while locked, when protected records
+        // (file metadata among them) could not be read; rebuild now
+        // so removed tags stay hidden and sidecar tags show.
+        await access.vault.refreshSearchIndex().catch(() => undefined);
         await startReminders(access.vault, vault);
         access.assertCurrent(key);
         return vault;
@@ -2098,6 +2147,8 @@ export function setupVaultIpc(
         await finishLegacyCredentialCleanup(requireService(), recovered.key);
         await finishProtectedMetadataCleanup();
         await resumeLibraryEncryptionMigration();
+        // As on unlock: the index predates readable protected records.
+        await requireService().refreshSearchIndex().catch(() => undefined);
         resetIdleLock();
         const vault = await requireService().getVault();
         await startReminders(requireService(), vault);
@@ -3705,9 +3756,19 @@ export function setupVaultIpc(
     assertTrusted(event, isTrustedSender);
     return requireService().search(query);
   });
-  ipcMain.handle(IPC_CHANNELS.vaultTags, async (event) => {
+  ipcMain.handle(IPC_CHANNELS.vaultTags, async (event, notebook: unknown) => {
     assertTrusted(event, isTrustedSender);
-    return requireService().getTags();
+    // No argument: the whole library (suggestions). A notebook path
+    // ('' for the library root): that notebook only (the Tags list).
+    if (
+      notebook !== undefined &&
+      (typeof notebook !== 'string' ||
+        notebook.length > 512 ||
+        notebook.includes('\\') ||
+        notebook.split('/').some((segment) => segment.startsWith('.')))
+    )
+      throw new Error('Invalid notebook filter.');
+    return requireService().getTags(notebook);
   });
   ipcMain.handle(IPC_CHANNELS.vaultFrontMatterIndex, async (event) => {
     assertTrusted(event, isTrustedSender);

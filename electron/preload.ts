@@ -313,7 +313,7 @@ const bridge: NotebookBridge = {
       ),
     emailItem: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultEmailItem, relativePath),
     search: (query) => ipcRenderer.invoke(CHANNELS.vaultSearch, query),
-    getTags: () => ipcRenderer.invoke(CHANNELS.vaultTags),
+    getTags: (notebookPath) => ipcRenderer.invoke(CHANNELS.vaultTags, notebookPath),
     getFrontMatterIndex: () => ipcRenderer.invoke(CHANNELS.vaultFrontMatterIndex),
     onChanged: (callback) => subscribe<VaultChangedEvent>(CHANNELS.vaultChanged, callback),
     getAnnotations: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultAnnotations, relativePath),

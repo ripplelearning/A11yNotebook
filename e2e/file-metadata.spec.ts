@@ -436,3 +436,125 @@ test('note front-matter tags and fields survive add, edit, remove, and an app re
     }
   }
 });
+
+test('remove-all on an author-tags-only captured page clears the current notebook Tags list (1.9.38)', async () => {
+  // Her 1.9.37 steps redone on a captured page whose only tags are
+  // the author's: no sidecar tags row, so there was no Remove all
+  // tags button at all. A second notebook's tag must not appear in
+  // this notebook's Tags list either.
+  const paths = seedLibrary([
+    {
+      name: 'Seeded',
+      files: [
+        {
+          name: 'Page.webpage.html',
+          content: '<h1>Captured page</h1><p>Some #authorOne #authorTwo text.</p>',
+        },
+      ],
+    },
+    { name: 'Other', files: [{ name: 'Memo.md', content: 'Memo #othertag.\n' }] },
+  ]);
+  const { app, page } = await launchApp(paths.userDataDir);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let app2: ElectronApplication | null = null;
+  let currentPage = page;
+  try {
+    await waitForApp(currentPage);
+    await expect(currentPage.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
+    await dismissTutorial(currentPage);
+    await openNotebook(currentPage, 'Seeded');
+    const tagsSection = currentPage.locator('section[aria-label="Tags"]');
+    await expect(tagsSection.getByRole('button', { name: '#authorone' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#authortwo' })).toBeVisible();
+    await expect(tagsSection.getByRole('button', { name: '#othertag' })).toHaveCount(0);
+    await openFileMetadata(currentPage, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    let dialog = currentPage.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await dialog.getByRole('button', { name: 'Remove all tags' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed all tags. Hidden 2 tags from the file.');
+    await dialog.getByLabel('New tag').fill('fresh');
+    await dialog.getByRole('button', { name: 'Add tag' }).click();
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(currentPage)).toContainText('File metadata updated.');
+    await expect(tagsSection.getByRole('button', { name: '#fresh' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#authorone' })).toHaveCount(0);
+    await expect(tagsSection.getByRole('button', { name: '#authortwo' })).toHaveCount(0);
+    const saved = JSON.parse(
+      readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'), 'utf8'),
+    ) as Record<string, { tags: string[]; removedTags: string[] }>;
+    expect(saved['Seeded/Page.webpage.html'].tags).toEqual(['fresh']);
+    expect(saved['Seeded/Page.webpage.html'].removedTags).toEqual(['authorone', 'authortwo']);
+    await app.close();
+    ({ app: app2, page: currentPage } = await relaunchMetadataApp(paths));
+    const relaunchedTags = currentPage.locator('section[aria-label="Tags"]');
+    await expect(relaunchedTags.getByRole('button', { name: '#fresh' })).toBeVisible({ timeout: 30000 });
+    await expect(relaunchedTags.getByRole('button', { name: '#authorone' })).toHaveCount(0);
+    await expect(relaunchedTags.getByRole('button', { name: '#othertag' })).toHaveCount(0);
+    await openFileMetadata(currentPage, 'Page.webpage.html', 'Tags and metadata — Page.webpage.html');
+    dialog = currentPage.getByRole('dialog', { name: 'Tags and metadata — Page.webpage.html' });
+    await expect(dialog.getByText('Removed from the file: #authorone, #authortwo.')).toBeVisible();
+    // Hidden tags stay in the suggestions; picking one brings it back.
+    await dialog.getByRole('button', { name: 'Add authorone' }).click();
+    await expect(dialog.getByLabel('Tag 2')).toHaveValue('authorone');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(currentPage)).toContainText('File metadata updated.');
+    await expect(relaunchedTags.getByRole('button', { name: '#authorone' })).toBeVisible({ timeout: 30000 });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app2 ?? app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('remove-all on a note hides its body hashtags without editing the note (1.9.38)', async () => {
+  const paths = seedLibrary([
+    {
+      name: 'Seeded',
+      files: [
+        {
+          name: 'Note.md',
+          content: '---\ntags: [research]\n---\nBody with #bodyTag and #other.\n',
+        },
+      ],
+    },
+  ]);
+  const { app, page } = await launchApp(paths.userDataDir);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  try {
+    await waitForApp(page);
+    await expect(page.getByRole('gridcell', { name: 'Seeded' })).toBeVisible({ timeout: 30000 });
+    await dismissTutorial(page);
+    await openNotebook(page, 'Seeded');
+    const tagsSection = page.locator('section[aria-label="Tags"]');
+    await expect(tagsSection.getByRole('button', { name: '#research' })).toBeVisible({ timeout: 30000 });
+    await expect(tagsSection.getByRole('button', { name: '#bodytag' })).toBeVisible();
+    await openFileMetadata(page, 'Note.md', 'Note metadata — Note.md');
+    const dialog = page.getByRole('dialog', { name: 'Note metadata — Note.md' });
+    await expect(dialog.getByRole('button', { name: 'Remove tag bodytag' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Remove all tags' }).click();
+    await expect(dialog.getByRole('status')).toContainText('Removed all tags. Hidden 2 tags from the file.');
+    await dialog.getByRole('button', { name: 'Apply metadata' }).click();
+    await expect(statusLine(page)).toContainText('Note metadata updated.');
+    await expect(tagsSection).toHaveCount(0, { timeout: 30000 });
+    // The note text still carries its hashtags; only the front
+    // matter changed, and the removals are stored beside the note.
+    const noteOnDisk = readFileSync(path.join(paths.libraryDir, 'Seeded', 'Note.md'), 'utf8');
+    expect(noteOnDisk).toContain('Body with #bodyTag and #other.');
+    expect(noteOnDisk).not.toContain('research');
+    const saved = JSON.parse(
+      readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'file-metadata.json'), 'utf8'),
+    ) as Record<string, { tags: string[]; removedTags: string[] }>;
+    expect(saved['Seeded/Note.md'].removedTags).toEqual(['bodytag', 'other']);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    try {
+      await closeApp(app, paths);
+    } catch {
+      rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  }
+});

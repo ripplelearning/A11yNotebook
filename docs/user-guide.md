@@ -434,9 +434,9 @@ unsaved work is saved or sorted out.
 
 ### Tags and metadata
 
-Press Ctrl+M, or choose **Edit tags and metadata…** from a file's
-context menu, to tag the selected or open file and to add, edit, or
-remove its metadata. Markdown and plain-text notes keep tags and
+Press Ctrl+M to tag the file you have open, or choose **Edit tags and
+metadata…** from a file's context menu to tag that file, and to add,
+edit, or remove its metadata. Markdown and plain-text notes keep tags and
 metadata in the note itself, at the top of the file; every other file
 type (captured web pages, PDFs, ePubs, spreadsheets, images, and the
 rest) keeps them in a record stored beside the file, so reopening the
@@ -454,11 +454,16 @@ throws your changes away. Tags are searchable and appear as tag
 suggestions for other files.
 
 A captured web page can also carry tags of its own — hashtags in the
-page's text, put there by the page's author. Those appear under
-**Tags from the file**, each with its own **Remove tag …** button.
-Removing one hides it from the Tags list; the captured page itself is
-not changed. The dialog lists the tags you removed there, and adding a
-tag with the same name shows it again.
+page's text, put there by the page's author — and a note can carry
+hashtags in its own text. Those appear under **Tags from the file**,
+each with its own **Remove tag …** button. Removing one hides it from
+the Tags list; the page or note itself is not changed. The dialog
+lists the tags you removed there, and adding a tag with the same name
+— including picking it from the suggested tags, where hidden tags
+stay listed — shows it again. **Remove all tags** removes every tag
+showing on the file at once, including tags from the file, and is
+offered whenever any tag is showing. The Tags list in the navigation
+pane shows the tags used in the current notebook.
 
 ### Mathematics
 
