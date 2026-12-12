@@ -1254,8 +1254,14 @@ export default function App() {
       bridge.getTags(),
     ]);
     if (sequence !== tagsRefreshSequenceRef.current) return;
-    setTags(notebookTags);
-    setLibraryTags(allTags);
+    // Keep the existing arrays when nothing changed: refreshes fire
+    // on every library change, and a fresh array each time would
+    // re-render the whole app — enough to disturb a reading-view
+    // selection being restored after a dialog closes.
+    const sameTags = (current: string[], next: string[]) =>
+      current.length === next.length && current.every((tag, index) => tag === next[index]);
+    setTags((current) => (sameTags(current, notebookTags) ? current : notebookTags));
+    setLibraryTags((current) => (sameTags(current, allTags) ? current : allTags));
   }, []);
   const [metadataIndex, setMetadataIndex] = useState<Record<string, string[]>>({});
   const [searchFilters, setSearchFilters] = useState<Omit<VaultSearchQuery, 'text'>>({});
