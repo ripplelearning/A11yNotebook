@@ -251,6 +251,42 @@ test('capital letters type into a cell, while screen-reader chords never do', as
   }
 });
 
+test('Alt+Shift+C and Alt+Shift+R assign the header row and column', async () => {
+  const { app, page, paths, pageErrors } = await launchGridApp();
+  try {
+    // Regression for the 1.9.37 retest: Shift+Insert+C/R did nothing.
+    // Alt+Shift+C makes the current row the header row and
+    // Alt+Shift+R makes the current column the header column, with
+    // the same announcements as the cell context menu.
+    const b2 = cell(page, '300, B2');
+    await b2.click();
+    await expect(b2).toBeFocused();
+    await pressShortcut(page, 'Alt+Shift+KeyC');
+    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    expect(await cellDescription(page, '300, B2')).toBe('Column header');
+    expect(await cellDescription(page, '1200, B1')).toBe('');
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    await expect(cell(page, '300, B2')).toBeFocused();
+    await pressShortcut(page, 'Alt+Shift+KeyR');
+    await expect(statusLine(page)).toContainText('Column B is now the header column.', { timeout: 30000 });
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header');
+    expect(await cellDescription(page, 'Food, A2')).toBe('Column header');
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    // While a cell edit is open the shortcuts do nothing: the editor
+    // keeps its text and the headers stay where they were.
+    await page.keyboard.press('F2');
+    const editor = page.getByRole('textbox', { name: '300, B2' });
+    await expect(editor).toBeFocused();
+    await pressShortcut(page, 'Alt+Shift+KeyC');
+    await expect(editor).toHaveValue('300');
+    await page.keyboard.press('Escape');
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
 test('Ctrl+PageDown and Ctrl+PageUp switch sheets', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {

@@ -180,6 +180,9 @@ test('import a .docx as a copy shows no document-changed message, and opens clea
     await runPaletteCommand(page, 'Import file');
     const dialog = page.getByRole('dialog', { name: 'Import file' });
     await expect(dialog).toBeVisible();
+    // A .docx can import more than one way: focus opens on the checked
+    // Import As option.
+    await expect(dialog.getByRole('radio', { name: /^File$/ })).toBeFocused();
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Typing Speeds.docx' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Imported Typing Speeds.docx. The original file was kept.', {
@@ -187,8 +190,11 @@ test('import a .docx as a copy shows no document-changed message, and opens clea
     });
     await expectNoTab(page, 'Typing Speeds');
     await expectNoDocumentChangedMessage(page);
-    // She opens it when ready: the document reads, with no
-    // document-changed message from the import race.
+    // 1.9.37 retest: an unrelated change lands right after the import
+    // (a sync-folder touch, another file) and she opens the document
+    // quickly from Notes and Files. The unrelated change must not
+    // re-stamp the imported document as changed after the open.
+    writeFileSync(path.join(paths.libraryDir, 'Seeded', 'Unrelated.md'), '# Unrelated\n', 'utf8');
     await openGridEntry(page, 'Typing Speeds.docx');
     await expect(page.getByText('Typing speeds vary widely.')).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('Practice improves accuracy over time.')).toBeVisible();
@@ -219,6 +225,9 @@ test('import a .docx as an Alius shows no document-changed message, and opens cl
     );
     await expectNoTab(page, 'Typing Speeds');
     await expectNoDocumentChangedMessage(page);
+    // Same quick-open race as the copy case, on the Alius record path:
+    // an unrelated change right after import, then open immediately.
+    writeFileSync(path.join(paths.libraryDir, 'Seeded', 'Unrelated.md'), '# Unrelated\n', 'utf8');
     await openGridEntry(page, 'Typing Speeds.docx.alius');
     await expect(page.getByText('Typing speeds vary widely.')).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('Practice improves accuracy over time.')).toBeVisible();

@@ -315,7 +315,7 @@ describe('contextual navigation and creation', () => {
     shortcut('n');
     const chooser = screen.getByRole('combobox', { name: 'New asset type' });
     expect(chooser).toHaveFocus();
-    expect(within(chooser).getAllByRole('option')).toHaveLength(5);
+    expect(within(chooser).getAllByRole('option')).toHaveLength(4);
     screen.getByRole('textbox', { name: 'New asset name' }).focus();
     shortcut('n');
     expect(chooser).toHaveFocus();

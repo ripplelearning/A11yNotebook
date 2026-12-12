@@ -1,5 +1,4 @@
 import type { MenuCommand, NativeMenuState } from './ipc';
-import type { NvdaHookChordKind, NvdaHookStatus } from './nvda-hook';
 import type { UpdaterStatus } from './updater';
 import type {
   ItemStats,
@@ -102,6 +101,17 @@ export interface VaultBridge {
   saveLink?(input: { path: string; title: string; url: string }): Promise<{ path: string; vault: VaultInfo }>;
   rename(path: string, name: string): Promise<VaultInfo>;
   move(path: string, destination: string): Promise<VaultInfo>;
+  /**
+   * Move library-root cognitive tools into one notebook. The in-app
+   * dialog already confirmed the move and destination, so this does
+   * not ask again per file the way move() does; link repair and
+   * metadata migration still run for each file. Absent on older
+   * bridges.
+   */
+  moveRootCognitiveAssets?(
+    paths: string[],
+    destination: string,
+  ): Promise<{ vault: VaultInfo; moved: string[]; failed: string[] }>;
   /** Protection flag for an item; absent on older bridges. */
   setProtection?(path: string, value: boolean): Promise<VaultInfo>;
   /** File details for the properties dialog; absent on older bridges. */
@@ -432,14 +442,6 @@ export interface NotebookBridge {
   onPdfReadingPreferencesChanged?(callback: (preferences: PdfReadingPreferences) => void): () => void;
   /** Subscribe to commands chosen from the native application menu. Returns an unsubscribe function. */
   onMenuCommand: (callback: (command: MenuCommand) => void) => () => void;
-  /**
-   * Subscribe to NVDA header chords caught by the Windows low-level
-   * hook (main process). Absent on Mac/Linux and on older builds;
-   * callers must tolerate it being missing.
-   */
-  onNvdaHookChord?: (callback: (kind: NvdaHookChordKind) => void) => () => void;
-  /** Whether the Windows NVDA hook is running; absent on older builds. */
-  getNvdaHookStatus?: () => Promise<NvdaHookStatus>;
   setMenuState?: (state: NativeMenuState) => void;
   /** Host platform (process.platform) for platform-specific key and label handling. */
   platform?: string;

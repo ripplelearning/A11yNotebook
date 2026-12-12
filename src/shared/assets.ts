@@ -404,17 +404,81 @@ export const assetTypes: readonly AssetType[] = [
     serialize: (value) => serializeFlashcards(value as Flashcard[]),
   },
   {
-    id: 'grid',
-    label: 'Grid',
-    extensions: ['.csv'],
-    parse: parseCsv,
-    serialize: (value) => serializeCsv(value as GridData),
-  },
-  {
+    // A Grid is a Markdown grid file. The id stays 'markdown-grid' so
+    // favorites and encrypted checkpoints saved by earlier versions
+    // keep resolving; the label is the short type name shown in the
+    // Notes and Files grid, Favorites, and announcements. A '.csv'
+    // file is a spreadsheet everywhere, including a '.csv' Grid sheet
+    // made by an earlier version: it is never silently converted.
     id: 'markdown-grid',
-    label: 'Markdown grid',
+    label: 'Grid',
     extensions: ['.grid.md'],
     parse: parseGridMarkdown,
     serialize: (value) => serializeGridMarkdown(value as GridData),
   },
 ];
+
+const assetRegistry = createAssetRegistry(assetTypes);
+
+/**
+ * What every surface needs to know about a cognitive-tool file, from
+ * its library-relative path alone: the asset type id to store on a
+ * favorite, the short type label to show ("Grid", "Flashcards",
+ * "Outline", "Mind map"), the compound extension, and the display
+ * name with that extension removed ("Plan" for "Recipes/Plan.grid.md").
+ * The Notes and Files grid, Favorites, search, import, and the Add
+ * Favorite browse dialog all read the type through here, so they can
+ * never disagree. Null for any other file — a '.csv' spreadsheet
+ * included.
+ */
+export interface CognitiveAssetInfo {
+  path: string;
+  assetType: string;
+  typeLabel: string;
+  extension: string;
+  name: string;
+}
+
+export function cognitiveAssetInfoForPath(path: string): CognitiveAssetInfo | null {
+  const type = assetRegistry.resolve(path);
+  if (!type) return null;
+  const extension =
+    type.extensions
+      .filter((candidate) => path.toLowerCase().endsWith(candidate.toLowerCase()))
+      .sort((a, b) => b.length - a.length)[0] ?? type.extensions[0];
+  const fileName = path.split(/[\\/]/).at(-1) ?? path;
+  return {
+    path,
+    assetType: type.id,
+    typeLabel: type.label,
+    extension,
+    name: fileName.slice(0, fileName.length - extension.length) || fileName,
+  };
+}
+
+/** The short type label for a cognitive-tool path ("Grid"), or undefined. */
+export function assetTypeLabelForPath(path: string): string | undefined {
+  return cognitiveAssetInfoForPath(path)?.typeLabel;
+}
+
+/** The asset type id for a cognitive-tool path, or undefined. */
+export function assetTypeIdForPath(path: string): string | undefined {
+  return cognitiveAssetInfoForPath(path)?.assetType;
+}
+
+/**
+ * The display name for a library file: a cognitive tool loses its whole
+ * compound extension ("Plan.grid.md" becomes "Plan", never "Plan.grid");
+ * any other file loses its last extension.
+ */
+export function libraryItemDisplayName(path: string): string {
+  const asset = cognitiveAssetInfoForPath(path);
+  if (asset) return asset.name;
+  const fileName = path.split(/[\\/]/).at(-1) ?? path;
+  return fileName.replace(/\.[^.]*$/, '') || fileName;
+}
+
+/** True when a cognitive-tool file sits at the library root, in no notebook. */
+export function isRootCognitiveAssetPath(path: string): boolean {
+  return !path.includes('/') && cognitiveAssetInfoForPath(path) !== null;
+}

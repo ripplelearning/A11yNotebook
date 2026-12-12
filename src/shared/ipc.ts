@@ -109,6 +109,7 @@ export const IPC_CHANNELS = {
   vaultGetReadingPosition: 'vault:get-reading-position',
   vaultSetReadingPosition: 'vault:set-reading-position',
   vaultMove: 'vault:move',
+  vaultMoveRootCognitiveAssets: 'vault:move-root-cognitive-assets',
   vaultSetProtection: 'vault:set-protection',
   vaultGetItemStats: 'vault:get-item-stats',
   vaultCopyEntry: 'vault:copy-entry',
@@ -201,10 +202,6 @@ export const IPC_CHANNELS = {
   vaultCaptureWeb: 'vault:capture-web',
   vaultExportNote: 'vault:export-note',
   vaultSecurityLocked: 'vault:security-locked',
-  /** Windows NVDA chord dispatched by the low-level hook (main → renderer). */
-  nvdaHookChord: 'nvda-hook:chord',
-  /** Windows NVDA hook status (renderer → main, request/response). */
-  nvdaHookStatus: 'nvda-hook:status',
 } as const;
 
 /** Channels the renderer may invoke (renderer → main, request/response). */
@@ -304,6 +301,7 @@ export const INVOKE_CHANNELS = [
   IPC_CHANNELS.authAppleSignOut,
   IPC_CHANNELS.vaultFetchCitationMetadata,
   IPC_CHANNELS.vaultMove,
+  IPC_CHANNELS.vaultMoveRootCognitiveAssets,
   IPC_CHANNELS.vaultSetProtection,
   IPC_CHANNELS.vaultGetItemStats,
   IPC_CHANNELS.vaultCopyEntry,

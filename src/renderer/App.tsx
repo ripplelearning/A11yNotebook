@@ -56,6 +56,7 @@ import TutorialDialog, { readTutorialState, writeTutorialState } from './compone
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
+import { addedToFavoritesMessage, favoriteGridSuffix } from '../shared/favorites';
 import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
 import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
 import UpdateDialog from './components/UpdateDialog';
@@ -194,10 +195,13 @@ import EditorTools, { type EditorToolsHandle } from './features/editor/EditorToo
 import NewFromTemplateDialog from './features/templates/NewFromTemplateDialog';
 import SaveAsTemplateDialog, { type SaveAsTemplateResult } from './features/templates/SaveAsTemplateDialog';
 import FilledCopyDialog from './features/templates/FilledCopyDialog';
+import TemplatesScreen from './features/templates/TemplatesScreen';
 import {
   TEMPLATES_FOLDER,
   expandTemplate,
+  listTemplateEntries,
   missingBuiltInTemplates,
+  templateDisplayName,
   templateNotePath,
   type NoteTemplate,
 } from '../shared/templates';
@@ -253,8 +257,14 @@ import {
   relativeLibraryPath,
 } from '../shared/paste-content';
 import { useReminders } from './hooks/useReminders';
-import AssetsWorkspace from './features/assets/AssetsWorkspace';
-import { assetTypes, createAssetRegistry } from '../shared/assets';
+import AssetsWorkspace, { type AssetSaveLocation } from './features/assets/AssetsWorkspace';
+import RootAssetsMoveDialog from './features/assets/RootAssetsMoveDialog';
+import {
+  assetTypes,
+  cognitiveAssetInfoForPath,
+  createAssetRegistry,
+  isRootCognitiveAssetPath,
+} from '../shared/assets';
 import InsertAttachmentDialog from './features/editor/InsertAttachmentDialog';
 import Modal from './components/Modal';
 import SecurityGate from './features/security/SecurityGate';
@@ -340,6 +350,7 @@ const NAVIGATION_SCREENS = [
   { id: 'notebooks', label: 'Notebooks' },
   { id: 'notes-files', label: 'Notes & Files' },
   { id: 'favorites', label: 'Favorites' },
+  { id: 'templates', label: 'Templates' },
 ] as const;
 // Views whose titlebar names the currently open notebook instead of the
 // library; the Libraries, Notebooks, and Contents views keep the library.
@@ -445,6 +456,7 @@ const menuGroups: { label: string; items: CommandId[] }[] = [
       'show-notebooks',
       'show-notes-files',
       'show-favorites',
+      'show-templates',
       'organize-library',
       'toggle-right-pane',
       'toggle-read-only-mode',
@@ -920,6 +932,8 @@ export default function App() {
   const [assetBusy, setAssetBusy] = useState(false);
   const [assetSelectionVersion, setAssetSelectionVersion] = useState(0);
   const [assetCreationVersion, setAssetCreationVersion] = useState(0);
+  const [rootAssetsMoveOpen, setRootAssetsMoveOpen] = useState(false);
+  const rootMoveCompletedRef = useRef(false);
   const [quickTaskStep, setQuickTaskStep] = useState<'library' | 'task' | null>(null);
   type LinkDialogState =
     | { mode: 'add'; notebookPath: string; initialUrl: string; guidance?: string }
@@ -1539,6 +1553,12 @@ export default function App() {
   const [imageAlt, setImageAlt] = useState('');
   const [noteAnnotations, setNoteAnnotations] = useState<NoteAnnotation[]>([]);
   const [userTemplates, setUserTemplates] = useState<NoteTemplate[]>([]);
+  // The template the New note from template dialog pre-selects (the one
+  // activated in the Templates view), and an explicit starting notebook
+  // for it: from the Templates view the new note starts at the library
+  // root, never inside the Templates folder itself.
+  const [initialTemplateId, setInitialTemplateId] = useState<string | undefined>(undefined);
+  const [templateInitialNotebookPath, setTemplateInitialNotebookPath] = useState<string | undefined>(undefined);
   const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null);
   // A status announcement queued to fire once a pending focus move has
   // landed. A live-region update landing in the same tick as a focus
@@ -1613,7 +1633,9 @@ export default function App() {
             ? 'new-asset'
             : selectedTab === 'reminders'
               ? 'create-reminder'
-              : 'new-note';
+              : selectedTab === 'templates'
+                ? 'new-from-template'
+                : 'new-note';
   const currentEditLockKey = currentNote && vault ? `${vault.path}\0${currentNote.path}` : null;
   const currentNoteEditLocked = !!currentEditLockKey && lockedEditPaths.has(currentEditLockKey);
   const currentNoteProtected =
@@ -1790,7 +1812,19 @@ export default function App() {
     });
   };
   const allEntries = flattenEntries(vault?.entries ?? []);
+  // Every template in the library (built-ins included, nested flat),
+  // for the Templates view and the Contents count. The Templates folder
+  // itself stays in the Notebooks grid and count as before.
+  const templateEntries = listTemplateEntries(allEntries, (path) => Boolean(assetRegistry.resolve(path)));
   const notebooks = allEntries.filter((entry) => entry.kind === 'notebook').map((entry) => entry.path);
+  // Where a new cognitive tool can be saved: the library root, then
+  // every notebook and sub-section by its full path, Templates
+  // included. The current notebook is preselected in the form.
+  const assetSaveLocations: AssetSaveLocation[] = [
+    { path: '', label: 'Library root' },
+    ...notebooks.map((path) => ({ path, label: path })),
+  ];
+  const rootCognitiveAssets = allEntries.filter((entry) => isRootCognitiveAssetPath(entry.path));
   // Notes that can hold a task or be linked to one. Origin records are
   // deliberately NOT required here: a cloud sync that replaces a file
   // gives it a new identity, so its origin record no longer matches and
@@ -1914,6 +1948,10 @@ export default function App() {
   // the other views, so the screen reader announces "Favorites"
   // instead of the tab panel's pre-change name.
   const favoritesHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The Templates view's own heading, focused when Templates opens
+  // from the keyboard (Ctrl+9): the same heading-focus pattern as
+  // Favorites, so the screen reader announces "Templates".
+  const templatesHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingViewHeadingFocusRef = useRef<string | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
@@ -1929,6 +1967,8 @@ export default function App() {
         return contentsHeadingRef;
       case 'favorites':
         return favoritesHeadingRef;
+      case 'templates':
+        return templatesHeadingRef;
       default:
         return null;
     }
@@ -1961,6 +2001,7 @@ export default function App() {
     reminders: `Reminders${libraryContext}`,
     calendar: `Calendar${libraryContext}`,
     favorites: `Favorites${libraryContext}`,
+    templates: `Templates${libraryContext}`,
   };
   const activeViewTitle =
     viewTitles[selectedTab] ?? currentNote?.title ?? tabs.find((tab) => tab.id === selectedTab)?.label ?? 'Welcome';
@@ -3105,10 +3146,10 @@ export default function App() {
       setExternalFile(entry);
       return;
     }
-    // CSV files always open in the spreadsheet view, even though the Grid
-    // cognitive tool also claims the .csv extension: Grid files stay
-    // openable from the Assets tab, where readAsset resolves them by type.
-    if (!isAlius && !/\.csv$/i.test(dispatchPath) && assetRegistry.resolve(dispatchPath)) {
+    // A cognitive tool opens in Cognitive Tools. A '.csv' file is a
+    // spreadsheet everywhere, including a Grid sheet made by an
+    // earlier version, so it falls through to the spreadsheet view.
+    if (!isAlius && assetRegistry.resolve(dispatchPath)) {
       if (assetDirty || assetBusy) {
         setStatusMessage('Save cognitive asset changes and wait for pending operations before opening another asset.');
         return;
@@ -4962,6 +5003,57 @@ export default function App() {
     favorite.kind === 'note' && favorite.path.startsWith('Templates/') && !assetRegistry.resolve(favorite.path);
 
   /**
+   * Load every template's content and open the New note from template
+   * dialog, pre-selecting initialPath when given (the template
+   * activated in the Templates view). A template is a template because
+   * it is a file in the Templates folder; provenance is not required,
+   * so a cloud-sync replacement cannot hide it (see
+   * listTemplateEntries).
+   */
+  const openNewNoteFromTemplate = (initialPath?: string) => {
+    if (!vault) {
+      setStatusMessage('Open a library before using a template.');
+      return;
+    }
+    const root = vault.path;
+    void Promise.all(
+      templateEntries.map(async (entry) => ({
+        id: `user:${entry.path}`,
+        name: templateDisplayName(entry.name),
+        content: await window.a11yNotebook!.vault.readNote(entry.path),
+        format: /\.html?$/i.test(entry.path) ? ('html' as const) : ('markdown' as const),
+      })),
+    )
+      .then((templates) => {
+        if (switchingRef.current || vaultPathRef.current !== root) return;
+        setUserTemplates(templates);
+        setInitialTemplateId(initialPath ? `user:${initialPath}` : undefined);
+        setActiveDialog('template');
+      })
+      .catch(() => setStatusMessage('Could not load templates.'));
+  };
+
+  /**
+   * Activating a template in the Templates view creates a new note
+   * from it, exactly like opening a template favorite. The dialog
+   * starts at the library root so the new note never lands inside the
+   * Templates folder.
+   */
+  const createNoteFromTemplateEntry = (entry: VaultEntry) => {
+    setTemplateInitialNotebookPath('');
+    openNewNoteFromTemplate(entry.path);
+  };
+
+  /** "Edit template": open the template itself, in editing mode. */
+  const editTemplateEntry = async (entry: VaultEntry) => {
+    await openEntry(entry);
+    forceEditNoteRef.current = entry.path;
+    pendingEditorFocusRef.current = { path: entry.path };
+    setMode('edit');
+    announceStatus(`Editing template ${templateDisplayName(entry.name)}.`);
+  };
+
+  /**
    * Open a favorite and return the announcement for it, or null when
    * nothing announces (a template opens the new-note dialog, which
    * speaks for itself; a deleted target is dropped and reported by the
@@ -4970,12 +5062,17 @@ export default function App() {
    */
   const openFavorite = async (favorite: VaultFavorite): Promise<string | null> => {
     if (!vault) return null;
-    if (favorite.assetType) {
+    // The path settles whether this is a cognitive tool: a favorite
+    // saved without an asset type still reopens in Cognitive Tools,
+    // and a '.csv' Grid favorite from an earlier version opens as the
+    // spreadsheet it now is.
+    const assetInfo = cognitiveAssetInfoForPath(favorite.path);
+    if (assetInfo) {
       setAssetInitialPath(favorite.path);
       setAssetSelectionVersion((version) => version + 1);
       setAssetTabOpen(true);
       setSelectedTab('assets');
-      return `Opened ${favorite.name}.`;
+      return `Opened ${favorite.name}, ${assetInfo.typeLabel}.`;
     }
     const entry = findEntry(vault.entries, favorite.path);
     if (!entry) {
@@ -4983,12 +5080,14 @@ export default function App() {
       // stale favorite drops, and say so once.
       const saved = await window.a11yNotebook?.vault.getFavorites().catch(() => undefined);
       if (saved) setFavorites(saved);
-      setStatusMessage('This favorite is no longer available.');
+      announceStatus('This favorite is no longer available.');
       return null;
     }
     if (isTemplateFavorite(favorite)) {
       try {
         const content = await window.a11yNotebook!.vault.readNote(entry.path);
+        setInitialTemplateId(undefined);
+        setTemplateInitialNotebookPath(undefined);
         setUserTemplates([
           {
             id: `user:${entry.path}`,
@@ -4999,7 +5098,7 @@ export default function App() {
         ]);
         setActiveDialog('template');
       } catch {
-        setStatusMessage('Could not load the template.');
+        announceStatus('Could not load the template.');
       }
       return null;
     }
@@ -5007,14 +5106,23 @@ export default function App() {
     return `Opened ${favorite.name}.`;
   };
 
+  // Favorited items carry a spoken suffix in the Notes and Files and
+  // Notebooks grids ("Plan.md, favorite, Alt+1"), with the same text
+  // as the name cell's tooltip; non-favorites display exactly as before.
+  const favoriteNameSuffix = (entry: VaultEntry): string | undefined => {
+    const favorite = favorites.find((item) => item.path === entry.path);
+    return favorite ? favoriteGridSuffix(favorite) : undefined;
+  };
+
   // The item add-to-favorites acts on: the selected library item first,
   // then the open note, then the cognitive-tool asset open in the Assets
   // workspace. Returns the favorite's path and asset type, or null when
   // nothing is selected.
   const selectedFavoriteTarget = (): { path: string; assetType?: string } | null => {
-    if (treeSelection) return { path: treeSelection };
+    if (treeSelection)
+      return { path: treeSelection, assetType: cognitiveAssetInfoForPath(treeSelection)?.assetType };
     const note = openNotes.find((item) => item.id === selectedTab);
-    if (note) return { path: note.path };
+    if (note) return { path: note.path, assetType: cognitiveAssetInfoForPath(note.path)?.assetType };
     if (selectedTab === 'assets' && currentAssetRef.current)
       return { path: currentAssetRef.current.path, assetType: currentAssetRef.current.type };
     return null;
@@ -5024,12 +5132,12 @@ export default function App() {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge) return;
     if (!vault) {
-      setStatusMessage('Open a library before adding a favorite.');
+      announceStatus('Open a library before adding a favorite.');
       return;
     }
     const target = selectedFavoriteTarget();
     if (!target) {
-      setStatusMessage('Select an item before adding it to Favorites.');
+      announceStatus('Select an item before adding it to Favorites.');
       return;
     }
     try {
@@ -5037,10 +5145,11 @@ export default function App() {
       const next = await bridge.addFavorite(target.path, undefined, undefined, target.assetType);
       favoritesGenerationRef.current += 1;
       setFavorites(next);
-      if (next.length === before) setStatusMessage('Already a favorite.');
-      else setStatusMessage(`Added ${next.find((favorite) => favorite.path === target.path)?.name ?? 'item'} to Favorites.`);
+      const added = next.find((favorite) => favorite.path === target.path);
+      if (next.length === before) announceStatus('Already a favorite.');
+      else announceStatus(addedToFavoritesMessage(added?.name ?? 'item', added?.shortcut));
     } catch {
-      setStatusMessage('Could not add the favorite.');
+      announceStatus('Could not add the favorite.');
     }
   };
 
@@ -5052,14 +5161,70 @@ export default function App() {
       const next = await bridge.toggleFavorite(entry.path);
       favoritesGenerationRef.current += 1;
       setFavorites(next);
-      if (existing) setStatusMessage(`Removed ${existing.name} from Favorites.`);
-      else
-        setStatusMessage(
-          `Added ${next.find((favorite) => favorite.path === entry.path)?.name ?? entry.name} to Favorites.`,
-        );
+      if (existing) announceStatus(`Removed ${existing.name} from Favorites.`);
+      else {
+        const added = next.find((favorite) => favorite.path === entry.path);
+        announceStatus(addedToFavoritesMessage(added?.name ?? entry.name, added?.shortcut));
+      }
     } catch {
-      setStatusMessage('Could not change the favorite.');
+      announceStatus('Could not change the favorite.');
     }
+  };
+
+  // Declining the root-assets move offer is remembered for this
+  // library only, so the offer never nags on later launches. The root
+  // tools stay visible in their grid either way.
+  const dismissRootAssetMoveOffer = () => {
+    void persistSettings((prev) => ({ ...prev, rootAssetMoveOfferDismissed: true }));
+    setStatusMessage(
+      'Library root cognitive tools will stay at the library root. This offer will not be shown again for this library.',
+    );
+    document.getElementById('root-assets-heading')?.focus();
+  };
+
+  const moveRootCognitiveAssets = async (destination: string) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge?.moveRootCognitiveAssets)
+      throw new Error('Open a library before moving cognitive tools.');
+    // Never move the open asset out from under unsaved edits.
+    const blocked = rootCognitiveAssets.filter(
+      (entry) => currentAssetRef.current?.path === entry.path && (assetDirty || assetBusy),
+    );
+    const moving = rootCognitiveAssets.filter((entry) => !blocked.includes(entry));
+    const failed = blocked.map((entry) => entry.name);
+    let moved = 0;
+    if (moving.length) {
+      // One confirmed operation for every root tool: the dialog the
+      // user just used is the confirmation, so no native dialog asks
+      // again per file. Link repair still runs for each file.
+      const result = await bridge.moveRootCognitiveAssets(
+        moving.map((entry) => entry.path),
+        destination,
+      );
+      setVault(result.vault);
+      moved = result.moved.length;
+      failed.push(...result.failed);
+      for (const path of result.moved) {
+        if (currentAssetRef.current?.path === path) {
+          setAssetInitialPath(`${destination}/${path}`);
+          setAssetSelectionVersion((version) => version + 1);
+        }
+        if (treeSelection === path) setTreeSelection(`${destination}/${path}`);
+      }
+    }
+    if (moved && failed.length)
+      setStatusMessage(
+        `Moved ${moved} cognitive ${moved === 1 ? 'tool' : 'tools'} from the library root to ${destination}. Could not move ${failed.join(', ')}.`,
+      );
+    else if (moved)
+      setStatusMessage(
+        `Moved ${moved} cognitive ${moved === 1 ? 'tool' : 'tools'} from the library root to ${destination}.`,
+      );
+    else throw new Error(`Could not move ${failed.join(', ')} to ${destination}.`);
+    // The offer and its grid are gone once everything moved; land
+    // focus on the Notes and Files heading instead of the body. When
+    // some tools remain, their grid heading is the landing.
+    rootMoveCompletedRef.current = true;
   };
 
   // Closing the naming dialog — saved or cancelled — puts the reader's
@@ -6056,6 +6221,12 @@ export default function App() {
     const moved = (relative: string) =>
       relative === source || relative.startsWith(`${source}/`) ? destination + relative.slice(source.length) : relative;
     setSelectedNotebookPath((current) => (current ? moved(current) : current));
+    // An open cognitive tool follows its file: without this the
+    // workspace would keep reading and saving the old path.
+    if (currentAssetRef.current && moved(currentAssetRef.current.path) !== currentAssetRef.current.path) {
+      setAssetInitialPath(moved(currentAssetRef.current.path));
+      setAssetSelectionVersion((version) => version + 1);
+    }
     setOpenNotes(
       openNotes.map((note) => {
         const nextPath = moved(note.path);
@@ -6162,6 +6333,12 @@ export default function App() {
     if (openNotes.some((note) => note.content !== note.saved))
       throw new Error('Save or resolve all unsaved notes before moving or repairing links.');
     const source = request.path!;
+    if (
+      currentAssetRef.current &&
+      (currentAssetRef.current.path === source || currentAssetRef.current.path.startsWith(`${source}/`)) &&
+      (assetDirty || assetBusy)
+    )
+      throw new Error('Save cognitive asset changes before moving or renaming it.');
     const parent = request.action === 'rename' ? source.split('/').slice(0, -1).join('/') : notebook;
     const destination = [parent, request.action === 'rename' ? name : source.split('/').at(-1)]
       .filter(Boolean)
@@ -6824,6 +7001,13 @@ export default function App() {
       Array.from(request.invoker.querySelectorAll<HTMLButtonElement>('button'))
         .find((button) => /dismiss/i.test(button.textContent ?? ''))
         ?.click();
+    } else if (commandId === 'context-edit-template' && entry) {
+      await editTemplateEntry(entry);
+    } else if (commandId === 'context-open' && entry && selectedTab === 'templates') {
+      // In the Templates view, opening a template means creating a
+      // note from it (Enter does the same); "Edit template" is the
+      // menu item that opens the template itself.
+      createNoteFromTemplateEntry(entry);
     } else if (commandId === 'context-open' && entry) {
       await openEntry(entry);
     } else if (commandId === 'context-open-external') {
@@ -7616,6 +7800,7 @@ export default function App() {
       reminders: 'Reminders',
       calendar: 'Calendar',
       favorites: 'Favorites',
+      templates: 'Templates',
     };
     if (labels[screen]) announceStatus(labels[screen]);
   };
@@ -7851,6 +8036,11 @@ export default function App() {
       openCreateReminder();
     } else if (selectedTab === 'calendar') {
       setCalendarCreateRequest((request) => request + 1);
+    } else if (selectedTab === 'templates') {
+      // Ctrl+N in the Templates view creates a note from a template,
+      // starting at the library root like activating a template there.
+      setTemplateInitialNotebookPath('');
+      openNewNoteFromTemplate();
     } else {
       void createNote();
     }
@@ -8982,9 +9172,26 @@ export default function App() {
       openViewWithHeadingFocus('favorites', 'Favorites');
       return;
     }
+    if (commandId === 'show-templates') {
+      if (activeDialog === 'palette') setActiveDialog(null);
+      if (!vault || securityLocked || switchingRef.current) {
+        setStatusMessage('Open and unlock a library before using Templates.');
+        return;
+      }
+      openViewWithHeadingFocus('templates', 'Templates');
+      return;
+    }
     if (commandId === 'add-to-favorites') {
       if (activeDialog === 'palette') setActiveDialog(null);
       void addFavoriteForSelection();
+      return;
+    }
+    if (commandId === 'manage-favorites') {
+      if (!vault || securityLocked || switchingRef.current) {
+        announceStatus('Open and unlock a library before using Favorites.');
+        return;
+      }
+      setActiveDialog('manage-favorites');
       return;
     }
     if (commandId === 'save-as-template') {
@@ -9004,39 +9211,8 @@ export default function App() {
         setStatusMessage('Select a notebook before creating a note from a template.');
         return;
       }
-      if (!vault) {
-        setStatusMessage('Open a library before using a template.');
-        return;
-      }
-      const root = vault.path;
-      void Promise.all(
-        allEntries
-          .filter(
-            (entry) =>
-              entry.kind === 'note' &&
-              // A template is a template because it is a file in the
-              // Templates folder. Do not require a provenance record
-              // here: a cloud-sync replacement gives the file a new
-              // identity and drops its origin record, which used to
-              // hide the template from this picker while it still
-              // showed in the Templates notebook (same bug class #259
-              // fixed for the Create Task list).
-              !assetRegistry.resolve(entry.path) &&
-              entry.path.startsWith('Templates/'),
-          )
-          .map(async (entry) => ({
-            id: `user:${entry.path}`,
-            name: entry.name.replace(/\.(?:md|html|htm|txt)$/i, ''),
-            content: await window.a11yNotebook!.vault.readNote(entry.path),
-            format: /\.html?$/i.test(entry.path) ? ('html' as const) : ('markdown' as const),
-          })),
-      )
-        .then((templates) => {
-          if (switchingRef.current || vaultPathRef.current !== root) return;
-          setUserTemplates(templates);
-          setActiveDialog('template');
-        })
-        .catch(() => setStatusMessage('Could not load templates.'));
+      setTemplateInitialNotebookPath(undefined);
+      openNewNoteFromTemplate();
       return;
     }
     if (commandId === 'annotate-selection') {
@@ -9523,6 +9699,7 @@ export default function App() {
           'show-calendar',
           'show-reminders',
           'show-favorites',
+          'show-templates',
         ].includes(command.id)
       )
         return;
@@ -9848,7 +10025,9 @@ export default function App() {
             command.id !== 'edit-link' || !contextEntry || !isAliusPath(contextEntry.path),
         )
         .map((command) =>
-          command.id === 'annotate-pdf-selection'
+          command.id === 'context-open' && selectedTab === 'templates'
+            ? { ...command, label: 'New note from template' }
+            : command.id === 'annotate-pdf-selection'
             ? { ...command, label: 'Add note' }
             : command.id === 'context-pin-tab' && contextMenu.tabId && pinnedTabs.has(contextMenu.tabId)
               ? { ...command, label: 'Unpin tab' }
@@ -9886,6 +10065,13 @@ export default function App() {
   // and any Alius gets "Open With…" for its original. They are injected
   // here, right after "Open selected item", so plain links never see them.
   const contextCommands = (() => {
+    if (selectedTab === 'templates' && contextEntry && templateEntries.some((entry) => entry.path === contextEntry.path)) {
+      const editTemplate = getCommandById('context-edit-template');
+      if (!editTemplate) return baseContextCommands;
+      const openIndex = baseContextCommands.findIndex((command) => command.id === 'context-open');
+      const at = openIndex >= 0 ? openIndex + 1 : 0;
+      return [...baseContextCommands.slice(0, at), editTemplate, ...baseContextCommands.slice(at)];
+    }
     if (!contextEntry || !isAliusPath(contextEntry.path)) return baseContextCommands;
     const extra: NonNullable<ReturnType<typeof getCommandById>>[] = [];
     if (contextEntry.aliusBroken) {
@@ -10322,6 +10508,7 @@ export default function App() {
           document open. */}
           {notesGridInNavPane ? (
             <NotesFilesScreen
+              showRootAssets={false}
               showCommandButtons={showCommandButtons}
               title={viewTitles['notes-files']}
               entries={displayEntries}
@@ -10341,6 +10528,7 @@ export default function App() {
               onCopy={(entry) => copyLibraryEntry(entry)}
               onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
               onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+              itemNameSuffix={favoriteNameSuffix}
             />
           ) : null}
           {tags.length ? (
@@ -10432,11 +10620,20 @@ export default function App() {
                     title={viewTitles.assets}
                     headingRef={assetsHeadingRef}
                     paths={allEntries
-                      .filter((entry) => entry.kind !== 'notebook' && isManagedEntry(entry))
+                      // Managed cognitive tools only: an unknown file
+                      // that merely ends in an asset extension is not
+                      // offered for direct editing until imported. A
+                      // '.csv' file never resolves as a cognitive tool.
+                      .filter(
+                        (entry) =>
+                          entry.kind !== 'notebook' && isManagedEntry(entry) && assetRegistry.resolve(entry.path),
+                      )
                       .map((entry) => entry.path)}
                     initialPath={assetInitialPath}
                     selectionVersion={assetSelectionVersion}
                     creationRequestVersion={assetCreationVersion}
+                    saveLocations={assetSaveLocations}
+                    defaultSaveLocation={selectedNotebookPath ?? ''}
                     refresh={refreshVault}
                     announce={setStatusMessage}
                     onDirty={setAssetDirty}
@@ -10460,6 +10657,7 @@ export default function App() {
                 vault={vault}
                 entries={displayEntries}
                 favoriteCount={favorites.length}
+                templateCount={templateEntries.length}
                 onNavigate={navigateScreen}
                 headingRef={contentsHeadingRef}
               />
@@ -10502,6 +10700,7 @@ export default function App() {
                 onCopy={(entry) => copyLibraryEntry(entry)}
                 onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+                itemNameSuffix={favoriteNameSuffix}
               />
             ) : selectedTab === 'notes-files' ? (
               <NotesFilesScreen
@@ -10509,6 +10708,14 @@ export default function App() {
                 title={viewTitles['notes-files']}
                 entries={displayEntries}
                 hasLibrary={!!vault}
+                rootAssetMoveOffer={
+                  notebooks.length && !settings.rootAssetMoveOfferDismissed
+                    ? {
+                        onMove: () => setRootAssetsMoveOpen(true),
+                        onDismiss: dismissRootAssetMoveOffer,
+                      }
+                    : undefined
+                }
                 onNewNote={() => handleCommand('new-note')}
                 onNewFromTemplate={() => handleCommand('new-from-template')}
                 notebookPath={selectedNotebookPath}
@@ -10524,6 +10731,7 @@ export default function App() {
                 onCopy={(entry) => copyLibraryEntry(entry)}
                 onPaste={entryClipboard ? (entry) => pasteLibraryEntry(entry?.path) : undefined}
                 onContextMenu={(_, invoker, pointer) => openContextMenu(invoker, pointer)}
+                itemNameSuffix={favoriteNameSuffix}
               />
             ) : selectedTab === 'favorites' ? (
               <FavoritesScreen
@@ -10536,6 +10744,15 @@ export default function App() {
                   if (message) announceStatus(message);
                 }}
                 onManage={() => setActiveDialog('manage-favorites')}
+              />
+            ) : selectedTab === 'templates' ? (
+              <TemplatesScreen
+                title={viewTitles.templates}
+                templates={templateEntries}
+                hasLibrary={!!vault}
+                headingRef={templatesHeadingRef}
+                onCreate={createNoteFromTemplateEntry}
+                onNewFromTemplate={() => handleCommand('new-from-template')}
               />
             ) : selectedTab === 'calendar' ? (
               vault && !switchingVault ? (
@@ -11554,7 +11771,8 @@ export default function App() {
       ) : null}
       {activeDialog === 'template' ? (
         <NewFromTemplateDialog
-          initialNotebookPath={selectedNotebookPath}
+          initialNotebookPath={templateInitialNotebookPath ?? selectedNotebookPath}
+          initialTemplateId={initialTemplateId}
           notebooks={[
             ...(selectedNotebookPath ? [{ path: selectedNotebookPath, name: selectedNotebookPath }] : []),
             { path: '', name: 'Library root' },
@@ -11583,19 +11801,42 @@ export default function App() {
           }}
         />
       ) : null}
+      {rootAssetsMoveOpen ? (
+        <RootAssetsMoveDialog
+          count={rootCognitiveAssets.length}
+          destinations={assetSaveLocations.filter((location) => location.path)}
+          defaultDestination={selectedNotebookPath ?? ''}
+          onMove={moveRootCognitiveAssets}
+          onClose={() => {
+            setRootAssetsMoveOpen(false);
+            // After a move, the offer (and maybe the whole root grid)
+            // is gone, so the dialog cannot restore focus to its
+            // opener: land on the root heading when tools remain,
+            // otherwise the Notes and Files heading. Cancelling keeps
+            // the dialog's own focus restoration to the offer button.
+            if (rootMoveCompletedRef.current) {
+              rootMoveCompletedRef.current = false;
+              requestAnimationFrame(() => {
+                (document.getElementById('root-assets-heading') ??
+                  document.getElementById('notes-files-heading'))?.focus();
+              });
+            }
+          }}
+        />
+      ) : null}
       {activeDialog === 'manage-favorites' ? (
+        // The browse dialog lists what the library views show: hidden
+        // originals stay hidden there too, unless "Show original
+        // files" is on.
         <ManageFavoritesDialog
           favorites={favorites}
-          selectedEntry={
-            treeSelection ? findEntry(vault?.entries ?? [], treeSelection) ?? null : null
-          }
-          selectedAsset={currentAssetRef.current}
+          entries={flattenEntries(displayEntries)}
           onClose={closeDialog}
           onApply={async (staged) => {
             const next = await window.a11yNotebook!.vault.saveFavorites(staged);
             favoritesGenerationRef.current += 1;
             setFavorites(next);
-            setStatusMessage('Favorites saved.');
+            announceStatus('Favorites saved.');
           }}
           onOpen={async (favorite) => {
             const message = await openFavorite(favorite);

@@ -101,6 +101,7 @@ import {
 } from './import';
 import { isExternalDocumentPath } from './external-documents';
 import { importAsOptions, type ImportAsType } from '../../src/shared/import-types';
+import { isRootCognitiveAssetPath, libraryItemDisplayName } from '../../src/shared/assets';
 import { openWithWindows } from './open-with';
 import { createLocalLibrary } from './create-library';
 import { copyLibrary, resolveBackupDestination } from './library-backup';
@@ -1527,7 +1528,15 @@ async function reencryptLegacyContent(): Promise<boolean> {
 }
 
 
-async function relocate(relative: string, destination: string, assertCurrent: () => void = () => undefined) {
+async function relocate(
+  relative: string,
+  destination: string,
+  assertCurrent: () => void = () => undefined,
+  // The root-assets move dialog already confirmed the move and the
+  // destination in the app, so it must not ask again per file with a
+  // native dialog. Link repair below still runs either way.
+  confirmedInApp = false,
+) {
   if (relative === destination || relative.includes('\\') || destination.includes('\\'))
     throw new Error('Choose a different, library-relative destination using forward slashes.');
   const vault = requireService();
@@ -1555,18 +1564,20 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
   }
   await collect((await vault.getVault()).entries);
   const repairs = planLinkRepair(notes, relative, destination, attachmentPaths);
-  const answer = await dialog.showMessageBox({
-    type: 'question',
-    title: 'Move item and repair links',
-    message: `Move “${relative}” to “${destination}”?`,
-    detail: repairs.length
-      ? `Links will be rewritten in:\n${repairs.map((item) => item.path).join('\n')}`
-      : 'No local links need rewriting.',
-    buttons: ['Move and repair links', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  });
+  const answer = confirmedInApp
+    ? { response: 0 }
+    : await dialog.showMessageBox({
+        type: 'question',
+        title: 'Move item and repair links',
+        message: `Move “${relative}” to “${destination}”?`,
+        detail: repairs.length
+          ? `Links will be rewritten in:\n${repairs.map((item) => item.path).join('\n')}`
+          : 'No local links need rewriting.',
+        buttons: ['Move and repair links', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
   if (answer.response !== 0) return vault.getVault();
   assertCurrent();
   assetDraftGeneration += 1;
@@ -3102,7 +3113,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const sourceBase = path.basename(source);
       const destinationName =
-        sourceBase.slice(0, sourceBase.length - path.extname(sourceBase).length) + converted.extension;
+        libraryItemDisplayName(sourceBase) + converted.extension;
       return {
         source,
         sourceInLibrary: false,
@@ -3154,7 +3165,10 @@ export function setupVaultIpc(
         // extension always wins, so an RTF paste still becomes an HTML
         // note and a Word .doc still becomes a text note when "note"
         // is chosen, whatever was typed.
-        const typedStem = fileName.trim().replace(/\.[^.]*$/, '');
+        const typedName = fileName.trim();
+        const typedStem = typedName.toLowerCase().endsWith(converted.extension)
+          ? typedName.slice(0, typedName.length - converted.extension.length)
+          : libraryItemDisplayName(typedName);
         const destination = `${typedStem || 'Pasted file'}${converted.extension}`;
         if (choice === 'alius') {
           return vault.createAlius(
@@ -3480,6 +3494,37 @@ export function setupVaultIpc(
     assetDraftGeneration += 1;
     return serializeVaultOperation(() => relocate(relative, destination, access.assertCurrent));
   });
+  ipcMain.handle(
+    IPC_CHANNELS.vaultMoveRootCognitiveAssets,
+    async (event, paths: unknown, destination: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (
+        !Array.isArray(paths) ||
+        !paths.length ||
+        paths.some((candidate) => typeof candidate !== 'string' || !isRootCognitiveAssetPath(candidate)) ||
+        typeof destination !== 'string' ||
+        !destination ||
+        destination.includes('\\')
+      )
+        throw new Error('Invalid root cognitive tools move request.');
+      const access = captureVaultAccess(event, isTrustedSender);
+      assetDraftGeneration += 1;
+      return serializeVaultOperation(async () => {
+        const moved: string[] = [];
+        const failed: string[] = [];
+        let vault = await requireService().getVault();
+        for (const relative of paths as string[]) {
+          try {
+            vault = await relocate(relative, `${destination}/${relative}`, access.assertCurrent, true);
+            moved.push(relative);
+          } catch {
+            failed.push(relative);
+          }
+        }
+        return { vault, moved, failed };
+      });
+    },
+  );
   ipcMain.handle(IPC_CHANNELS.vaultSetProtection, async (event, relativePath: unknown, value: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relativePath !== 'string' || typeof value !== 'boolean')
@@ -4516,7 +4561,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const sourceBase = path.basename(source);
       const destinationName =
-        sourceBase.slice(0, sourceBase.length - path.extname(sourceBase).length) + converted.extension;
+        libraryItemDisplayName(sourceBase) + converted.extension;
       // Nothing is written yet: the renderer asks copy or Alius first
       // (always ask, no remembered default), then finishes the import
       // with vault:import-complete.
@@ -4569,7 +4614,7 @@ export function setupVaultIpc(
         // the chosen type's extension wins instead, so only the stem
         // has to match — a different stem means the file changed.
         const expectedName =
-          absoluteBase.slice(0, absoluteBase.length - path.extname(absoluteBase).length) + converted.extension;
+          libraryItemDisplayName(absoluteBase) + converted.extension;
         const expectedStem = expectedName.replace(/\.[^.]*$/, '');
         if (expectedStem !== destinationName.replace(/\.[^.]*$/, ''))
           throw new Error('The selected file changed. Select it again.');
@@ -4616,7 +4661,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const fileName = path.posix.basename(relativePath);
       const destinationName =
-        fileName.slice(0, fileName.length - path.posix.extname(fileName).length) + converted.extension;
+        libraryItemDisplayName(fileName) + converted.extension;
       const notebookPath = path.posix.dirname(relativePath) === '.' ? '' : path.posix.dirname(relativePath);
       return {
         source: relativePath,
@@ -4653,8 +4698,10 @@ export function setupVaultIpc(
       access.assertCurrent();
       if (consent.response !== 1) return null;
       const converted = convertImportedBytes(source, bytes);
-      const destination =
-        relativePath.slice(0, relativePath.length - path.posix.extname(relativePath).length) + converted.extension;
+      const destination = path.posix.join(
+        path.posix.dirname(relativePath),
+        libraryItemDisplayName(relativePath) + converted.extension,
+      );
       return copyImportedDocument(access.vault, destination, converted.bytes, true, access.assertCurrent);
     });
   };

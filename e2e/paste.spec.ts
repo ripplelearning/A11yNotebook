@@ -243,6 +243,8 @@ test('paste a whole file as a copy, through the copy-or-Alius prompt', async () 
     // it instead of asking: no Import as group appears.
     await expect(dialog.getByRole('group', { name: 'Import as' })).toHaveCount(0);
     await expect(dialog.getByText('It will import as a note you can read and edit.')).toBeVisible();
+    // Single-type file: opening focus stays in the File name textbox.
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Report.txt into Seeded.');
@@ -330,6 +332,10 @@ test('paste an Explorer-copied .docx file from grid focus', async () => {
     // note holding the extracted text.
     await expect(dialog.getByRole('radio', { name: /^File$/ })).toBeChecked();
     await expect(dialog.getByRole('radio', { name: /^Note$/ })).toBeVisible();
+    // 1.9.37 retest: with an Import As choice, the dialog opens with
+    // focus on the checked Import As option, not the File name textbox.
+    await expect(dialog.getByRole('radio', { name: /^File$/ })).toBeFocused();
+    await expect(dialog.getByRole('textbox', { name: 'File name' })).not.toBeFocused();
     await dialog.getByRole('button', { name: 'Import' }).click();
     await expect(page.getByRole('gridcell', { name: 'Typing Speeds.docx' })).toBeVisible({ timeout: 30000 });
     await expect(statusLine(page)).toContainText('Pasted Typing Speeds.docx into Seeded.');

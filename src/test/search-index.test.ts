@@ -250,7 +250,7 @@ describe('persistent vault search', () => {
     const first = await open(root);
     await first.dispose();
     const cache = JSON.parse(await readFile(path.join(root, '.a11ynotebook', 'search-index.json'), 'utf8'));
-    expect(cache.version).toBe(5);
+    expect(cache.version).toBe(7);
     expect(cache.root).toBe(root);
     await writeFile(path.join(root, 'old.md'), '# Fresh text');
     await rm(path.join(root, 'gone.md'));

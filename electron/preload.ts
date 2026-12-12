@@ -3,7 +3,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { NotebookBridge } from '../src/shared/bridge';
 import type { IPC_CHANNELS as SharedChannels, MenuCommand, NativeMenuState } from '../src/shared/ipc';
-import type { NvdaHookChordKind, NvdaHookStatus } from '../src/shared/nvda-hook';
 import type { UpdaterStatus } from '../src/shared/updater';
 import type { VaultChangedEvent } from '../src/shared/search';
 import type { VaultReminderEvent } from '../src/shared/reminders';
@@ -116,6 +115,7 @@ const CHANNELS: typeof SharedChannels = {
   vaultGetReadingPosition: 'vault:get-reading-position',
   vaultSetReadingPosition: 'vault:set-reading-position',
   vaultMove: 'vault:move',
+  vaultMoveRootCognitiveAssets: 'vault:move-root-cognitive-assets',
   vaultSetProtection: 'vault:set-protection',
   vaultGetItemStats: 'vault:get-item-stats',
   vaultCopyEntry: 'vault:copy-entry',
@@ -208,8 +208,6 @@ const CHANNELS: typeof SharedChannels = {
   vaultCaptureWeb: 'vault:capture-web',
   vaultExportNote: 'vault:export-note',
   vaultSecurityLocked: 'vault:security-locked',
-  nvdaHookChord: 'nvda-hook:chord',
-  nvdaHookStatus: 'nvda-hook:status',
 };
 
 function subscribe<T>(
@@ -219,8 +217,7 @@ function subscribe<T>(
     | typeof CHANNELS.pdfReadingPreferencesChanged
     | typeof CHANNELS.vaultChanged
     | typeof CHANNELS.vaultReminderEvent
-    | typeof CHANNELS.vaultSecurityLocked
-    | typeof CHANNELS.nvdaHookChord,
+    | typeof CHANNELS.vaultSecurityLocked,
   callback: (value: T) => void,
 ) {
   // Never hand the raw IpcRendererEvent (which exposes the sender) to the page.
@@ -296,6 +293,8 @@ const bridge: NotebookBridge = {
     saveLink: (input) => ipcRenderer.invoke(CHANNELS.vaultSaveLink, input),
     rename: (relativePath, name) => ipcRenderer.invoke(CHANNELS.vaultRename, relativePath, name),
     move: (relativePath, destination) => ipcRenderer.invoke(CHANNELS.vaultMove, relativePath, destination),
+    moveRootCognitiveAssets: (paths, destination) =>
+      ipcRenderer.invoke(CHANNELS.vaultMoveRootCognitiveAssets, paths, destination),
     setProtection: (relativePath, value) =>
       ipcRenderer.invoke(CHANNELS.vaultSetProtection, relativePath, value),
     getItemStats: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultGetItemStats, relativePath),
@@ -496,8 +495,6 @@ const bridge: NotebookBridge = {
       ipcRenderer.invoke(CHANNELS.vaultSetReadingPosition, relativePath, position),
   },
   onMenuCommand: (callback) => subscribe<MenuCommand>(CHANNELS.menuCommand, callback),
-  onNvdaHookChord: (callback) => subscribe<NvdaHookChordKind>(CHANNELS.nvdaHookChord, callback),
-  getNvdaHookStatus: (): Promise<NvdaHookStatus> => ipcRenderer.invoke(CHANNELS.nvdaHookStatus),
   setMenuState: (state: NativeMenuState) => ipcRenderer.send(CHANNELS.menuState, state),
   platform: process.platform,
 };

@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   assetTypes,
+  cognitiveAssetInfoForPath,
   createAssetRegistry,
   parseOutline,
   parseMindMap,
   parseFlashcards,
-  parseCsv,
   parseGridMarkdown,
   serializeOutline,
   serializeMindMap,
-  serializeCsv,
   serializeGridMarkdown,
   type OutlineNode,
   type GridData,
@@ -18,6 +17,12 @@ import {
 import type { VaultAsset } from '../../../shared/asset-bridge';
 import type { AssetDraft, AssetDraftRecovery } from '../../../shared/asset-drafts';
 import { OutlineEditor, MindMapEditor, GridEditor, FlashcardReview } from './index';
+
+/** One place a new cognitive tool can be saved: a notebook, a sub-section, Templates, or the library root (path ''). */
+export interface AssetSaveLocation {
+  path: string;
+  label: string;
+}
 
 interface Props {
   title?: string;
@@ -37,6 +42,10 @@ interface Props {
   onBusy: (busy: boolean) => void;
   selectionVersion?: number;
   creationRequestVersion?: number;
+  /** Save locations offered for a new asset, library root first. */
+  saveLocations?: AssetSaveLocation[];
+  /** The current notebook's path, preselected as the save location. */
+  defaultSaveLocation?: string;
   /** Reports the asset currently open in the workspace, so the app can favorite it (with its type). */
   onCurrentAsset?: (asset: { path: string; type: string } | null) => void;
 }
@@ -48,7 +57,6 @@ function structuredParseError(type: VaultAsset['type'], content: string): string
   try {
     if (type === 'outline') parseOutline(content);
     else if (type === 'mindmap') parseMindMap(content);
-    else if (type === 'grid') parseCsv(content);
     else if (type === 'markdown-grid') parseGridMarkdown(content);
     return null;
   } catch (failure) {
@@ -59,7 +67,7 @@ const STARTERS: Record<string, { extension: string; source: string }> = {
   outline: { extension: '.outline.md', source: '- First item\n' },
   mindmap: { extension: '.mindmap.json', source: '{"id":"root","text":"Main idea","children":[]}\n' },
   flashcards: { extension: '.cards.md', source: 'Question :: Answer\n' },
-  grid: { extension: '.csv', source: 'Column 1,Column 2\n,\n' },
+  // A new Grid is a Markdown grid file; '.csv' stays a spreadsheet.
   'markdown-grid': { extension: '.grid.md', source: '| Column 1 | Column 2 |\n| --- | --- |\n| | |\n' },
 };
 
@@ -74,6 +82,8 @@ export default function AssetsWorkspace({
   onBusy,
   selectionVersion,
   creationRequestVersion = 0,
+  saveLocations = [{ path: '', label: 'Library root' }],
+  defaultSaveLocation = '',
   onCurrentAsset,
 }: Props) {
   const [path, setPath] = useState(initialPath ?? '');
@@ -84,6 +94,7 @@ export default function AssetsWorkspace({
   const [schedules, setSchedules] = useState<Record<string, CardSchedule>>({});
   const [newType, setNewType] = useState('outline');
   const [name, setName] = useState('');
+  const [saveLocation, setSaveLocation] = useState(defaultSaveLocation);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -101,9 +112,34 @@ export default function AssetsWorkspace({
   const discoveredDraft = useRef('');
   const returnToEditor = useRef(false);
   const newTypeRef = useRef<HTMLSelectElement>(null);
+  const assetFileRef = useRef<HTMLSelectElement>(null);
+  const pendingAssetFileFocus = useRef('');
+  // After creating an asset, focus lands on the Asset file select
+  // naming the new file — but only once that file has loaded, since
+  // the select is disabled while busy and focusing it earlier would
+  // drop focus to the body when loading disables it again.
   useEffect(() => {
-    if (creationRequestVersion) newTypeRef.current?.focus();
-  }, [creationRequestVersion]);
+    if (!busy && pendingAssetFileFocus.current && asset?.path === pendingAssetFileFocus.current) {
+      pendingAssetFileFocus.current = '';
+      assetFileRef.current?.focus();
+    }
+  }, [asset, busy]);
+  // The save location follows the current notebook until the user
+  // picks a different one; a fresh creation request (Ctrl+N here)
+  // preselects the current notebook again.
+  const lastDefaultSaveLocation = useRef(defaultSaveLocation);
+  useEffect(() => {
+    if (saveLocation === lastDefaultSaveLocation.current) setSaveLocation(defaultSaveLocation);
+    lastDefaultSaveLocation.current = defaultSaveLocation;
+  }, [defaultSaveLocation, saveLocation]);
+  const seenCreationRequest = useRef(0);
+  useEffect(() => {
+    if (creationRequestVersion && creationRequestVersion !== seenCreationRequest.current) {
+      seenCreationRequest.current = creationRequestVersion;
+      setSaveLocation(defaultSaveLocation);
+      newTypeRef.current?.focus();
+    }
+  }, [creationRequestVersion, defaultSaveLocation]);
   useEffect(() => {
     if (busy) return;
     if (recovery?.draft) {
@@ -126,8 +162,7 @@ export default function AssetsWorkspace({
   const loadContent = useCallback((value: VaultAsset) => {
     if (value.type === 'outline') setOutline(parseOutline(value.content));
     if (value.type === 'mindmap') setMindmap(parseMindMap(value.content));
-    if (value.type === 'grid' || value.type === 'markdown-grid')
-      setGrid(value.type === 'grid' ? parseCsv(value.content) : parseGridMarkdown(value.content));
+    if (value.type === 'markdown-grid') setGrid(parseGridMarkdown(value.content));
     if (value.type === 'flashcards') setDeckSource(value.content);
   }, []);
 
@@ -214,11 +249,9 @@ export default function AssetsWorkspace({
       ? serializeOutline(outline)
       : asset?.type === 'mindmap'
         ? serializeMindMap(mindmap)
-        : asset?.type === 'grid'
-          ? serializeCsv(grid)
-          : asset?.type === 'markdown-grid'
-            ? serializeGridMarkdown(grid)
-            : deckSource;
+        : asset?.type === 'markdown-grid'
+          ? serializeGridMarkdown(grid)
+          : deckSource;
   useEffect(() => {
     if (!asset || !dirty || busy || !recovery?.enabled || recovery.draft) return;
     const generation = session.current;
@@ -320,7 +353,8 @@ export default function AssetsWorkspace({
         if (session.current !== saveGeneration) return;
         if (nextRecovery) setRecovery(nextRecovery);
         setCheckpointStatus('');
-        announce('Cognitive asset saved.');
+        const info = cognitiveAssetInfoForPath(asset.path);
+        announce(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
       })
       .catch(async (failure: Error) => {
         if (session.current !== saveGeneration) return;
@@ -424,7 +458,12 @@ export default function AssetsWorkspace({
       ) : null}
       <label>
         Asset file
-        <select disabled={busy || dirty} value={path} onChange={(event) => setPath(event.target.value)}>
+        <select
+          ref={assetFileRef}
+          disabled={busy || dirty}
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
+        >
           <option value="">Choose an asset</option>
           {paths
             .filter((relative) => registry.resolve(relative))
@@ -438,18 +477,30 @@ export default function AssetsWorkspace({
           event.preventDefault();
           if (busy || dirty) return;
           if (!name.trim() || /[\\/:*?"<>|]/.test(name) || name === '.' || name === '..') {
-            setError('Enter a valid filename. Assets are created at the library root.');
+            setError('Enter a valid filename without separators or reserved characters.');
             return;
           }
           const starter = STARTERS[newType];
-          const relative = `${name.trim()}${starter.extension}`;
+          const location = saveLocations.some((candidate) => candidate.path === saveLocation) ? saveLocation : '';
+          const relative = location
+            ? `${location}/${name.trim()}${starter.extension}`
+            : `${name.trim()}${starter.extension}`;
+          const typeLabel = assetTypes.find((type) => type.id === newType)?.label ?? 'Cognitive asset';
+          const createdName = name.trim();
           setBusy(true);
           void window
             .a11yNotebook!.vault.createAsset(relative, starter.source)
             .then(async () => {
               await refresh();
               setPath(relative);
-              announce('Cognitive asset created.');
+              setName('');
+              setError('');
+              announce(
+                location
+                  ? `Created ${typeLabel} "${createdName}" in ${location}.`
+                  : `Created ${typeLabel} "${createdName}" at the library root.`,
+              );
+              pendingAssetFileFocus.current = relative;
             })
             .catch((failure: Error) => setError(failure.message))
             .finally(() => setBusy(false));
@@ -479,6 +530,20 @@ export default function AssetsWorkspace({
             onChange={(event) => setName(event.target.value)}
           />
         </label>
+        <label>
+          Save in
+          <select
+            disabled={busy || dirty}
+            value={saveLocations.some((candidate) => candidate.path === saveLocation) ? saveLocation : ''}
+            onChange={(event) => setSaveLocation(event.target.value)}
+          >
+            {saveLocations.map((location) => (
+              <option key={location.path} value={location.path}>
+                {location.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="submit" disabled={busy || dirty}>
           Create asset
         </button>
@@ -503,9 +568,8 @@ export default function AssetsWorkspace({
           <section role="region" aria-labelledby="asset-source-recovery-heading">
             <h3 id="asset-source-recovery-heading">Source recovery mode</h3>
             <p>
-              This structured content could not be parsed, so the structured editor cannot open it. Edit the source
-              text directly; checkpoints keep protecting your edits, and nothing is written to the file until you
-              save.
+              This structured content could not be parsed, so the structured editor cannot open it. Edit the source text
+              directly; checkpoints keep protecting your edits, and nothing is written to the file until you save.
             </p>
             <label>
               Asset source
@@ -577,25 +641,18 @@ export default function AssetsWorkspace({
             }}
           />
         ) : null}
-        {!sourceRecovery && asset && ['grid', 'markdown-grid'].includes(asset.type) ? (
+        {!sourceRecovery && asset?.type === 'markdown-grid' ? (
           <GridEditor
             value={grid}
-            format={asset.type === 'grid' ? 'csv' : 'markdown'}
+            path={asset.path}
+            announce={announce}
+            format="markdown"
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {
               setGrid(value);
               setDirty(true);
             }}
-            onSave={(source, format) => {
-              if (
-                (asset.type === 'grid' && format !== 'csv') ||
-                (asset.type === 'markdown-grid' && format !== 'markdown')
-              ) {
-                setError('Choose the format matching this file. Create a separate asset to convert formats.');
-                return;
-              }
-              save(source);
-            }}
+            onSave={(source) => save(source)}
           />
         ) : null}
         {asset?.type === 'flashcards' && reviewReady && !dirty && !recovery?.draft ? (

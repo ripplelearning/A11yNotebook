@@ -92,6 +92,14 @@ export interface NotebookSettings {
    * deletes stays deleted instead of being re-seeded on the next open.
    */
   templatesSeeded?: boolean;
+  /**
+   * The offer to move cognitive tools from the library root into a
+   * notebook was declined for this library. Per-library, like
+   * templatesSeeded: declining in one library never hides the offer in
+   * another, and the root tools stay visible in Notes and Files either
+   * way. Not a user setting.
+   */
+  rootAssetMoveOfferDismissed?: boolean;
 }
 
 export const DEFAULT_SETTINGS: NotebookSettings = {
@@ -354,7 +362,13 @@ function resolveShortcutConflicts(
  * never backed up" while keeping the user's own preferences.
  */
 export function stripLibraryScopedSettings(settings: NotebookSettings): NotebookSettings {
-  return { ...settings, templatesSeeded: undefined, lastNotebookPath: undefined, lastAutoBackupAt: '' };
+  return {
+    ...settings,
+    templatesSeeded: undefined,
+    lastNotebookPath: undefined,
+    lastAutoBackupAt: '',
+    rootAssetMoveOfferDismissed: undefined,
+  };
 }
 
 export function validateSettings(
@@ -385,8 +399,7 @@ export function validateSettings(
   const focusRing = settings.focusRing === undefined ? 'standard' : settings.focusRing;
   const reducedMotion = settings.reducedMotion === undefined ? false : settings.reducedMotion;
   const autoBackupEnabled = settings.autoBackupEnabled === undefined ? false : settings.autoBackupEnabled;
-  const autoBackupIntervalDays =
-    settings.autoBackupIntervalDays === undefined ? 7 : settings.autoBackupIntervalDays;
+  const autoBackupIntervalDays = settings.autoBackupIntervalDays === undefined ? 7 : settings.autoBackupIntervalDays;
   const autoBackupKeepCount = settings.autoBackupKeepCount === undefined ? 5 : settings.autoBackupKeepCount;
   const autoBackupFolder = settings.autoBackupFolder === undefined ? '' : settings.autoBackupFolder;
   const lastAutoBackupAt = settings.lastAutoBackupAt === undefined ? '' : settings.lastAutoBackupAt;
@@ -394,22 +407,19 @@ export function validateSettings(
   const immersiveFocusMode = settings.immersiveFocusMode === undefined ? false : settings.immersiveFocusMode;
   const autoFocusGridsOnViewSwitch =
     settings.autoFocusGridsOnViewSwitch === undefined ? false : settings.autoFocusGridsOnViewSwitch;
-  const autoCapitalization =
-    settings.autoCapitalization === undefined ? true : settings.autoCapitalization;
+  const autoCapitalization = settings.autoCapitalization === undefined ? true : settings.autoCapitalization;
   const autoSpellCheckWhileTyping =
     settings.autoSpellCheckWhileTyping === undefined ? true : settings.autoSpellCheckWhileTyping;
-  const transcriptionModel =
-    settings.transcriptionModel === undefined ? undefined : settings.transcriptionModel;
+  const transcriptionModel = settings.transcriptionModel === undefined ? undefined : settings.transcriptionModel;
   const transcriptionModelsDownloaded =
-    settings.transcriptionModelsDownloaded === undefined
-      ? undefined
-      : settings.transcriptionModelsDownloaded;
-  const microphoneDeviceId =
-    settings.microphoneDeviceId === undefined ? undefined : settings.microphoneDeviceId;
+    settings.transcriptionModelsDownloaded === undefined ? undefined : settings.transcriptionModelsDownloaded;
+  const microphoneDeviceId = settings.microphoneDeviceId === undefined ? undefined : settings.microphoneDeviceId;
   const microphoneDeviceLabel =
     settings.microphoneDeviceLabel === undefined ? undefined : settings.microphoneDeviceLabel;
   const lastNotebookPath = settings.lastNotebookPath === undefined ? undefined : settings.lastNotebookPath;
   const templatesSeeded = settings.templatesSeeded === undefined ? undefined : settings.templatesSeeded;
+  const rootAssetMoveOfferDismissed =
+    settings.rootAssetMoveOfferDismissed === undefined ? undefined : settings.rootAssetMoveOfferDismissed;
   if (
     !Number.isInteger(settings.autosaveDelay) ||
     settings.autosaveDelay < 0 ||
@@ -458,13 +468,12 @@ export function validateSettings(
     (transcriptionModel !== undefined && transcriptionModel !== 'smaller' && transcriptionModel !== 'larger') ||
     (transcriptionModelsDownloaded !== undefined &&
       (!Array.isArray(transcriptionModelsDownloaded) ||
-        transcriptionModelsDownloaded.some(
-          (model) => model !== 'smaller' && model !== 'larger',
-        ))) ||
+        transcriptionModelsDownloaded.some((model) => model !== 'smaller' && model !== 'larger'))) ||
     (microphoneDeviceId !== undefined && typeof microphoneDeviceId !== 'string') ||
     (microphoneDeviceLabel !== undefined && typeof microphoneDeviceLabel !== 'string') ||
     (lastNotebookPath !== undefined && typeof lastNotebookPath !== 'string') ||
     (templatesSeeded !== undefined && typeof templatesSeeded !== 'boolean') ||
+    (rootAssetMoveOfferDismissed !== undefined && typeof rootAssetMoveOfferDismissed !== 'boolean') ||
     !settings.shortcuts ||
     typeof settings.shortcuts !== 'object' ||
     Array.isArray(settings.shortcuts)
@@ -483,7 +492,11 @@ export function validateSettings(
     shortcuts[id as CommandId] = normalizeShortcut(shortcut);
   }
   const aliasShortcuts: Partial<Record<CommandId, string>> = {};
-  if (settings.shortcutAliases && typeof settings.shortcutAliases === 'object' && !Array.isArray(settings.shortcutAliases)) {
+  if (
+    settings.shortcutAliases &&
+    typeof settings.shortcutAliases === 'object' &&
+    !Array.isArray(settings.shortcutAliases)
+  ) {
     for (const [id, shortcut] of Object.entries(settings.shortcutAliases)) {
       if (!COMMANDS.some((command) => command.id === id)) continue;
       if (typeof shortcut !== 'string') {
@@ -538,6 +551,7 @@ export function validateSettings(
     microphoneDeviceLabel,
     lastNotebookPath,
     templatesSeeded,
+    rootAssetMoveOfferDismissed,
   };
 }
 

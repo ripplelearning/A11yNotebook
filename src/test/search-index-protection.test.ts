@@ -31,7 +31,7 @@ describe('search index with encrypted cache protection', () => {
     const index = createSearchIndex(root, adapter);
     await index.initialize();
     expect((await index.search({ text: 'findable' })).map((result) => result.path)).toEqual(['Note.md']);
-    expect(stored).toMatchObject({ version: 5, root });
+    expect(stored).toMatchObject({ version: 7, root });
     await expect(access(path.join(root, '.a11ynotebook', 'search-index.json'))).rejects.toThrow();
     await index.dispose();
   });
