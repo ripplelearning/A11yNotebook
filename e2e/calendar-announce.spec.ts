@@ -141,7 +141,11 @@ test('Ctrl+1/2/3/4 land in the grid and announce the view; button lists have no 
     // Ctrl+1 Libraries: focus in the grid, view announced with context.
     await pressShortcut(page, 'Control+1');
     await expect(statusLine(page)).toHaveText('Libraries in library', { timeout: 30000 });
-    await expect(page.getByRole('gridcell', { name: 'library', exact: true })).toBeFocused();
+    // The focused cell, not a name lookup: on Windows the recent
+    // libraries can list the same library twice under path spellings
+    // that differ only in case (RUNNER~1 vs runneradmin), so a
+    // name-only locator is ambiguous even though focus landed right.
+    await expect(page.locator('[role="gridcell"]:focus')).toHaveText('library');
 
     // Ctrl+2 Notebooks.
     await pressShortcut(page, 'Control+2');
