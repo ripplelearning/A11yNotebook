@@ -40,7 +40,7 @@ export default function FavoritesScreen({
           Favorites dialog.
         </p>
       ) : (
-        <ul>
+        <ul className="plain-list" role="list">
           {ordered.map((favorite) => (
             <li key={favorite.id}>
               <button type="button" onClick={() => onOpen(favorite)}>

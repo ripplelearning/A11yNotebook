@@ -92,7 +92,7 @@ export default function TaskPriorityDialog({ task, options, onSave, onOptionsCha
       <section aria-labelledby="manage-priorities-title">
         <h2 id="manage-priorities-title">Priority options</h2>
         <p>Priority names are single words so they survive in task lines.</p>
-        <ul>
+        <ul className="plain-list" role="list">
           {currentOptions.map((option) => (
             <li key={option}>
               {editing === option ? (

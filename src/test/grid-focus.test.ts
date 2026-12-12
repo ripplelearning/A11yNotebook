@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { findGridFocusTarget } from '../renderer/grid-focus';
+import { findGridFocusTarget, findViewGridFocusTarget } from '../renderer/grid-focus';
 
-function buildPanel(cells: Array<{ text: string; tabIndex: number }>): HTMLElement {
+function buildPanel(
+  cells: Array<{ text: string; tabIndex: number; path?: string; colIndex?: number }>,
+): HTMLElement {
   const panel = document.createElement('section');
   const grid = document.createElement('div');
   grid.setAttribute('role', 'grid');
@@ -10,6 +12,8 @@ function buildPanel(cells: Array<{ text: string; tabIndex: number }>): HTMLEleme
     element.setAttribute('role', 'gridcell');
     element.tabIndex = cell.tabIndex;
     element.textContent = cell.text;
+    if (cell.path) element.dataset.path = cell.path;
+    if (cell.colIndex) element.setAttribute('aria-colindex', String(cell.colIndex));
     grid.appendChild(element);
   }
   panel.appendChild(grid);
@@ -40,5 +44,42 @@ describe('findGridFocusTarget', () => {
 
   it('returns null without a panel', () => {
     expect(findGridFocusTarget(null)).toBeNull();
+  });
+});
+
+describe('findGridFocusTarget preferred row', () => {
+  it('lands on the selected row instead of the freshly mounted active cell', () => {
+    // A just-mounted grid marks its first row active; landing there
+    // would select it on focus and change the selected notebook.
+    const panel = buildPanel([
+      { text: 'First', tabIndex: 0, path: 'First', colIndex: 1 },
+      { text: 'Selected', tabIndex: -1, path: 'Selected', colIndex: 1 },
+      { text: 'Notebook', tabIndex: -1, path: 'Selected', colIndex: 2 },
+    ]);
+    expect(findGridFocusTarget(panel, 'Selected')?.textContent).toBe('Selected');
+  });
+
+  it('falls back to the active cell when the selected row is not in the grid', () => {
+    const panel = buildPanel([
+      { text: 'First', tabIndex: 0, path: 'First', colIndex: 1 },
+      { text: 'Second', tabIndex: -1, path: 'Second', colIndex: 1 },
+    ]);
+    expect(findGridFocusTarget(panel, 'Elsewhere/Note.md')?.textContent).toBe('First');
+  });
+});
+
+describe('findViewGridFocusTarget', () => {
+  it('lands on the first task row in the Tasks table', () => {
+    const panel = document.createElement('section');
+    panel.innerHTML =
+      '<h2 id="tasks-heading" tabindex="-1">Tasks in Study</h2>' +
+      '<table><tbody><tr data-context="task-row" tabindex="-1"><th>Write plan</th></tr></tbody></table>';
+    expect(findViewGridFocusTarget(panel, 'tasks')?.textContent).toContain('Write plan');
+  });
+
+  it('falls back to the Tasks heading when no tasks are showing', () => {
+    const panel = document.createElement('section');
+    panel.innerHTML = '<h2 id="tasks-heading" tabindex="-1">Tasks in Study</h2><p>No tasks.</p>';
+    expect(findViewGridFocusTarget(panel, 'tasks')?.id).toBe('tasks-heading');
   });
 });

@@ -411,7 +411,8 @@ export default function SettingsDialog({
         </label>
         <p>
           When switching to the Libraries, Notebooks, or Notes and Files view, put keyboard focus in the grid
-          automatically, without needing to enter forms mode first.
+          automatically, without needing to enter forms mode first. The Ctrl+1, Ctrl+2, and Ctrl+3 shortcuts
+          always land in the grid; this setting covers other ways of switching views.
         </p>
         <fieldset>
           <legend>
@@ -984,7 +985,7 @@ export default function SettingsDialog({
           {securityEnabled && onSaveCredential && onDeleteCredential ? (
             <>
               <h4>Encrypted service credentials</h4>
-              <ul>
+              <ul className="plain-list" role="list">
                 {credentials.map((credential, index) => (
                   <li key={credential.id}>
                     {credential.id} — {credential.username}{' '}

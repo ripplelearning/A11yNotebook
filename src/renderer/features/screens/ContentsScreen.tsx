@@ -50,7 +50,7 @@ export default function ContentsScreen({
         {vault ? `Contents in ${vault.name}` : 'Contents'}
       </h2>
       <p>{vault ? `Current library: ${vault.name}` : 'No library is open.'}</p>
-      <ul>
+      <ul className="plain-list" role="list">
         {sections.map((section) => (
           <li key={section.id}>
             <button type="button" onClick={() => onNavigate(section.id)}>

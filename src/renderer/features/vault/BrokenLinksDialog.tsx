@@ -109,7 +109,7 @@ export function BrokenLinksDialog({
           </button>
         ) : null}
         {links.length ? (
-          <ul>
+          <ul className="plain-list" role="list">
             {links.map((link, index) => (
               <BrokenLinkRow
                 key={`${link.sourcePath}-${index}`}

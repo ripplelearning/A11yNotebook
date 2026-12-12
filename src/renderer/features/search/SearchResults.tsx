@@ -163,7 +163,7 @@ export default function SearchResults({
             <p>
               {results.length} results shown (up to 100) in {scopeLabel}.
             </p>
-            <ul aria-label="Search results">
+            <ul className="plain-list" role="list" aria-label="Search results">
               {results.map((result) => (
                 <li key={`${result.kind}:${result.targetId ?? result.path}`}>
                   <button

@@ -123,10 +123,16 @@ function newAssociatedTask() {
 describe('contextual shell document workflows', () => {
   it.each([
     ['0', 'Contents in Study', 'contents-heading'],
-    ['1', 'Study', 'search'],
-    ['2', 'Notebooks in Study', 'search'],
-    ['3', 'Notes and Files in Study', 'search'],
-    ['4', 'Tasks in Study', 'search'],
+    // Ctrl+1/2/3 land focus in the view's grid and Ctrl+4 on the
+    // Tasks heading when no tasks are showing (Dec 11, 2026: "Land
+    // in the grid, announce the view"), aligning them with the
+    // heading-focus views below. Before that decision the table
+    // expected 'search' here — focus never moved at all, and the
+    // new view was never announced.
+    ['1', 'Study', 'grid'],
+    ['2', 'Notebooks in Study', 'grid'],
+    ['3', 'Notes and Files in Study', 'grid'],
+    ['4', 'Tasks in Study', 'tasks-heading'],
     // The Calendar command moves focus into the calendar view by
     // design, onto the Calendar heading (App.tsx show-calendar): the
     // heading mounts with the view, so its name is the Calendar's,
@@ -142,7 +148,7 @@ describe('contextual shell document workflows', () => {
     ['6', 'Reminders in Study', 'reminders-heading'],
     ['7', 'Cognitive Tools in Study', 'assets-heading'],
   ])(
-    'labels the exact %s destination after render and repeated navigation without stealing focus',
+    'labels the exact %s destination after render and repeated navigation',
     async (key, heading, focusTarget) => {
       setup();
       await screen.findByRole('heading', { name: 'Study' });
@@ -162,6 +168,12 @@ describe('contextual shell document workflows', () => {
       expect(screen.getByRole('tabpanel')).toBe(panel);
       if (focusTarget === 'panel') {
         expect(panel).toHaveFocus();
+      } else if (focusTarget === 'grid') {
+        // Focus is on a cell inside the view's grid, not left on the
+        // Search button and not on the tab panel itself.
+        expect(document.activeElement?.getAttribute('role')).toBe('gridcell');
+        expect(panel.contains(document.activeElement)).toBe(true);
+        expect(search).not.toHaveFocus();
       } else if (focusTarget.endsWith('-heading')) {
         expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
       } else {

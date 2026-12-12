@@ -46,7 +46,7 @@ export default function SlideDeckView({ path, announce }: Props) {
         release.
         {deck.truncated && deck.truncationReason ? ` ${deck.truncationReason}` : null}
       </p>
-      <ul>
+      <ul className="plain-list" role="list">
         {deck.slides.map((entry, index) => (
           <li key={index}>
             <button

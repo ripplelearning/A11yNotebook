@@ -645,7 +645,7 @@ export default function DocxReader({ path }: Props) {
       {structure.headings.length ? (
         <nav aria-label="DOCX outline">
           <h4>Headings</h4>
-          <ol>
+          <ol className="plain-list" role="list">
             {structure.headings.map((heading, index) => (
               <li key={`${heading.blockIndex}-${index}`}>
                 <button type="button" onClick={() => navigate(heading.blockIndex)}>
@@ -659,7 +659,7 @@ export default function DocxReader({ path }: Props) {
       {structure.links.length ? (
         <nav aria-label="DOCX links">
           <h4>Links</h4>
-          <ul>
+          <ul className="plain-list" role="list">
             {structure.links.map((link, index) => (
               <li key={`${link.target}-${index}`}>
                 <button type="button" onClick={() => openLink(link.target)}>
@@ -699,7 +699,7 @@ export default function DocxReader({ path }: Props) {
         <h4>Annotations</h4>
         {annotationStatus ? <p role="status">{annotationStatus}</p> : null}
         {!annotations.length ? <p>No annotations for this document.</p> : null}
-        <ul>
+        <ul className="plain-list" role="list">
           {annotations.map((annotation) => {
             const status = annotationStatuses.get(annotation.id) ?? 'orphan';
             return (

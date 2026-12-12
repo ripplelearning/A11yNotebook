@@ -42,7 +42,7 @@ export default function TemplatesScreen({
           folder.
         </p>
       ) : (
-        <ul>
+        <ul className="plain-list" role="list">
           {templates.map((template) => (
             <li key={template.path}>
               <button
