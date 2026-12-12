@@ -115,6 +115,7 @@ const CHANNELS: typeof SharedChannels = {
   vaultGetReadingPosition: 'vault:get-reading-position',
   vaultSetReadingPosition: 'vault:set-reading-position',
   vaultMove: 'vault:move',
+  vaultMoveRootCognitiveAssets: 'vault:move-root-cognitive-assets',
   vaultSetProtection: 'vault:set-protection',
   vaultGetItemStats: 'vault:get-item-stats',
   vaultCopyEntry: 'vault:copy-entry',
@@ -292,6 +293,8 @@ const bridge: NotebookBridge = {
     saveLink: (input) => ipcRenderer.invoke(CHANNELS.vaultSaveLink, input),
     rename: (relativePath, name) => ipcRenderer.invoke(CHANNELS.vaultRename, relativePath, name),
     move: (relativePath, destination) => ipcRenderer.invoke(CHANNELS.vaultMove, relativePath, destination),
+    moveRootCognitiveAssets: (paths, destination) =>
+      ipcRenderer.invoke(CHANNELS.vaultMoveRootCognitiveAssets, paths, destination),
     setProtection: (relativePath, value) =>
       ipcRenderer.invoke(CHANNELS.vaultSetProtection, relativePath, value),
     getItemStats: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultGetItemStats, relativePath),

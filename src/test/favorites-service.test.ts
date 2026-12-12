@@ -162,6 +162,25 @@ describe('favorites service', () => {
     const favorites = await service.addFavorite('Deck.cards.md', undefined, undefined, 'flashcards');
     expect(favorites[0]).toMatchObject({ kind: 'note', assetType: 'flashcards' });
   });
+
+  it('derives the asset type and name from the path on every add path', async () => {
+    const service = await openService();
+    await service.createNote('Recipes/Plan.grid.md');
+    // No asset type passed, as the grid context menu and toggle do.
+    const favorites = await service.addFavorite('Recipes/Plan.grid.md');
+    expect(favorites[0]).toMatchObject({ name: 'Plan', assetType: 'markdown-grid' });
+    await service.createNote('Deck.cards.md');
+    const toggled = await service.toggleFavorite('Deck.cards.md');
+    expect(toggled.at(-1)).toMatchObject({ name: 'Deck', assetType: 'flashcards' });
+  });
+
+  it('never stores a csv favorite as a Grid', async () => {
+    const service = await openService();
+    await writeFile(path.join(temporaryDirectory, 'Budget.csv'), 'A,B\n1,2\n', 'utf8');
+    const favorites = await service.addFavorite('Budget.csv', undefined, undefined, 'grid');
+    expect(favorites[0]).toMatchObject({ name: 'Budget', kind: 'attachment' });
+    expect(favorites[0].assetType).toBeUndefined();
+  });
 });
 
 describe('favorites auto-assignment, staged adds, and backfill', () => {
@@ -224,6 +243,46 @@ describe('favorites auto-assignment, staged adds, and backfill', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ path: 'Research/Plan.md', kind: 'note', shortcut: 'Alt+1' });
     expect(await service.getFavorites()).toEqual(saved);
+  });
+
+  it('derives the asset type from the path for staged adds on save', async () => {
+    // Manage-dialog staged adds: the path settles the type, as on the
+    // direct add path — a '.grid.md' row is a Grid even when the
+    // staged record carried no type, and a '.csv' row never keeps a
+    // stale 'grid' type.
+    const service = await openService();
+    await service.createFolder('Recipes');
+    await service.createNote('Recipes/Plan.grid.md');
+    await writeFile(path.join(temporaryDirectory, 'Budget.csv'), 'A,B\n1,2\n', 'utf8');
+    const staged = [
+      {
+        id: 'staged-grid',
+        path: 'Recipes/Plan.grid.md',
+        kind: 'note' as const,
+        name: 'Plan',
+        shortcut: 'Alt+1',
+        order: 0,
+        created: '2026-12-11T00:00:00.000Z',
+      },
+      {
+        id: 'staged-csv',
+        path: 'Budget.csv',
+        kind: 'attachment' as const,
+        name: 'Budget',
+        assetType: 'grid',
+        shortcut: 'Alt+2',
+        order: 1,
+        created: '2026-12-11T00:00:00.000Z',
+      },
+    ];
+    const saved = await service.saveFavorites(staged);
+    expect(saved.find((favorite) => favorite.path === 'Recipes/Plan.grid.md')).toMatchObject({
+      assetType: 'markdown-grid',
+      shortcut: 'Alt+1',
+    });
+    const csv = saved.find((favorite) => favorite.path === 'Budget.csv');
+    expect(csv).toMatchObject({ kind: 'attachment', shortcut: 'Alt+2' });
+    expect(csv?.assetType).toBeUndefined();
   });
 
   it('backfills existing shortcut-less favorites on first access and persists it', async () => {

@@ -101,6 +101,17 @@ export interface VaultBridge {
   saveLink?(input: { path: string; title: string; url: string }): Promise<{ path: string; vault: VaultInfo }>;
   rename(path: string, name: string): Promise<VaultInfo>;
   move(path: string, destination: string): Promise<VaultInfo>;
+  /**
+   * Move library-root cognitive tools into one notebook. The in-app
+   * dialog already confirmed the move and destination, so this does
+   * not ask again per file the way move() does; link repair and
+   * metadata migration still run for each file. Absent on older
+   * bridges.
+   */
+  moveRootCognitiveAssets?(
+    paths: string[],
+    destination: string,
+  ): Promise<{ vault: VaultInfo; moved: string[]; failed: string[] }>;
   /** Protection flag for an item; absent on older bridges. */
   setProtection?(path: string, value: boolean): Promise<VaultInfo>;
   /** File details for the properties dialog; absent on older bridges. */

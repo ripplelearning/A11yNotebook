@@ -357,13 +357,17 @@ export default function GridEditor({
           </button>
           {onSave && (
             <>
-              <label>
-                Grid save format
-                <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'markdown')}>
-                  <option value="csv">CSV</option>
-                  <option value="markdown">Markdown</option>
-                </select>
-              </label>
+              {/* A fixed format (a Grid file is always Markdown) needs
+                  no chooser; offering CSV there only invites an error. */}
+              {defaultFormat === undefined ? (
+                <label>
+                  Grid save format
+                  <select value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'markdown')}>
+                    <option value="csv">CSV</option>
+                    <option value="markdown">Markdown</option>
+                  </select>
+                </label>
+              ) : null}
               <button
                 type="button"
                 onClick={() => onSave(format === 'csv' ? serializeCsv(value) : serializeGridMarkdown(value), format)}

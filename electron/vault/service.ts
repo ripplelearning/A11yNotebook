@@ -30,6 +30,7 @@ import {
   normalizeFavorite,
   validateFavoritesList,
 } from '../../src/shared/favorites';
+import { assetTypeIdForPath, libraryItemDisplayName } from '../../src/shared/assets';
 import { parseFrontMatter } from '../../src/shared/front-matter';
 import type { DocxStructure } from '../../src/shared/docx';
 import { parseDocxStructure } from './docx-parser';
@@ -2924,20 +2925,30 @@ export function createVaultService(
     const target = await resolveEntry(relativePath);
     const favorites = await getFavorites();
     if (favorites.some((favorite) => favorite.path === relativePath)) return favorites;
-    const cleanAssetType =
-      assetType === 'grid' || assetType === 'markdown-grid' || assetType === 'flashcards' || assetType === 'outline' || assetType === 'mindmap'
-        ? assetType
-        : undefined;
+    // The path settles the asset type, whichever surface asked: a
+    // '.grid.md' favorite is a Grid and a '.cards.md' favorite is
+    // Flashcards even when the caller passed no type, and a '.csv'
+    // file is a spreadsheet favorite, never a Grid, even when an older
+    // caller still passes the old 'grid' type for it.
+    const cleanAssetType = assetTypeIdForPath(relativePath);
+    void assetType;
     // Auto-assign the lowest free shortcut slot (Alt+1..Alt+9, then
     // Alt+0), reusing freed slots; no shortcut when all ten are taken.
     const shortcut = nextAvailableFavoriteShortcut(favorites);
+    const kind = await favoriteKindFor(relativePath, target);
     const next = [
       ...favorites,
       {
         id: randomUUID(),
         path: relativePath,
-        kind: await favoriteKindFor(relativePath, target),
-        name: name?.trim() ? name.trim().slice(0, 200) : path.basename(relativePath, path.extname(relativePath)),
+        kind,
+        // A notebook keeps its whole folder name (dots included); a
+        // file loses its extension, compound for cognitive tools.
+        name: name?.trim()
+          ? name.trim().slice(0, 200)
+          : kind === 'notebook'
+            ? (relativePath.split('/').at(-1) ?? relativePath)
+            : libraryItemDisplayName(relativePath),
         ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}),
         ...(shortcut ? { shortcut } : {}),
         ...(cleanAssetType ? { assetType: cleanAssetType } : {}),
@@ -3042,11 +3053,18 @@ export function createVaultService(
       } catch {
         throw new Error('A favorite target no longer exists.');
       }
-      checked.push(
-        existingPaths.has(favorite.path)
-          ? favorite
-          : { ...favorite, kind: await favoriteKindFor(favorite.path, target) },
-      );
+      if (existingPaths.has(favorite.path)) {
+        checked.push(favorite);
+      } else {
+        // The path settles the asset type for a staged add too: a
+        // '.grid.md' row is a Grid even if the staged record carried
+        // no type, and a '.csv' row never keeps a stale 'grid' type.
+        const assetType = assetTypeIdForPath(favorite.path);
+        const staged = { ...favorite, kind: await favoriteKindFor(favorite.path, target) };
+        if (assetType) staged.assetType = assetType;
+        else delete staged.assetType;
+        checked.push(staged);
+      }
     }
     // Staged removals in this same Apply may free a slot for a
     // shortcut-less favorite that never had one assigned; a
