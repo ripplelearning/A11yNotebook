@@ -676,3 +676,61 @@ describe('persistent vault search', () => {
     await expect(service.getTags()).rejects.toThrow('Open a library first.');
   });
 });
+
+describe('tags scope and extraction (1.9.38 Area C)', () => {
+  it('scopes getTags to the current notebook, its sub-sections, or the root', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Recipes', 'Desserts'), { recursive: true });
+    await mkdir(path.join(root, 'Work'), { recursive: true });
+    await writeFile(path.join(root, 'Root.md'), 'Root #roottag');
+    await writeFile(path.join(root, 'Recipes', 'Cake.md'), 'Cake #baking');
+    await writeFile(path.join(root, 'Recipes', 'Desserts', 'Pie.md'), 'Pie #baking #sweet');
+    await writeFile(path.join(root, 'Work', 'Memo.md'), 'Memo #worktag');
+    const service = await open(root);
+    // No notebook argument: the whole library (suggestions).
+    expect(await service.getTags()).toEqual(['baking', 'roottag', 'sweet', 'worktag']);
+    // A notebook: itself plus its sub-sections, nothing else — a tag
+    // on another notebook's file no longer keeps it in the list.
+    expect(await service.getTags('Recipes')).toEqual(['baking', 'sweet']);
+    expect(await service.getTags('Recipes/Desserts')).toEqual(['baking', 'sweet']);
+    expect(await service.getTags('Work')).toEqual(['worktag']);
+    // '' is the library root alone.
+    expect(await service.getTags('')).toEqual(['roottag']);
+  });
+
+  it('extracts .txt front-matter and body tags and .htm hashtags', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await writeFile(
+      path.join(root, 'Seeded', 'Plain.txt'),
+      '---\ntags: [txtfront]\n---\nBody #txtbody.\n',
+    );
+    await writeFile(path.join(root, 'Seeded', 'Page.htm'), '<p>Some #htmTag text.</p>');
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['htmtag', 'txtbody', 'txtfront']);
+    expect(await service.getFileTags('Seeded/Page.htm')).toEqual(['htmtag']);
+  });
+
+  it('hides a note body hashtag recorded removed, leaving the note text alone', async () => {
+    const root = await folder();
+    await mkdir(path.join(root, 'Seeded'), { recursive: true });
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    const note = '---\ntags: [research]\n---\nBody #bodytag.\n';
+    await writeFile(path.join(root, 'Seeded', 'Note.md'), note);
+    await writeFile(
+      path.join(root, '.a11ynotebook', 'file-metadata.json'),
+      JSON.stringify({ 'Seeded/Note.md': { tags: [], fields: {}, removedTags: ['bodytag'] } }),
+    );
+    const service = await open(root);
+    expect(await service.getTags('Seeded')).toEqual(['research']);
+    expect(await service.search({ text: '', tag: 'bodytag' })).toEqual([]);
+    expect(await readFile(path.join(root, 'Seeded', 'Note.md'), 'utf8')).toBe(note);
+  });
+
+  it('does not count a hashtag inside the front-matter block as a body tag', async () => {
+    const root = await folder();
+    await writeFile(path.join(root, 'Note.md'), '---\ntitle: About #nottag\ntags: [research]\n---\nBody.\n');
+    const service = await open(root);
+    expect(await service.getTags()).toEqual(['research']);
+  });
+});

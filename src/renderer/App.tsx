@@ -1242,13 +1242,18 @@ export default function App() {
   const [libraryTags, setLibraryTags] = useState<string[]>([]);
   const selectedNotebookPathRef = useRef(selectedNotebookPath);
   selectedNotebookPathRef.current = selectedNotebookPath;
+  const tagsRefreshSequenceRef = useRef(0);
   const refreshTags = useCallback(async () => {
     const bridge = window.a11yNotebook?.vault;
     if (!bridge) return;
+    // Notebook switches and saves can refresh in quick succession; a
+    // slower earlier answer must not overwrite the newer list.
+    const sequence = (tagsRefreshSequenceRef.current += 1);
     const [notebookTags, allTags] = await Promise.all([
       bridge.getTags(selectedNotebookPathRef.current ?? ''),
       bridge.getTags(),
     ]);
+    if (sequence !== tagsRefreshSequenceRef.current) return;
     setTags(notebookTags);
     setLibraryTags(allTags);
   }, []);
@@ -10534,7 +10539,7 @@ export default function App() {
           {tags.length ? (
             <section aria-label="Tags">
               <h3>Tags</h3>
-              <ul>
+              <ul className="plain-list" role="list">
                 {tags.map((tag) => (
                   <li key={tag}>
                     <button
@@ -11613,6 +11618,12 @@ export default function App() {
               if (!bridge?.saveFileMetadata) return;
               await bridge.saveFileMetadata(metadataTarget.path, {
                 ...metadataTarget.record,
+                // A note's tags live in its front matter; any tags
+                // left in the record beside it (from an earlier life
+                // as another file type) are invisible in the dialog,
+                // so keeping them would leave tags showing that
+                // remove-all could never clear.
+                tags: [],
                 removedTags: removedTags ?? [],
               });
             };

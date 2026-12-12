@@ -1868,14 +1868,31 @@ export function setupVaultIpc(
           if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
             throw new Error('Invalid metadata.');
           legacy = raw ?? {};
-        } else if (store === 'file-metadata') {
+        } else if (
+          store === 'file-metadata' ||
+          store === 'spreadsheet-headers' ||
+          store === 'pdf-form-values' ||
+          store === 'template-links'
+        ) {
           // The records themselves, keyed by library-relative path:
           // migrating anything else would drop every stored tag and
           // removed-tag record on the first protected read.
-          const raw = await metadataFor(vault).read(FILE_METADATA_FILENAME);
+          const filename =
+            store === 'file-metadata'
+              ? FILE_METADATA_FILENAME
+              : store === 'spreadsheet-headers'
+                ? 'spreadsheet-headers.json'
+                : store === 'pdf-form-values'
+                  ? 'pdf-form-values.json'
+                  : 'template-links.json';
+          const raw = await metadataFor(vault).read(filename);
           if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
-            throw new Error('Invalid file metadata.');
+            throw new Error('Invalid metadata.');
           legacy = raw ?? {};
+        } else if (store === 'favorites') {
+          const raw = await metadataFor(vault).read('favorites.json');
+          if (raw !== null && !Array.isArray(raw)) throw new Error('Invalid favorites metadata.');
+          legacy = raw ?? [];
         } else {
           // Links: the index is a pure rebuildable cache, so the
           // current rebuilt index is the value to protect.

@@ -160,6 +160,7 @@ export default function NoteMetadataDialog({
   const inputRefs = useRef(new Map<string, HTMLInputElement>());
   const fileTagButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const newKeyInputRef = useRef<HTMLInputElement>(null);
+  const applyButtonRef = useRef<HTMLButtonElement>(null);
 
   const focusInput = (key: string) => {
     // State updates land after this event handler returns, so focus
@@ -212,7 +213,9 @@ export default function NoteMetadataDialog({
       if (next) {
         fileTagButtonRefs.current.get(next.toLocaleLowerCase())?.focus();
       } else if (tagsRowIndex === -1) {
-        inputRefs.current.get('row:-1:add')?.focus();
+        const addField = inputRefs.current.get('row:-1:add');
+        if (addField) addField.focus();
+        else applyButtonRef.current?.focus();
       } else {
         inputRefs.current.get(`row:${tagsRowIndex}:add`)?.focus();
       }
@@ -316,8 +319,24 @@ export default function NoteMetadataDialog({
       setRows((current) => current.filter((_, i) => i !== tagsRowIndex));
     }
     // Focus the Tags group's add field, which is where adding a tag
-    // after remove-all starts.
-    focusInput('row:-1:add');
+    // after remove-all starts. A note whose front matter cannot be
+    // edited here has no add field; Apply is the next step there.
+    window.setTimeout(() => {
+      const addField = inputRefs.current.get('row:-1:add');
+      if (addField) addField.focus();
+      else applyButtonRef.current?.focus();
+    }, 0);
+  };
+
+  /**
+   * The removed tags to store on Apply. A tag that is also in the
+   * tags row at Apply time is showing on purpose — re-added by hand
+   * in the front matter, say — so it must not stay recorded removed,
+   * or the index would hide the very tag the dialog shows.
+   */
+  const removedTagsToStore = () => {
+    const showing = new Set(currentTags.map((tag) => tag.trim().toLocaleLowerCase()));
+    return removedFileTagsState.filter((tag) => !showing.has(tag));
   };
 
   const removeRow = (index: number) => {
@@ -423,6 +442,44 @@ export default function NoteMetadataDialog({
     setAnnouncement(`Added field ${key}.`);
   };
 
+  const fileTagsGroup =
+    fileTags.length || removedFileTagsShown.length ? (
+      <div role="group" aria-labelledby={`${groupLabelIdBase}-file-tags`}>
+        <span id={`${groupLabelIdBase}-file-tags`}>Tags from the file</span>
+        <p>
+          These tags come from the file itself. Removing one hides it from the Tags list; the file is not changed.
+        </p>
+        {visibleFileTags.length === 0 ? <p>No tags from the file are showing.</p> : null}
+        {visibleFileTags.map((tag) => (
+          <div key={tag}>
+            <span>#{tag}</span>{' '}
+            <button
+              type="button"
+              ref={(element) => {
+                if (element) fileTagButtonRefs.current.set(tag.toLocaleLowerCase(), element);
+                else fileTagButtonRefs.current.delete(tag.toLocaleLowerCase());
+              }}
+              onClick={() => removeFileTag(tag)}
+              aria-label={`Remove tag ${tag}`}
+            >
+              Remove tag {tag}
+            </button>
+          </div>
+        ))}
+        {removedFileTagsShown.length ? (
+          <p>
+            Removed from the file: {removedFileTagsShown.map((tag) => `#${tag}`).join(', ')}. Add a tag with the
+            same name to show it again.
+          </p>
+        ) : null}
+        {tagsRowIndex === -1 && visibleFileTags.length ? (
+          <button type="button" onClick={removeAllTags}>
+            Remove all tags
+          </button>
+        ) : null}
+      </div>
+    ) : null;
+
   return (
     <Modal titleId={titleId} title={title ?? `Note metadata — ${noteTitle}`} onClose={onClose}>
       {error ? <p role="alert">{error}</p> : null}
@@ -433,9 +490,28 @@ export default function NoteMetadataDialog({
             This note’s front matter can’t be edited here: {document.unsupportedReason} You can still edit it
             directly in the note source.
           </p>
-          <button type="button" onClick={onClose}>
-            Close
-          </button>
+          {fileTagsGroup ? (
+            <>
+              <p>The hashtags in the note itself can still be hidden here.</p>
+              {fileTagsGroup}
+              <div>
+                <button
+                  type="button"
+                  ref={applyButtonRef}
+                  onClick={() => onApply?.(content ?? '', removedTagsToStore())}
+                >
+                  Apply metadata
+                </button>{' '}
+                <button type="button" onClick={onClose}>
+                  Cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <button type="button" onClick={onClose}>
+              Close
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -569,43 +645,7 @@ export default function NoteMetadataDialog({
               </div>
             );
           })}
-          {fileTags.length || removedFileTagsShown.length ? (
-            <div role="group" aria-labelledby={`${groupLabelIdBase}-file-tags`}>
-              <span id={`${groupLabelIdBase}-file-tags`}>Tags from the file</span>
-              <p>
-                These tags come from the file itself. Removing one hides it from the Tags list; the file is not
-                changed.
-              </p>
-              {visibleFileTags.length === 0 ? <p>No tags from the file are showing.</p> : null}
-              {visibleFileTags.map((tag) => (
-                <div key={tag}>
-                  <span>#{tag}</span>{' '}
-                  <button
-                    type="button"
-                    ref={(element) => {
-                      if (element) fileTagButtonRefs.current.set(tag.toLocaleLowerCase(), element);
-                      else fileTagButtonRefs.current.delete(tag.toLocaleLowerCase());
-                    }}
-                    onClick={() => removeFileTag(tag)}
-                    aria-label={`Remove tag ${tag}`}
-                  >
-                    Remove tag {tag}
-                  </button>
-                </div>
-              ))}
-              {removedFileTagsShown.length ? (
-                <p>
-                  Removed from the file: {removedFileTagsShown.map((tag) => `#${tag}`).join(', ')}. Add a tag with
-                  the same name to show it again.
-                </p>
-              ) : null}
-              {tagsRowIndex === -1 && visibleFileTags.length ? (
-                <button type="button" onClick={removeAllTags}>
-                  Remove all tags
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          {fileTagsGroup}
           {tagsRowIndex === -1 ? (
             <div role="group" aria-labelledby={`${groupLabelIdBase}-empty`}>
               <span id={`${groupLabelIdBase}-empty`}>Tags</span>
@@ -676,9 +716,10 @@ export default function NoteMetadataDialog({
           <div>
             <button
               type="button"
+              ref={applyButtonRef}
               onClick={() => {
-                if (onApplyRecord) onApplyRecord(toEntries(rows), removedFileTagsState);
-                else onApply?.(serializeFrontMatter(toEntries(rows), document.body), removedFileTagsState);
+                if (onApplyRecord) onApplyRecord(toEntries(rows), removedTagsToStore());
+                else onApply?.(serializeFrontMatter(toEntries(rows), document.body), removedTagsToStore());
               }}
             >
               Apply metadata
