@@ -1,12 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { VaultEntry, VaultFavorite } from '../../../shared/types';
-import { FAVORITE_SHORTCUT_SLOTS, favoriteTypeLabel, nextFavoriteOrder, sortFavorites } from '../../../shared/favorites';
+import {
+  FAVORITE_SHORTCUT_SLOTS,
+  favoriteTypeLabel,
+  sortFavorites,
+} from '../../../shared/favorites';
+import {
+  stageBrowseFavorites,
+  type FavoriteBrowseItem,
+} from '../../../shared/favorite-browse';
 import Modal from '../../components/Modal';
+import AddFavoriteBrowseDialog from './AddFavoriteBrowseDialog';
 
 interface ManageFavoritesDialogProps {
   favorites: VaultFavorite[];
-  selectedEntry: VaultEntry | null;
-  selectedAsset: { path: string; type: string } | null;
+  /** Every library item that can be a favorite, flattened, for the browse dialog. */
+  entries: VaultEntry[];
   onClose: () => void;
   onApply: (staged: VaultFavorite[]) => Promise<void>;
   onOpen: (favorite: VaultFavorite) => void;
@@ -15,14 +24,24 @@ interface ManageFavoritesDialogProps {
 /**
  * Manage Favorites: staged edits like Organize Library — nothing writes
  * until Apply. Each row can be renamed, given a note, assigned a
- * shortcut slot (Alt+0..Alt+9, picked from a list), moved up or down,
- * opened, or removed (with confirmation first). The selected library
- * item or open cognitive-tool asset can be added from here too.
+ * shortcut slot (Alt+1..Alt+9, then Alt+0, picked from a list), moved
+ * up or down, opened, or removed (with confirmation first). Adding
+ * happens through the "Add Favorite…" browse dialog, the only add
+ * path here: it lists everything in the library grouped by type, and
+ * confirming stages the checked items into this list, each
+ * auto-assigned the lowest free slot against the staged list, so the
+ * row shows it and it can be changed or cleared before Apply.
+ *
+ * Staged add/remove announce in a live region inside the dialog (the
+ * shared status announcer would retry behind the open modal) and land
+ * focus deliberately: removing a row unmounts its focused Remove
+ * button, which used to eject focus to <body>, stranding the dialog
+ * open but unreachable (1.9.37 retest). The browse dialog stacks over
+ * this one; closing it returns focus to the "Add Favorite…" button.
  */
 export default function ManageFavoritesDialog({
   favorites,
-  selectedEntry,
-  selectedAsset,
+  entries,
   onClose,
   onApply,
   onOpen,
@@ -30,62 +49,77 @@ export default function ManageFavoritesDialog({
   const [staged, setStaged] = useState<VaultFavorite[]>(() => sortFavorites(favorites));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const [browseOpen, setBrowseOpen] = useState(false);
 
   const ordered = useMemo(() => sortFavorites(staged), [staged]);
 
-  const selectedTarget = useMemo(() => {
-    if (selectedEntry) return { path: selectedEntry.path, kind: selectedEntry.kind, name: selectedEntry.name };
-    if (selectedAsset) {
-      const assetKind: VaultFavorite['kind'] = /\.(?:cards|grid|outline)\.md$/i.test(selectedAsset.path)
-        ? 'note'
-        : 'attachment';
-      return {
-        path: selectedAsset.path,
-        kind: assetKind,
-        name: selectedAsset.path.split('/').at(-1) ?? selectedAsset.path,
-        assetType: selectedAsset.type,
-      };
+  // Where focus lands after the staged list next renders: a row's
+  // Remove or Move button by favorite id, or the Apply button.
+  const pendingFocusRef = useRef<{ kind: 'remove' | 'move-up' | 'move-down'; id: string } | { kind: 'apply' } | null>(
+    null,
+  );
+  const removeButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const moveUpButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const moveDownButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const applyButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    if (pending.kind === 'apply') {
+      applyButtonRef.current?.focus();
+    } else if (pending.kind === 'remove') {
+      (removeButtonRefs.current.get(pending.id) ?? applyButtonRef.current)?.focus();
+    } else {
+      const refs = pending.kind === 'move-up' ? moveUpButtonRefs : moveDownButtonRefs;
+      const otherRefs = pending.kind === 'move-up' ? moveDownButtonRefs : moveUpButtonRefs;
+      const target = refs.current.get(pending.id);
+      // The move may have carried the row to the end, disabling the
+      // button just used: land on the opposite Move button instead.
+      if (target && !target.disabled) target.focus();
+      else (otherRefs.current.get(pending.id) ?? applyButtonRef.current)?.focus();
     }
-    return null;
-  }, [selectedEntry, selectedAsset]);
+  }, [staged]);
 
-  const alreadyFavorite = !!selectedTarget && staged.some((favorite) => favorite.path === selectedTarget.path);
+  const stagedPaths = useMemo(() => new Set(staged.map((favorite) => favorite.path)), [staged]);
 
-  const addSelected = () => {
-    if (!selectedTarget || alreadyFavorite) return;
-    const favorite: VaultFavorite = {
-      id: crypto.randomUUID(),
-      path: selectedTarget.path,
-      kind: selectedTarget.kind,
-      name: selectedTarget.name.replace(/\.(?:md|html?|txt|pdf|docx|xlsx|csv|json)$/i, ''),
-      ...(selectedTarget.assetType ? { assetType: selectedTarget.assetType } : {}),
-      order: nextFavoriteOrder(staged),
-      created: new Date().toISOString(),
-    };
-    setStaged((current) => [...current, favorite]);
+  const stageBrowseSelection = (items: FavoriteBrowseItem[]) => {
+    const { next, announcement: message } = stageBrowseFavorites(
+      staged,
+      items,
+      () => crypto.randomUUID(),
+      () => new Date().toISOString(),
+    );
+    setStaged(next);
+    setAnnouncement(message);
+    setBrowseOpen(false);
   };
 
   const updateRow = (id: string, patch: Partial<VaultFavorite>) => {
-    setStaged((current) =>
-      current.map((favorite) => (favorite.id === id ? { ...favorite, ...patch } : favorite)),
-    );
+    setStaged((current) => current.map((favorite) => (favorite.id === id ? { ...favorite, ...patch } : favorite)));
   };
 
   const assignSlot = (id: string, slot: string) => {
     // A slot claimed by another favorite moves: the other favorite
-    // loses the slot, mirroring the service's move semantics.
+    // loses the slot, mirroring the service's move semantics. Losing
+    // a slot this way, or choosing "No shortcut", is a deliberate
+    // shortcut-less state (noShortcut), so backfill never undoes it.
     setStaged((current) =>
       current.map((favorite) => {
         if (favorite.id === id) {
           if (!slot) {
-            const rest = { ...favorite };
+            const rest = { ...favorite, noShortcut: true };
             delete rest.shortcut;
             return rest;
           }
-          return { ...favorite, shortcut: slot };
+          const next = { ...favorite, shortcut: slot };
+          delete next.noShortcut;
+          return next;
         }
         if (slot && favorite.shortcut === slot) {
-          const rest = { ...favorite };
+          const rest = { ...favorite, noShortcut: true };
           delete rest.shortcut;
           return rest;
         }
@@ -95,6 +129,7 @@ export default function ManageFavoritesDialog({
   };
 
   const moveRow = (id: string, direction: -1 | 1) => {
+    pendingFocusRef.current = { kind: direction === -1 ? 'move-up' : 'move-down', id };
     setStaged((current) => {
       const sorted = sortFavorites(current);
       const index = sorted.findIndex((favorite) => favorite.id === id);
@@ -108,7 +143,14 @@ export default function ManageFavoritesDialog({
 
   const removeRow = (favorite: VaultFavorite) => {
     if (!window.confirm(`Remove "${favorite.name}" from Favorites?`)) return;
+    // Focus lands on the next favorite's Remove button; removing the
+    // last row lands on the previous favorite's, and removing the
+    // only favorite lands on Apply.
+    const index = ordered.findIndex((item) => item.id === favorite.id);
+    const landing = ordered[index + 1] ?? ordered[index - 1];
+    pendingFocusRef.current = landing ? { kind: 'remove', id: landing.id } : { kind: 'apply' };
     setStaged((current) => current.filter((item) => item.id !== favorite.id));
+    setAnnouncement(`Removed ${favorite.name} from Favorites. Choose Apply to save.`);
   };
 
   const apply = async () => {
@@ -133,16 +175,16 @@ export default function ManageFavoritesDialog({
 
   return (
     <Modal titleId="manage-favorites-heading" title="Manage Favorites" onClose={onClose}>
-      <h2 id="manage-favorites-heading">Manage Favorites</h2>
       <p>
-        Changes apply when you choose Apply. Cancel discards them. More than ten favorites are allowed; a
-        favorite without a shortcut still opens from the Favorites view.
+        Changes apply when you choose Apply. Cancel discards them. More than ten favorites are allowed; a favorite
+        without a shortcut still opens from the Favorites view.
       </p>
-      {selectedTarget && (
-        <button type="button" onClick={addSelected} disabled={alreadyFavorite}>
-          {alreadyFavorite ? 'Selected item is already a favorite' : `Add ${selectedTarget.name} to Favorites`}
-        </button>
-      )}
+      <p role="status" aria-live="polite">
+        {announcement}
+      </p>
+      <button type="button" onClick={() => setBrowseOpen(true)}>
+        Add Favorite…
+      </button>
       {ordered.length === 0 ? (
         <p>No favorites yet.</p>
       ) : (
@@ -185,11 +227,23 @@ export default function ManageFavoritesDialog({
                   ))}
                 </select>
               </label>
-              <button type="button" onClick={() => moveRow(favorite.id, -1)} disabled={index === 0}>
+              <button
+                type="button"
+                ref={(element) => {
+                  if (element) moveUpButtonRefs.current.set(favorite.id, element);
+                  else moveUpButtonRefs.current.delete(favorite.id);
+                }}
+                onClick={() => moveRow(favorite.id, -1)}
+                disabled={index === 0}
+              >
                 Move up
               </button>
               <button
                 type="button"
+                ref={(element) => {
+                  if (element) moveDownButtonRefs.current.set(favorite.id, element);
+                  else moveDownButtonRefs.current.delete(favorite.id);
+                }}
                 onClick={() => moveRow(favorite.id, 1)}
                 disabled={index === ordered.length - 1}
               >
@@ -204,22 +258,35 @@ export default function ManageFavoritesDialog({
               >
                 Open {favorite.name}
               </button>
-              <button type="button" onClick={() => removeRow(favorite)}>
+              <button
+                type="button"
+                ref={(element) => {
+                  if (element) removeButtonRefs.current.set(favorite.id, element);
+                  else removeButtonRefs.current.delete(favorite.id);
+                }}
+                onClick={() => removeRow(favorite)}
+              >
                 Remove {favorite.name}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : null}
-      <button type="button" onClick={() => void apply()} disabled={saving}>
+      {error ? <p role="alert">{error}</p> : null}
+      <button type="button" ref={applyButtonRef} onClick={() => void apply()} disabled={saving}>
         Apply
       </button>
       <button type="button" onClick={onClose}>
         Cancel
       </button>
+      {browseOpen ? (
+        <AddFavoriteBrowseDialog
+          entries={entries}
+          stagedPaths={stagedPaths}
+          onCancel={() => setBrowseOpen(false)}
+          onConfirm={stageBrowseSelection}
+        />
+      ) : null}
     </Modal>
   );
 }

@@ -101,6 +101,7 @@ import {
 } from './import';
 import { isExternalDocumentPath } from './external-documents';
 import { importAsOptions, type ImportAsType } from '../../src/shared/import-types';
+import { isRootCognitiveAssetPath, libraryItemDisplayName } from '../../src/shared/assets';
 import { openWithWindows } from './open-with';
 import { createLocalLibrary } from './create-library';
 import { copyLibrary, resolveBackupDestination } from './library-backup';
@@ -831,6 +832,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
   // cell filled from the security config read just below, before
   // initialize. Once the store exists, protects() is authoritative.
   const searchProtectionHint = { value: false };
+  // Same hint for the file-metadata sidecar: its first index rebuild
+  // must not read the plaintext file when the store has migrated.
+  const fileMetadataProtectionHint = { value: false };
   const nextService = createVaultService(vaultPath, undefined, {
     isProtected: (name) =>
       service === nextService &&
@@ -897,6 +901,15 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
         if (!protectedMetadata) throw new Error('Protected metadata is not ready yet.');
         return protectedMetadata.write('search-index', value);
       },
+      // The index merges the file-metadata records at read time, so
+      // it reads them from the same place the dialog writes them:
+      // the protected store once that store has migrated.
+      isFileMetadataProtected: () =>
+        fileMetadataProtectionHint.value || (protectedMetadata?.protects('file-metadata') ?? false),
+      readFileMetadata: () => {
+        if (!protectedMetadata) throw new Error('Protected metadata is not ready yet.');
+        return protectedMetadata.read('file-metadata');
+      },
     },
   },
   {
@@ -935,6 +948,9 @@ async function openVaultNow(vaultPath: string, assertCurrent: () => void = () =>
     } | null;
     searchProtectionHint.value = Boolean(
       preSecurity?.version === 3 && preSecurity.metadataProtection?.stores?.['search-index'],
+    );
+    fileMetadataProtectionHint.value = Boolean(
+      preSecurity?.version === 3 && preSecurity.metadataProtection?.stores?.['file-metadata'],
     );
     vault = await nextService.initialize();
     // Whole-library encryption manifest (plaintext metadata holding
@@ -1512,7 +1528,15 @@ async function reencryptLegacyContent(): Promise<boolean> {
 }
 
 
-async function relocate(relative: string, destination: string, assertCurrent: () => void = () => undefined) {
+async function relocate(
+  relative: string,
+  destination: string,
+  assertCurrent: () => void = () => undefined,
+  // The root-assets move dialog already confirmed the move and the
+  // destination in the app, so it must not ask again per file with a
+  // native dialog. Link repair below still runs either way.
+  confirmedInApp = false,
+) {
   if (relative === destination || relative.includes('\\') || destination.includes('\\'))
     throw new Error('Choose a different, library-relative destination using forward slashes.');
   const vault = requireService();
@@ -1540,18 +1564,20 @@ async function relocate(relative: string, destination: string, assertCurrent: ()
   }
   await collect((await vault.getVault()).entries);
   const repairs = planLinkRepair(notes, relative, destination, attachmentPaths);
-  const answer = await dialog.showMessageBox({
-    type: 'question',
-    title: 'Move item and repair links',
-    message: `Move “${relative}” to “${destination}”?`,
-    detail: repairs.length
-      ? `Links will be rewritten in:\n${repairs.map((item) => item.path).join('\n')}`
-      : 'No local links need rewriting.',
-    buttons: ['Move and repair links', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  });
+  const answer = confirmedInApp
+    ? { response: 0 }
+    : await dialog.showMessageBox({
+        type: 'question',
+        title: 'Move item and repair links',
+        message: `Move “${relative}” to “${destination}”?`,
+        detail: repairs.length
+          ? `Links will be rewritten in:\n${repairs.map((item) => item.path).join('\n')}`
+          : 'No local links need rewriting.',
+        buttons: ['Move and repair links', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
   if (answer.response !== 0) return vault.getVault();
   assertCurrent();
   assetDraftGeneration += 1;
@@ -1842,6 +1868,31 @@ export function setupVaultIpc(
           if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
             throw new Error('Invalid metadata.');
           legacy = raw ?? {};
+        } else if (
+          store === 'file-metadata' ||
+          store === 'spreadsheet-headers' ||
+          store === 'pdf-form-values' ||
+          store === 'template-links'
+        ) {
+          // The records themselves, keyed by library-relative path:
+          // migrating anything else would drop every stored tag and
+          // removed-tag record on the first protected read.
+          const filename =
+            store === 'file-metadata'
+              ? FILE_METADATA_FILENAME
+              : store === 'spreadsheet-headers'
+                ? 'spreadsheet-headers.json'
+                : store === 'pdf-form-values'
+                  ? 'pdf-form-values.json'
+                  : 'template-links.json';
+          const raw = await metadataFor(vault).read(filename);
+          if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw)))
+            throw new Error('Invalid metadata.');
+          legacy = raw ?? {};
+        } else if (store === 'favorites') {
+          const raw = await metadataFor(vault).read('favorites.json');
+          if (raw !== null && !Array.isArray(raw)) throw new Error('Invalid favorites metadata.');
+          legacy = raw ?? [];
         } else {
           // Links: the index is a pure rebuildable cache, so the
           // current rebuilt index is the value to protect.
@@ -1850,6 +1901,11 @@ export function setupVaultIpc(
         access.assertCurrent();
         try {
           await protectedMetadata.extend(store, legacy);
+          if (store === 'file-metadata') {
+            // The index now reads the records from the protected
+            // store; rebuild so it stops using the plaintext copy.
+            await vault.refreshSearchIndex().catch(() => undefined);
+          }
           if (store === 'settings') {
             // Remove the stale global mirror of these settings: it is
             // a plaintext copy of exactly what was just encrypted.
@@ -1912,6 +1968,10 @@ export function setupVaultIpc(
         masterKey = key;
         audit.committed();
         resetIdleLock();
+        // The index was built while locked, when protected records
+        // (file metadata among them) could not be read; rebuild now
+        // so removed tags stay hidden and sidecar tags show.
+        await access.vault.refreshSearchIndex().catch(() => undefined);
         await startReminders(access.vault, vault);
         access.assertCurrent(key);
         return vault;
@@ -2087,6 +2147,8 @@ export function setupVaultIpc(
         await finishLegacyCredentialCleanup(requireService(), recovered.key);
         await finishProtectedMetadataCleanup();
         await resumeLibraryEncryptionMigration();
+        // As on unlock: the index predates readable protected records.
+        await requireService().refreshSearchIndex().catch(() => undefined);
         resetIdleLock();
         const vault = await requireService().getVault();
         await startReminders(requireService(), vault);
@@ -3068,7 +3130,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const sourceBase = path.basename(source);
       const destinationName =
-        sourceBase.slice(0, sourceBase.length - path.extname(sourceBase).length) + converted.extension;
+        libraryItemDisplayName(sourceBase) + converted.extension;
       return {
         source,
         sourceInLibrary: false,
@@ -3120,7 +3182,10 @@ export function setupVaultIpc(
         // extension always wins, so an RTF paste still becomes an HTML
         // note and a Word .doc still becomes a text note when "note"
         // is chosen, whatever was typed.
-        const typedStem = fileName.trim().replace(/\.[^.]*$/, '');
+        const typedName = fileName.trim();
+        const typedStem = typedName.toLowerCase().endsWith(converted.extension)
+          ? typedName.slice(0, typedName.length - converted.extension.length)
+          : libraryItemDisplayName(typedName);
         const destination = `${typedStem || 'Pasted file'}${converted.extension}`;
         if (choice === 'alius') {
           return vault.createAlius(
@@ -3446,6 +3511,37 @@ export function setupVaultIpc(
     assetDraftGeneration += 1;
     return serializeVaultOperation(() => relocate(relative, destination, access.assertCurrent));
   });
+  ipcMain.handle(
+    IPC_CHANNELS.vaultMoveRootCognitiveAssets,
+    async (event, paths: unknown, destination: unknown) => {
+      assertTrusted(event, isTrustedSender);
+      if (
+        !Array.isArray(paths) ||
+        !paths.length ||
+        paths.some((candidate) => typeof candidate !== 'string' || !isRootCognitiveAssetPath(candidate)) ||
+        typeof destination !== 'string' ||
+        !destination ||
+        destination.includes('\\')
+      )
+        throw new Error('Invalid root cognitive tools move request.');
+      const access = captureVaultAccess(event, isTrustedSender);
+      assetDraftGeneration += 1;
+      return serializeVaultOperation(async () => {
+        const moved: string[] = [];
+        const failed: string[] = [];
+        let vault = await requireService().getVault();
+        for (const relative of paths as string[]) {
+          try {
+            vault = await relocate(relative, `${destination}/${relative}`, access.assertCurrent, true);
+            moved.push(relative);
+          } catch {
+            failed.push(relative);
+          }
+        }
+        return { vault, moved, failed };
+      });
+    },
+  );
   ipcMain.handle(IPC_CHANNELS.vaultSetProtection, async (event, relativePath: unknown, value: unknown) => {
     assertTrusted(event, isTrustedSender);
     if (typeof relativePath !== 'string' || typeof value !== 'boolean')
@@ -3660,9 +3756,19 @@ export function setupVaultIpc(
     assertTrusted(event, isTrustedSender);
     return requireService().search(query);
   });
-  ipcMain.handle(IPC_CHANNELS.vaultTags, async (event) => {
+  ipcMain.handle(IPC_CHANNELS.vaultTags, async (event, notebook: unknown) => {
     assertTrusted(event, isTrustedSender);
-    return requireService().getTags();
+    // No argument: the whole library (suggestions). A notebook path
+    // ('' for the library root): that notebook only (the Tags list).
+    if (
+      notebook !== undefined &&
+      (typeof notebook !== 'string' ||
+        notebook.length > 512 ||
+        notebook.includes('\\') ||
+        notebook.split('/').some((segment) => segment.startsWith('.')))
+    )
+      throw new Error('Invalid notebook filter.');
+    return requireService().getTags(notebook);
   });
   ipcMain.handle(IPC_CHANNELS.vaultFrontMatterIndex, async (event) => {
     assertTrusted(event, isTrustedSender);
@@ -4472,7 +4578,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const sourceBase = path.basename(source);
       const destinationName =
-        sourceBase.slice(0, sourceBase.length - path.extname(sourceBase).length) + converted.extension;
+        libraryItemDisplayName(sourceBase) + converted.extension;
       // Nothing is written yet: the renderer asks copy or Alius first
       // (always ask, no remembered default), then finishes the import
       // with vault:import-complete.
@@ -4525,7 +4631,7 @@ export function setupVaultIpc(
         // the chosen type's extension wins instead, so only the stem
         // has to match — a different stem means the file changed.
         const expectedName =
-          absoluteBase.slice(0, absoluteBase.length - path.extname(absoluteBase).length) + converted.extension;
+          libraryItemDisplayName(absoluteBase) + converted.extension;
         const expectedStem = expectedName.replace(/\.[^.]*$/, '');
         if (expectedStem !== destinationName.replace(/\.[^.]*$/, ''))
           throw new Error('The selected file changed. Select it again.');
@@ -4572,7 +4678,7 @@ export function setupVaultIpc(
       const converted = convertImportedBytes(source, bytes);
       const fileName = path.posix.basename(relativePath);
       const destinationName =
-        fileName.slice(0, fileName.length - path.posix.extname(fileName).length) + converted.extension;
+        libraryItemDisplayName(fileName) + converted.extension;
       const notebookPath = path.posix.dirname(relativePath) === '.' ? '' : path.posix.dirname(relativePath);
       return {
         source: relativePath,
@@ -4609,8 +4715,10 @@ export function setupVaultIpc(
       access.assertCurrent();
       if (consent.response !== 1) return null;
       const converted = convertImportedBytes(source, bytes);
-      const destination =
-        relativePath.slice(0, relativePath.length - path.posix.extname(relativePath).length) + converted.extension;
+      const destination = path.posix.join(
+        path.posix.dirname(relativePath),
+        libraryItemDisplayName(relativePath) + converted.extension,
+      );
       return copyImportedDocument(access.vault, destination, converted.bytes, true, access.assertCurrent);
     });
   };

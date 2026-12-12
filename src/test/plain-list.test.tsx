@@ -5,6 +5,7 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import ContentsScreen from '../renderer/features/screens/ContentsScreen';
 import FavoritesScreen from '../renderer/features/favorites/FavoritesScreen';
+import TemplatesScreen from '../renderer/features/templates/TemplatesScreen';
 import type { VaultFavorite } from '../shared/types';
 
 /**
@@ -55,12 +56,34 @@ describe('plain lists of buttons', () => {
         vault={{ path: '/study', name: 'Study', entries: [] }}
         entries={[]}
         favoriteCount={0}
+        templateCount={2}
         onNavigate={() => undefined}
       />,
     );
     const list = screen.getByRole('list');
     expect(list).toHaveClass('plain-list');
-    expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(list).getByRole('button', { name: 'Templates (2)' })).toBeInTheDocument();
+  });
+
+  it('Templates keeps list semantics with no marker class missing', () => {
+    render(
+      <TemplatesScreen
+        title="Templates in Study"
+        templates={[
+          { path: 'Templates/Plan.md', name: 'Plan', kind: 'note' },
+        ]}
+        hasLibrary
+        headingRef={createRef<HTMLHeadingElement>()}
+        onCreate={() => undefined}
+        onNewFromTemplate={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Templates in Study' })).toBeInTheDocument();
+    const list = screen.getByRole('list');
+    expect(list).toHaveClass('plain-list');
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(list).getByRole('button', { name: /Plan/ })).toBeInTheDocument();
   });
 });
 
@@ -121,7 +144,7 @@ describe('plain-list source audit', () => {
     expect(offenders).toEqual([]);
     // The sweep covers the ~20 button/link surfaces from the prep
     // inventory; a drop means a surface lost the class.
-    expect(plainCount).toBeGreaterThanOrEqual(25);
+    expect(plainCount).toBeGreaterThanOrEqual(31);
   });
 
   it('the plain-list CSS removes markers without a global list reset', () => {

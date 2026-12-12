@@ -10,7 +10,6 @@ import {
 } from '../../hooks/usePdfReadingPreferences';
 import type { PdfReadingPreferences } from '../../../shared/pdf-reading-preferences';
 import type { MetadataProtectionStatus, ProtectedStoreName } from '../../../shared/metadata-protection';
-import type { NvdaHookStatus } from '../../../shared/nvda-hook';
 import { EXTENDABLE_PROTECTED_STORES } from '../../../shared/metadata-protection';
 
 const EXTENDABLE_STORE_LABELS: Record<string, string> = {
@@ -32,28 +31,15 @@ import { playReminderSound, stopReminderSound } from '../reminders/reminderSound
 import { useShortcutCapture } from './useShortcutCapture';
 
 /**
- * What Settings says about the Windows NVDA chord hook (see
- * electron/nvda-hook). The hook only tracks which modifier keys are
- * held, and the C and R keys, while this window is in front, and
- * never records what is typed — the note says so, because this is an
- * app people type passwords into. Without a status (older build, or
- * the status could not be read) the note states the Windows
- * behaviour without claiming it is running here.
+ * What Settings says about the fixed grid header shortcuts. They are
+ * grid-local (they only work while a spreadsheet or Cognitive Tools
+ * grid has focus, and never while a cell edit is open) and the same
+ * on Windows and Mac, so they are not in the remappable command list
+ * below — this note is where a user who looks for them in Settings
+ * finds them stated.
  */
-function nvdaHookNote(status: NvdaHookStatus | null): string {
-  const hookDisclosure =
-    'On Windows the app catches these commands with a keyboard hook that only tracks which modifier keys are held, and the C and R keys, while this window is in front, and never records what you type.';
-  if (status && status.platform !== 'win32') {
-    return 'NVDA header commands (NVDA+Shift+C for column headers, NVDA+Shift+R for row headers) work on Windows only. On this computer, use the spreadsheet cell context menu to set header rows and columns instead.';
-  }
-  if (status && status.platform === 'win32' && !status.installed) {
-    return 'NVDA header commands are off on this computer: the keyboard hook the app uses to catch NVDA+Shift+C and NVDA+Shift+R could not start. Use the spreadsheet cell context menu to set header rows and columns instead.';
-  }
-  if (status && status.installed) {
-    return `NVDA header commands are on: in a spreadsheet, NVDA+Shift+C sets the column headers and NVDA+Shift+R sets the row headers. ${hookDisclosure}`;
-  }
-  return `On Windows, NVDA+Shift+C sets the column headers and NVDA+Shift+R sets the row headers in a spreadsheet. ${hookDisclosure}`;
-}
+const GRID_HEADER_SHORTCUT_NOTE =
+  'In a spreadsheet or Cognitive Tools grid, Alt+Shift+C makes the current row the header row and Alt+Shift+R makes the current column the header column. These two shortcuts are fixed, work the same on Windows and Mac, and only work while the grid has focus and no cell edit is open. The spreadsheet cell context menu sets the same headers.';
 
 interface Props {
   settings: NotebookSettings;
@@ -139,29 +125,23 @@ export default function SettingsDialog({
   const [credentialId, setCredentialId] = useState('');
   const [credentialUsername, setCredentialUsername] = useState('');
   const [credentialPassword, setCredentialPassword] = useState('');
+  // Deleting a credential unmounts its focused Delete button; focus
+  // lands on the next credential's Delete button (the previous one's
+  // for the last row, the Service name field when none remain)
+  // instead of ejecting to <body> inside the modal.
+  const credentialDeleteRefs = useRef(new Map<string, HTMLButtonElement>());
+  const credentialIdInputRef = useRef<HTMLInputElement>(null);
+  const pendingCredentialFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pending = pendingCredentialFocusRef.current;
+    if (pending === null) return;
+    pendingCredentialFocusRef.current = null;
+    (credentialDeleteRefs.current.get(pending) ?? credentialIdInputRef.current)?.focus();
+  }, [credentials]);
   const pdfPreferences = usePdfReadingPreferences();
   const [pdfLoading, setPdfLoading] = useState(true);
   const [pdfSaving, setPdfSaving] = useState(false);
   const [pdfConfirmation, setPdfConfirmation] = useState('');
-  // Whether the Windows NVDA chord hook is running, read once when
-  // the dialog opens. When the bridge has no status (older build) or
-  // the read fails, the note below keeps its generic wording.
-  const [nvdaHookStatus, setNvdaHookStatus] = useState<NvdaHookStatus | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const readStatus = async () => {
-      try {
-        const status = await window.a11yNotebook?.getNvdaHookStatus?.();
-        if (!cancelled && status) setNvdaHookStatus(status);
-      } catch {
-        // The note keeps its generic wording when the status cannot be read.
-      }
-    };
-    void readStatus();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
   const [soundNotice, setSoundNotice] = useState('');
   const [metadataProtection, setMetadataProtection] = useState<MetadataProtectionStatus>();
   const [libraryEncryption, setLibraryEncryption] = useState<{
@@ -706,7 +686,7 @@ export default function SettingsDialog({
               ? ' On macOS, Command acts as Ctrl and Option acts as Alt: press Command for a Ctrl binding. Bindings are stored and shown with Ctrl/Alt names.'
               : ''}
           </p>
-          <p>{nvdaHookNote(nvdaHookStatus)}</p>
+          <p>{GRID_HEADER_SHORTCUT_NOTE}</p>
           <p role="status" aria-live="polite">
             {capture.notice}
           </p>
@@ -1006,14 +986,22 @@ export default function SettingsDialog({
             <>
               <h4>Encrypted service credentials</h4>
               <ul className="plain-list" role="list">
-                {credentials.map((credential) => (
+                {credentials.map((credential, index) => (
                   <li key={credential.id}>
                     {credential.id} — {credential.username}{' '}
                     <button
                       type="button"
+                      ref={(element) => {
+                        if (element) credentialDeleteRefs.current.set(credential.id, element);
+                        else credentialDeleteRefs.current.delete(credential.id);
+                      }}
                       onClick={() => {
+                        const landing = credentials[index + 1] ?? credentials[index - 1];
                         void onDeleteCredential(credential.id)
-                          .then(() => setCredentials((items) => items.filter((item) => item.id !== credential.id)))
+                          .then(() => {
+                            pendingCredentialFocusRef.current = landing?.id ?? '';
+                            setCredentials((items) => items.filter((item) => item.id !== credential.id));
+                          })
                           .catch(() => setError('Could not remove credential.'));
                       }}
                     >
@@ -1024,7 +1012,12 @@ export default function SettingsDialog({
               </ul>
               <label>
                 Service name
-                <input maxLength={120} value={credentialId} onChange={(event) => setCredentialId(event.target.value)} />
+                <input
+                  ref={credentialIdInputRef}
+                  maxLength={120}
+                  value={credentialId}
+                  onChange={(event) => setCredentialId(event.target.value)}
+                />
               </label>
               <label>
                 Username

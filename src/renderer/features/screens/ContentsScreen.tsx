@@ -1,12 +1,13 @@
 import type { RefObject } from 'react';
 import type { VaultEntry, VaultInfo } from '../../../shared/types';
 
-type ScreenId = 'libraries' | 'notebooks' | 'notes-files' | 'favorites';
+type ScreenId = 'libraries' | 'notebooks' | 'notes-files' | 'favorites' | 'templates';
 
 interface ContentsScreenProps {
   vault: VaultInfo | null;
   entries: readonly VaultEntry[];
   favoriteCount: number;
+  templateCount: number;
   onNavigate: (screen: ScreenId) => void;
   /**
    * The view heading, focused when the Contents view opens from the
@@ -22,7 +23,14 @@ function flatten(entries: readonly VaultEntry[]): VaultEntry[] {
   return entries.flatMap((entry) => [entry, ...flatten(entry.children ?? [])]);
 }
 
-export default function ContentsScreen({ vault, entries, favoriteCount, onNavigate, headingRef }: ContentsScreenProps) {
+export default function ContentsScreen({
+  vault,
+  entries,
+  favoriteCount,
+  templateCount,
+  onNavigate,
+  headingRef,
+}: ContentsScreenProps) {
   const items = flatten(entries);
   const sections: { id: ScreenId; label: string; count: number }[] = [
     { id: 'libraries', label: 'Libraries', count: vault ? 1 : 0 },
@@ -33,6 +41,7 @@ export default function ContentsScreen({ vault, entries, favoriteCount, onNaviga
       count: items.filter((entry) => entry.kind !== 'notebook').length,
     },
     { id: 'favorites', label: 'Favorites', count: favoriteCount },
+    { id: 'templates', label: 'Templates', count: templateCount },
   ];
 
   return (

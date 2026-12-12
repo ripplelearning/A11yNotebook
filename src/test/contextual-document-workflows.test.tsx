@@ -603,14 +603,13 @@ describe('contextual shell document workflows', () => {
       within(chooser)
         .getAllByRole('option')
         .map((option) => option.getAttribute('value')),
-    ).toEqual(['outline', 'mindmap', 'flashcards', 'grid', 'markdown-grid']);
+    ).toEqual(['outline', 'mindmap', 'flashcards', 'markdown-grid']);
   });
 
   it.each([
     ['outline', '.outline.md', '- First item\n'],
     ['mindmap', '.mindmap.json', '{"id":"root","text":"Main idea","children":[]}\n'],
     ['flashcards', '.cards.md', 'Question :: Answer\n'],
-    ['grid', '.csv', 'Column 1,Column 2\n,\n'],
     ['markdown-grid', '.grid.md', '| Column 1 | Column 2 |\n| --- | --- |\n| | |\n'],
   ])('creates and opens a complete %s asset', async (type, extension, content) => {
     const { bridge } = setup();

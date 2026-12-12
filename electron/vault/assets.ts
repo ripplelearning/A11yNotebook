@@ -52,7 +52,7 @@ export function createAssetStore(vault: Resolver, metadata: ReturnType<typeof cr
   function assetType(relative: unknown) {
     if (typeof relative !== 'string') throw new Error('Invalid asset path.');
     const type = registry.resolve(relative);
-    if (!type) throw new Error('Use .outline.md, .mindmap.json, .cards.md, .csv, or .grid.md.');
+    if (!type) throw new Error('Use .outline.md, .mindmap.json, .cards.md, or .grid.md.');
     return type;
   }
   async function read(relative: string) {
@@ -60,7 +60,9 @@ export function createAssetStore(vault: Resolver, metadata: ReturnType<typeof cr
     const target = await vault.resolveEntry(relative);
     const stat = await lstat(target);
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error('Assets must be files smaller than 2 MB.');
-    const content = (vault.decodeFileBytes ? vault.decodeFileBytes(relative, await readFile(target)) : await readFile(target)).toString('utf8');
+    const content = (
+      vault.decodeFileBytes ? vault.decodeFileBytes(relative, await readFile(target)) : await readFile(target)
+    ).toString('utf8');
     let envelope: unknown;
     try {
       envelope = JSON.parse(content);

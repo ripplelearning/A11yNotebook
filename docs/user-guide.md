@@ -47,10 +47,12 @@ it walks through what the app can do, feature by feature.
 
 The app is built around a few main views: **Libraries**, **Notebooks**,
 **Notes and Files**, **Tasks**, **Cognitive Tools**, the **Calendar**,
-**Reminders**, and the **Contents view**. Jump between them with Ctrl+1
+**Reminders**, **Favorites**, **Templates**, and the **Contents view**.
+Jump between them with Ctrl+1
 for Libraries, Ctrl+2 for Notebooks, Ctrl+3 for Notes and Files, Ctrl+4
 for Tasks, Ctrl+5 for the Calendar, Ctrl+6 for Reminders, Ctrl+7
-for Cognitive Tools, and Ctrl+0 for the Contents view. Each shortcut also
+for Cognitive Tools, Ctrl+8 for Favorites, Ctrl+9 for Templates, and
+Ctrl+0 for the Contents view. Each shortcut also
 announces where you are; pressing it again announces the view again.
 
 Across the top is a menu bar — **File**, **Edit**, **View**, **Insert**,
@@ -107,14 +109,14 @@ contains the library.
 **New** (Ctrl+N by default) makes the kind of item that fits the view
 you are in:
 
-| Active view                                             | What New makes                                                                                                                 |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Libraries                                               | A **new local library**, choosing a parent folder and a new name in the system dialog; an existing folder is never overwritten |
-| Notebooks                                               | A notebook in the open library, in the Library root or inside the notebook you have selected                                   |
-| Notes and Files                                         | A note in the selected notebook                                                                                                |
+| Active view                                             | What New makes                                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Libraries                                               | A **new local library**, choosing a parent folder and a new name in the system dialog; an existing folder is never overwritten            |
+| Notebooks                                               | A notebook in the open library, in the Library root or inside the notebook you have selected                                              |
+| Notes and Files                                         | A note in the selected notebook                                                                                                           |
 | Tasks                                                   | A task saved in the Tasks notebook, with an optional link to an associated note, file, or web link, and an optional due date and priority |
-| Cognitive Tools                                         | An Outline, Mind map, Flashcards, CSV Grid, or Markdown grid, which you name and create at the library root                    |
-| Note tabs, Contents, Reminders, previews, and Libraries | A note using the current notebook, or the library root when no notebook is selected                                            |
+| Cognitive Tools                                         | An Outline, Mind map, Flashcards, or Grid, which you name and save in a notebook, a sub-section, Templates, or the library root           |
+| Note tabs, Contents, Reminders, previews, and Libraries | A note using the current notebook, or the library root when no notebook is selected                                                       |
 
 The **New notebook** command on its own still makes a notebook; it has
 not been changed to mean the contextual New. Settings can change or turn
@@ -432,9 +434,9 @@ unsaved work is saved or sorted out.
 
 ### Tags and metadata
 
-Press Ctrl+M, or choose **Edit tags and metadata…** from a file's
-context menu, to tag the selected or open file and to add, edit, or
-remove its metadata. Markdown and plain-text notes keep tags and
+Press Ctrl+M to tag the file you have open, or choose **Edit tags and
+metadata…** from a file's context menu to tag that file, and to add,
+edit, or remove its metadata. Markdown and plain-text notes keep tags and
 metadata in the note itself, at the top of the file; every other file
 type (captured web pages, PDFs, ePubs, spreadsheets, images, and the
 rest) keeps them in a record stored beside the file, so reopening the
@@ -452,11 +454,16 @@ throws your changes away. Tags are searchable and appear as tag
 suggestions for other files.
 
 A captured web page can also carry tags of its own — hashtags in the
-page's text, put there by the page's author. Those appear under
-**Tags from the file**, each with its own **Remove tag …** button.
-Removing one hides it from the Tags list; the captured page itself is
-not changed. The dialog lists the tags you removed there, and adding a
-tag with the same name shows it again.
+page's text, put there by the page's author — and a note can carry
+hashtags in its own text. Those appear under **Tags from the file**,
+each with its own **Remove tag …** button. Removing one hides it from
+the Tags list; the page or note itself is not changed. The dialog
+lists the tags you removed there, and adding a tag with the same name
+— including picking it from the suggested tags, where hidden tags
+stay listed — shows it again. **Remove all tags** removes every tag
+showing on the file at once, including tags from the file, and is
+offered whenever any tag is showing. The Tags list in the navigation
+pane shows the tags used in the current notebook.
 
 ### Mathematics
 
@@ -613,20 +620,38 @@ so instead of writing a note that is identical.
 Favorites are quick links to the items you open most: notebooks,
 sub-sections, notes, files, templates, links, spreadsheets, captured
 webpages, and cognitive tools such as Grid sheets and flashcard decks.
-Add the selected item with **Add to Favorites** from its context menu,
-from the command palette, or with Ctrl+Alt+F. More than ten favorites
-are allowed. Open the Favorites view with Ctrl+8 (or from the View
-menu, or from the Favorites section in Contents): activating a favorite
-opens its item, and opening a template favorite creates a new note from
-that template instead of editing the template. **Manage Favorites**
-opens a dialog where you can rename a favorite, give it a note, move
-it up or down, open it, or remove it (removal asks first). Changes in
-that dialog apply only when you choose Apply; Cancel discards them.
-Each favorite can also take a shortcut slot, Alt+0 through Alt+9,
-picked from a list in the dialog — pressing the slot opens that
-favorite. A slot claimed by another favorite moves to the one you just
-assigned. If a favorite's target is deleted, the favorite disappears
-from the list on its own. Favorites are stored as readable JSON in
+Add the selected item with **Add selected item to Favorites** from its
+context menu, **Add to Favorites** from the command palette, or with
+Ctrl+Alt+F. Adding a favorite automatically assigns it the lowest free
+shortcut slot, starting with Alt+1 up to Alt+9 and then Alt+0, and the
+app announces the shortcut; favorites added before automatic assignment
+are given slots the same way. When all ten slots are taken, a new
+favorite is added without a shortcut. More than ten favorites are
+allowed. In the Notes and Files and Notebooks grids, a favorited item
+is announced with its shortcut, for example "Plan.md, favorite,
+Alt+1". Open the Favorites view with Ctrl+8 (or from the View menu, or
+from the Favorites section in Contents): activating a favorite opens
+its item, and opening a template favorite creates a new note from that
+template instead of editing the template. **Manage Favorites**, in the
+Favorites view and the command palette, opens a dialog where you can
+rename a favorite, give it a note, move it up
+or down, open it, or remove it (removal asks first). Its
+**Add Favorite…** button opens a browse dialog listing everything in
+the library grouped by type — Notebooks, Notes, Files, Links,
+Webpages, Templates, and Cognitive tools — with a checkbox for each
+item, so several favorites can be added at once. Items that are
+already favorites are checked, marked "already a favorite", and
+cannot be changed there. Choosing **Add selected to Favorites**
+stages the checked items in Manage Favorites, each with its
+automatically assigned shortcut announced; they are saved only when
+you choose Apply there. Changes in that
+dialog apply only when you choose Apply; Cancel discards them. A
+favorite's shortcut slot can be changed or cleared from a list in the
+dialog — pressing the slot opens that favorite, and a favorite you
+deliberately leave without a shortcut stays without one. A slot
+claimed by another favorite moves to the one you just assigned. If a
+favorite's target is deleted, the favorite disappears from the list on
+its own. Favorites are stored as readable JSON in
 `.a11ynotebook/favorites.json`, so they travel with the library when it
 syncs.
 
@@ -1218,6 +1243,14 @@ Never type your main Apple ID password into the app.
 
 ### Templates and cognitive tools
 
+The **Templates view** (Ctrl+9, or from the View menu, the command
+palette, or the Templates section in Contents) lists every template in
+the library, built-ins included; a template in a sub-folder of
+`Templates/` is listed flat with its folder path. Activating a template
+there creates a new note from it, and **Edit template** on its context
+menu (Shift+F10) opens the template itself for editing. The Templates
+folder also stays in the Notebooks view.
+
 **New note from template** (Ctrl+Shift+N) lists the templates in the
 library's `Templates/` folder with a read-only preview and a
 Markdown/HTML choice (Markdown is the default). Every library has a
@@ -1257,7 +1290,15 @@ A misspelled placeholder such as `{{dat}}` becomes a textbox rather than
 staying visible as text.
 
 Choose **Cognitive tools** to create or open `.outline.md`,
-`.mindmap.json`, `.cards.md`, `.csv`, or `.grid.md` files. Outline and
+`.mindmap.json`, `.cards.md`, or `.grid.md` files. When you create
+one, **Save in** chooses where it goes: the current notebook is
+preselected, and a sub-section, the Templates folder, and the library
+root are offered too. Saved tools appear in the Notes and Files grid
+with type Grid, Flashcards, Outline, or Mind map; tools at the library
+root appear in their own Library root cognitive tools grid there, with
+an offer to move them into a notebook. A Grid is a `.grid.md` file. A
+`.csv` file is always a spreadsheet, including a Grid sheet made as
+`.csv` by an earlier version; it is not converted. Outline and
 mind-map trees use arrow keys to move, Enter for a new item on the same
 level, Tab and Shift+Tab to indent and outdent, and Alt+Up/Down to
 reorder. The mind-map picture is decoration; the accessible tree is the
@@ -1266,8 +1307,10 @@ overwriting an export that already exists. Grids use arrow keys, Home
 and End, and Ctrl+Home/End to move; Enter or F2 to edit, Enter to save
 the cell, Escape to cancel, and Shift+Enter for a line break inside a
 cell. Space sorts the focused column header; labelled controls sort and
-change rows and columns. The save format starts as the current file
-type; pick the matching format before saving. Flashcard decks use
+change rows and columns. Alt+Shift+C makes the current row the header
+row and Alt+Shift+R makes the current column the header column, the
+same as in a spreadsheet; the choice is saved with the grid file, so
+it is still in force when you reopen it. Flashcard decks use
 `question :: answer` or `Q:`/`A:` blocks. Show the answer, then rate it
 Again, Hard, Good, or Easy. Review schedules in the SM-2 style are saved
 in `.a11ynotebook/flashcards.json`, and changing a question or answer
@@ -1280,7 +1323,7 @@ copy of your work elsewhere before closing and reopening to reload.
 
 After you explicitly turn on scoped annotation and checkpoint protection
 in an unlocked version-3 library, edits to outlines, mind maps,
-flashcards, and CSV/Markdown grids are saved as checkpoints 750 ms
+flashcards, and grids are saved as checkpoints 750 ms
 after you stop typing. Without that permission, saved recovery is off
 and there is no plain-text draft fallback. The files themselves stay
 ordinary files. Checkpoints keep the saved starting point and its hash,
@@ -1477,11 +1520,14 @@ cell announces its value first and then its coordinate, for example
 headers: when you move into a cell, the screen reader also announces
 the column header and the row header for that cell, for example the
 column header "Amount" and the row header "Rent". To use a different
-row or column as the headers, open the context menu on a cell
-(Shift+F10, Applications key, or right-click) and choose **Set row N
-as header row** or **Set column X as header column**; on Windows,
-NVDA+Shift+C and NVDA+Shift+R do the same for the active cell.
-**Reset automatic headers** goes back to the first row and column with text.
+row or column as the headers, press **Alt+Shift+C** to make the
+current row the header row or **Alt+Shift+R** to make the current
+column the header column — the same keys on Windows and Mac, working
+while the grid has focus and no cell edit is open. The context menu on
+a cell (Shift+F10, Applications key, or right-click) does the same:
+choose **Set row N as header row** or **Set column X as header
+column**. **Reset automatic headers** goes back to the first row and
+column with text.
 A header choice is saved with the spreadsheet, per sheet, so it is
 still in force when you close and reopen the file. Column letters
 continue past Z — AA, AB, and so on — so a column grown past the
@@ -1490,11 +1536,10 @@ no two columns share a letter.
 
 **Edit a cell.** Press **F2** to edit the active cell, or just start
 typing — typing replaces the cell with what you type, including
-capital letters. A screen-reader command such as NVDA+Shift+C (set
-column headers) never types into a cell: on Windows the app catches
-the command before NVDA swallows the Insert key and assigns the
-headers instead.
-Double-clicking a cell edits it too. **Enter** saves the new value and moves down,
+capital letters. NVDA's own header commands (Shift+Insert+C and
+Shift+Insert+R) belong to Word and Excel and do not assign headers
+here; use Alt+Shift+C and Alt+Shift+R instead. Double-clicking a cell
+edits it too. **Enter** saves the new value and moves down,
 **Shift+Enter** saves and moves up, **Tab** saves and moves to the next
 cell, and **Escape** cancels and restores the old value. To undo a
 change you already saved in the cell, press **Ctrl+Z** while the grid

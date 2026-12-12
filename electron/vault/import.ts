@@ -11,7 +11,7 @@ import { parseXlsWorkbook } from './xls-reader';
 import { parsePptxDeck } from './pptx-parser';
 import { parseOdpDeck } from './odp-parser';
 import { convertRtfToHtml, isRtfSource } from './rtf';
-import { createAssetRegistry, assetTypes } from '../../src/shared/assets';
+import { cognitiveAssetInfoForPath, createAssetRegistry, assetTypes } from '../../src/shared/assets';
 import { defaultImportAs, type ImportAsType } from '../../src/shared/import-types';
 import { isAudioPath } from '../../src/shared/audio';
 import { detectPdfXfa } from '../../src/shared/pdf-form';
@@ -252,7 +252,24 @@ export async function readImportSource(source: string, assertCurrent: () => void
       'Choose a supported note, document, image, audio, or cognitive asset. There is no internal importer for this format; use Open With for supported external documents.',
     );
   const extension = path.extname(source).toLowerCase();
-  const limit = ['.pdf', '.epub', '.docx', '.doc', '.xlsx', '.ods', '.xls', '.a11ysheet', '.pptx', '.odp', '.webm', '.mp3', '.wav', '.m4a', '.ogg', '.flac'].includes(extension)
+  const limit = [
+    '.pdf',
+    '.epub',
+    '.docx',
+    '.doc',
+    '.xlsx',
+    '.ods',
+    '.xls',
+    '.a11ysheet',
+    '.pptx',
+    '.odp',
+    '.webm',
+    '.mp3',
+    '.wav',
+    '.m4a',
+    '.ogg',
+    '.flac',
+  ].includes(extension)
     ? 40 * 1024 * 1024
     : IMAGE_TYPES[extension] || extension === '.rtf'
       ? 20 * 1024 * 1024
@@ -357,6 +374,10 @@ export function convertImportedBytes(
   bytes: Buffer,
   importAs?: ImportAsType,
 ): { bytes: Buffer; extension: string } {
+  // A cognitive tool's compound extension is its identity: importing
+  // "Plan.grid.md" keeps ".grid.md", so it stays a Grid.
+  const asset = cognitiveAssetInfoForPath(source);
+  if (asset) return { bytes, extension: asset.extension };
   const extension = path.extname(source).toLowerCase();
   const type = importAs ?? defaultImportAs(source);
   if (type === 'note') {

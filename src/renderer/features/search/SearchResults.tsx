@@ -1,4 +1,5 @@
 import { normalizeDateText } from '../../../shared/calendar';
+import { assetTypeLabelForPath, libraryItemDisplayName } from '../../../shared/assets';
 import type { VaultSearchQuery, VaultSearchResult } from '../../../shared/search';
 
 export type SearchScope = 'current' | 'library';
@@ -24,6 +25,21 @@ export const KIND_LABELS: Record<VaultSearchResult['kind'], string> = {
   reminder: 'Reminder',
   appointment: 'Appointment',
 };
+
+/**
+ * The type a search result is announced with. A cognitive tool reads
+ * with its short type name ("Grid: Plan", "Flashcards: Deck") through
+ * the shared asset registry, never as a note; everything else keeps
+ * its kind label.
+ */
+export function searchResultTypeLabel(result: VaultSearchResult): string {
+  return (result.path ? assetTypeLabelForPath(result.path) : undefined) ?? KIND_LABELS[result.kind];
+}
+
+/** The title a search result shows: a cognitive tool without its compound extension. */
+export function searchResultTitle(result: VaultSearchResult): string {
+  return result.path && assetTypeLabelForPath(result.path) ? libraryItemDisplayName(result.path) : result.title;
+}
 
 export default function SearchResults({
   filters,
@@ -101,8 +117,8 @@ export default function SearchResults({
           </select>
         </label>
         <p>
-          Tasks, reminders, and appointments have no tags and no modified date, so the tag and modified-date
-          filters exclude them; appointments belong to no notebook, so the notebook filter excludes them too.
+          Tasks, reminders, and appointments have no tags and no modified date, so the tag and modified-date filters
+          exclude them; appointments belong to no notebook, so the notebook filter excludes them too.
         </p>
         <label>
           Search tag
@@ -134,12 +150,8 @@ export default function SearchResults({
           <p>The changed-date range is reversed, so the date filters are ignored.</p>
         ) : (
           <>
-            {invalidAfter ? (
-              <p>{invalidAfter} is not a real date, so the “on or after” filter is ignored.</p>
-            ) : null}
-            {invalidBefore ? (
-              <p>{invalidBefore} is not a real date, so the “on or before” filter is ignored.</p>
-            ) : null}
+            {invalidAfter ? <p>{invalidAfter} is not a real date, so the “on or after” filter is ignored.</p> : null}
+            {invalidBefore ? <p>{invalidBefore} is not a real date, so the “on or before” filter is ignored.</p> : null}
           </>
         )}
       </details>
@@ -160,7 +172,7 @@ export default function SearchResults({
                     data-path={result.path}
                     onClick={() => onOpen(result)}
                   >
-                    {KIND_LABELS[result.kind]}: {result.title}
+                    {searchResultTypeLabel(result)}: {searchResultTitle(result)}
                   </button>
                   <p>{result.snippet}</p>
                   <small>

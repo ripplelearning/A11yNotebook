@@ -32,8 +32,8 @@ const wordNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const relNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const typesNs = 'http://schemas.openxmlformats.org/package/2006/content-types';
 
-function typingSpeedsDocx(): Buffer {
-  const document = `<w:document xmlns:w="${wordNs}"><w:body><w:p><w:r><w:t>Typing speeds vary widely.</w:t></w:r></w:p><w:p><w:r><w:t>Practice improves accuracy over time.</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`;
+function typingSpeedsDocx(firstParagraph = 'Typing speeds vary widely.'): Buffer {
+  const document = `<w:document xmlns:w="${wordNs}"><w:body><w:p><w:r><w:t>${firstParagraph}</w:t></w:r></w:p><w:p><w:r><w:t>Practice improves accuracy over time.</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`;
   return zip({
     '[Content_Types].xml': `<Types xmlns="${typesNs}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `<Relationships xmlns="${relNs}"><Relationship Id="doc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
@@ -182,6 +182,40 @@ test('a plain copied .docx still opens and reads', async () => {
     await openDocx(page, 'Copied.docx');
     await expect(page.getByText('Practice improves accuracy over time.')).toBeVisible();
     await expect(page.getByText('No annotations for this document.')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await closeApp(app, paths);
+  }
+});
+
+test('a .docx changed on disk while open offers a focused Reopen button that reloads it', async () => {
+  let app: ElectronApplication | null = null;
+  const { paths } = seedAliusDocxLibrary();
+  try {
+    const launched = await launchApp(paths.userDataDir);
+    app = launched.app;
+    const page = launched.page;
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+    await openDocx(page, 'Copied.docx');
+    // A genuine external change while she is reading: no automatic
+    // reload and no silent keep-old. The message appears with focus
+    // on the Reopen document button.
+    writeFileSync(
+      path.join(paths.libraryDir, 'Docs', 'Copied.docx'),
+      typingSpeedsDocx('Typing speeds were updated externally.'),
+    );
+    await expect(page.getByText('The document changed. Reopen it to continue reading.')).toBeVisible({
+      timeout: 30000,
+    });
+    const reopen = page.getByRole('button', { name: 'Reopen document' });
+    await expect(reopen).toBeFocused();
+    await expect(page.getByText('Typing speeds were updated externally.')).toHaveCount(0);
+    await reopen.click();
+    await expect(page.getByText('Typing speeds were updated externally.')).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText('The document changed. Reopen it to continue reading.')).toHaveCount(0);
+    // Focus lands on the document heading after the reload.
+    await expect(page.getByRole('heading', { name: 'Typing Speeds' })).toBeFocused();
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

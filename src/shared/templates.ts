@@ -28,6 +28,62 @@ export function missingBuiltInTemplates(templatePaths: string[]): NoteTemplate[]
   return BUILT_IN_TEMPLATES.filter((template) => !present.has(template.name.toLowerCase()));
 }
 
+/** The display name of a template file: its file name without the extension. */
+export function templateDisplayName(name: string): string {
+  return name.replace(/\.(?:md|html|htm|txt)$/i, '');
+}
+
+/**
+ * The folder a template lives in, as a library-relative path
+ * ("Templates" or "Templates/Work"), or null when the path is not a
+ * template. Nested templates list flat in the Templates view, so this
+ * path is spoken with the template's name to tell same-named templates
+ * in different sub-folders apart.
+ */
+export function templateFolderPath(path: string): string | null {
+  if (!path.startsWith(`${TEMPLATES_FOLDER}/`)) return null;
+  return path.split('/').slice(0, -1).join('/');
+}
+
+export interface TemplateEntryLike {
+  path: string;
+  name: string;
+  kind: string;
+}
+
+/**
+ * Every template in a flattened entry list: a note under the Templates
+ * folder that is not a cognitive-tool asset. Built-in templates are
+ * ordinary files in that folder once seeded, so they are included with
+ * no special casing, and nested templates are included flat. Sorted by
+ * folder path, then name, so the order is stable by ear. Provenance is
+ * deliberately not required (a cloud-sync replacement drops the origin
+ * record; the file is still a template).
+ */
+export function listTemplateEntries<T extends TemplateEntryLike>(
+  entries: readonly T[],
+  isAsset: (path: string) => boolean = () => false,
+): T[] {
+  return entries
+    .filter((entry) => entry.kind === 'note' && templateFolderPath(entry.path) !== null && !isAsset(entry.path))
+    .sort((a, b) => {
+      const folderOrder = (templateFolderPath(a.path) ?? '').localeCompare(templateFolderPath(b.path) ?? '');
+      return folderOrder !== 0
+        ? folderOrder
+        : templateDisplayName(a.name).localeCompare(templateDisplayName(b.name));
+    });
+}
+
+/**
+ * What a template's button in the Templates view says: the name, the
+ * type, and — for a template in a sub-folder — its folder path.
+ */
+export function templateButtonLabel(entry: TemplateEntryLike): string {
+  const folder = templateFolderPath(entry.path);
+  const nested = folder !== null && folder !== TEMPLATES_FOLDER;
+  return `${templateDisplayName(entry.name)} — Template${nested ? ` — ${folder}` : ''}`;
+}
+
 /** Whether a template with this name already exists in the Templates folder. */
 export function templateNameExists(templatePaths: string[], name: string): boolean {
   const wanted = name.trim().toLowerCase();

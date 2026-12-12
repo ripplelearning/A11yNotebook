@@ -22,7 +22,15 @@ import {
   type CalendarAppointment,
 } from '../../src/shared/calendar';
 import { sanitizeBookmarkAnchor } from '../../src/shared/bookmark-anchors';
-import { isFavoriteShortcutSlot, nextFavoriteOrder, normalizeFavorite, validateFavoritesList } from '../../src/shared/favorites';
+import {
+  backfillFavoriteShortcuts,
+  isFavoriteShortcutSlot,
+  nextAvailableFavoriteShortcut,
+  nextFavoriteOrder,
+  normalizeFavorite,
+  validateFavoritesList,
+} from '../../src/shared/favorites';
+import { assetTypeIdForPath, libraryItemDisplayName } from '../../src/shared/assets';
 import { parseFrontMatter } from '../../src/shared/front-matter';
 import type { DocxStructure } from '../../src/shared/docx';
 import { parseDocxStructure } from './docx-parser';
@@ -357,9 +365,9 @@ export function createVaultService(
     return searchIndex.search(query);
   }
 
-  async function getTags(): Promise<string[]> {
+  async function getTags(notebook?: string): Promise<string[]> {
     if (!searchIndex || disposed) throw new Error('Open a library first.');
-    return searchIndex.getTags();
+    return searchIndex.getTags(notebook);
   }
 
   /**
@@ -2882,7 +2890,19 @@ export function createVaultService(
         }
       }),
     );
-    return existing.filter((favorite): favorite is VaultFavorite => favorite !== null);
+    const live = existing.filter((favorite): favorite is VaultFavorite => favorite !== null);
+    // Backfill on first favorites access (library load): favorites
+    // added before auto-assignment existed get the lowest free slots
+    // in display order, persisted so the assignment is stable. A
+    // favorite deliberately left without a shortcut is marked
+    // noShortcut and never touched. A failed write (read-only
+    // library folder) must not fail the read: the backfilled list is
+    // returned in memory and the same assignment recomputes next load.
+    const backfilled = backfillFavoriteShortcuts(live);
+    if (backfilled !== live) {
+      await writeFavoritesRaw(backfilled).catch(() => undefined);
+    }
+    return backfilled;
   }
 
   /** The favorite kind for a target, mirroring the library scan's classification. */
@@ -2905,18 +2925,32 @@ export function createVaultService(
     const target = await resolveEntry(relativePath);
     const favorites = await getFavorites();
     if (favorites.some((favorite) => favorite.path === relativePath)) return favorites;
-    const cleanAssetType =
-      assetType === 'grid' || assetType === 'markdown-grid' || assetType === 'flashcards' || assetType === 'outline' || assetType === 'mindmap'
-        ? assetType
-        : undefined;
+    // The path settles the asset type, whichever surface asked: a
+    // '.grid.md' favorite is a Grid and a '.cards.md' favorite is
+    // Flashcards even when the caller passed no type, and a '.csv'
+    // file is a spreadsheet favorite, never a Grid, even when an older
+    // caller still passes the old 'grid' type for it.
+    const cleanAssetType = assetTypeIdForPath(relativePath);
+    void assetType;
+    // Auto-assign the lowest free shortcut slot (Alt+1..Alt+9, then
+    // Alt+0), reusing freed slots; no shortcut when all ten are taken.
+    const shortcut = nextAvailableFavoriteShortcut(favorites);
+    const kind = await favoriteKindFor(relativePath, target);
     const next = [
       ...favorites,
       {
         id: randomUUID(),
         path: relativePath,
-        kind: await favoriteKindFor(relativePath, target),
-        name: name?.trim() ? name.trim().slice(0, 200) : path.basename(relativePath, path.extname(relativePath)),
+        kind,
+        // A notebook keeps its whole folder name (dots included); a
+        // file loses its extension, compound for cognitive tools.
+        name: name?.trim()
+          ? name.trim().slice(0, 200)
+          : kind === 'notebook'
+            ? (relativePath.split('/').at(-1) ?? relativePath)
+            : libraryItemDisplayName(relativePath),
         ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}),
+        ...(shortcut ? { shortcut } : {}),
         ...(cleanAssetType ? { assetType: cleanAssetType } : {}),
         order: nextFavoriteOrder(favorites),
         created: new Date().toISOString(),
@@ -2930,7 +2964,9 @@ export function createVaultService(
   async function toggleFavorite(relativePath: string): Promise<VaultFavorite[]> {
     const favorites = await getFavorites();
     if (favorites.some((favorite) => favorite.path === relativePath)) {
-      const next = favorites.filter((favorite) => favorite.path !== relativePath);
+      const next = backfillFavoriteShortcuts(
+        favorites.filter((favorite) => favorite.path !== relativePath),
+      );
       await writeFavoritesRaw(next);
       return next;
     }
@@ -2939,8 +2975,9 @@ export function createVaultService(
 
   async function removeFavorite(id: string): Promise<VaultFavorite[]> {
     const favorites = await getFavorites();
-    const next = favorites.filter((favorite) => favorite.id !== id);
-    if (next.length !== favorites.length) {
+    const remaining = favorites.filter((favorite) => favorite.id !== id);
+    const next = backfillFavoriteShortcuts(remaining);
+    if (next.length !== favorites.length || next !== remaining) {
       await writeFavoritesRaw(next);
     }
     return next;
@@ -2963,7 +3000,9 @@ export function createVaultService(
     }
     const next = favorites.map((item) => {
       if (patch.shortcut !== undefined && patch.shortcut !== '' && item.id !== id && item.shortcut === patch.shortcut) {
-        const rest = { ...item };
+        // The slot moved away from this favorite: mark it so backfill
+        // does not quietly hand it a different slot later.
+        const rest = { ...item, noShortcut: true };
         delete rest.shortcut;
         return rest;
       }
@@ -2975,8 +3014,14 @@ export function createVaultService(
         else delete updated.note;
       }
       if (patch.shortcut !== undefined) {
-        if (patch.shortcut) updated.shortcut = patch.shortcut;
-        else delete updated.shortcut;
+        if (patch.shortcut) {
+          updated.shortcut = patch.shortcut;
+          delete updated.noShortcut;
+        } else {
+          // An explicit "No shortcut" choice: backfill must keep it.
+          delete updated.shortcut;
+          updated.noShortcut = true;
+        }
       }
       return updated;
     });
@@ -2994,11 +3039,39 @@ export function createVaultService(
     if (!validated) throw new Error('Favorites list is invalid.');
     const existing = await getFavorites();
     const existingPaths = new Set(existing.map((favorite) => favorite.path));
+    // A staged row may be new to the list (Manage dialog add, browse
+    // add): what must exist is its target, not a prior favorite record
+    // for it. Checking membership in the old list instead rejected
+    // every staged add at Apply (1.9.37 retest). A new row's kind is
+    // recomputed from its target, as addFavorite does, so a staged
+    // record cannot mislabel its target type.
+    const checked: VaultFavorite[] = [];
     for (const favorite of validated) {
-      if (!existingPaths.has(favorite.path)) throw new Error('A favorite target no longer exists.');
+      let target: string;
+      try {
+        target = await resolveEntry(favorite.path);
+      } catch {
+        throw new Error('A favorite target no longer exists.');
+      }
+      if (existingPaths.has(favorite.path)) {
+        checked.push(favorite);
+      } else {
+        // The path settles the asset type for a staged add too: a
+        // '.grid.md' row is a Grid even if the staged record carried
+        // no type, and a '.csv' row never keeps a stale 'grid' type.
+        const assetType = assetTypeIdForPath(favorite.path);
+        const staged = { ...favorite, kind: await favoriteKindFor(favorite.path, target) };
+        if (assetType) staged.assetType = assetType;
+        else delete staged.assetType;
+        checked.push(staged);
+      }
     }
-    await writeFavoritesRaw(validated);
-    return validated;
+    // Staged removals in this same Apply may free a slot for a
+    // shortcut-less favorite that never had one assigned; a
+    // deliberate "No shortcut" (noShortcut) is left alone.
+    const next = backfillFavoriteShortcuts(checked);
+    await writeFavoritesRaw(next);
+    return next;
   }
 
   async function readReadingPositions(): Promise<ReadingPosition[]> {

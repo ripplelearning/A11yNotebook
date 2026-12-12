@@ -1,3 +1,5 @@
+import { cognitiveAssetInfoForPath } from './assets';
+
 /**
  * The "import as" choice: what a pasted or imported file becomes in the
  * library. A note is an editable Markdown, HTML, or plain-text note; a
@@ -63,6 +65,19 @@ const otherOption = (extension: string): ImportAsOption => ({
  * applies, the dialog asks nothing and imports that way.
  */
 export function importAsOptions(sourceName: string): ImportAsOption[] {
+  // A cognitive tool keeps its whole compound extension and its type:
+  // "Plan.grid.md" imports as a Grid, never as a note named "Plan.grid".
+  const asset = cognitiveAssetInfoForPath(sourceName.trim());
+  if (asset) {
+    return [
+      {
+        type: 'other',
+        label: asset.typeLabel,
+        description: `Keep it as a cognitive tool: it opens as ${asset.typeLabel} in Cognitive Tools.`,
+        extension: asset.extension,
+      },
+    ];
+  }
   const extension = sourceExtension(sourceName);
   switch (extension) {
     case '.docx':

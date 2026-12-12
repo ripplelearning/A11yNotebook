@@ -29,6 +29,8 @@ export function buildApplicationMenu(
     commandItem('show-assets'),
     commandItem('show-reminders'),
     commandItem('show-calendar'),
+    commandItem('show-favorites'),
+    commandItem('show-templates'),
     commandItem('organize-library'),
     { type: 'separator' },
     commandItem('toggle-right-pane', 'checkbox'),

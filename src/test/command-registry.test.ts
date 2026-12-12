@@ -5,6 +5,7 @@ import {
   dispatchCommand,
   getCommandById,
   getContextMenuCommands,
+  getPaletteCommands,
   getKeyboardShortcuts,
   matchesShortcut,
   toAriaKeyShortcut,
@@ -129,6 +130,25 @@ describe('command registry', () => {
     const context = createContext();
     expect(dispatchCommand('show-user-guide', context)).toBeUndefined();
     expect(context.showUserGuide).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists exactly Add to Favorites and Manage Favorites as palette favorites actions', () => {
+    const palette = getPaletteCommands();
+    // The dead context-menu duplicate must not shadow the working
+    // palette command; it stays available in context menus.
+    expect(palette.some((command) => command.id === 'context-favorite')).toBe(false);
+    expect(
+      getContextMenuCommands('tree-note').some((command) => command.id === 'context-favorite'),
+    ).toBe(true);
+    const favoritesActions = palette
+      .filter((command) => command.id === 'add-to-favorites' || command.id === 'manage-favorites')
+      .map((command) => command.label);
+    expect(favoritesActions).toEqual(['Add to Favorites', 'Manage Favorites']);
+    // No palette entry is a context-menu-only command whose handler
+    // needs a menu target (those closed the palette and did nothing).
+    expect(palette.every((command) => !command.contextOnly)).toBe(true);
+    expect(palette.some((command) => command.id === 'context-delete')).toBe(false);
+    expect(palette.some((command) => command.id === 'context-toggle-task')).toBe(false);
   });
 
   it('has unique command ids and labels', () => {

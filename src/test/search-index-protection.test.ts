@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -31,7 +31,7 @@ describe('search index with encrypted cache protection', () => {
     const index = createSearchIndex(root, adapter);
     await index.initialize();
     expect((await index.search({ text: 'findable' })).map((result) => result.path)).toEqual(['Note.md']);
-    expect(stored).toMatchObject({ version: 5, root });
+    expect(stored).toMatchObject({ version: 7, root });
     await expect(access(path.join(root, '.a11ynotebook', 'search-index.json'))).rejects.toThrow();
     await index.dispose();
   });
@@ -69,6 +69,48 @@ describe('search index with encrypted cache protection', () => {
     const index = createSearchIndex(root, adapter);
     await index.initialize();
     await expect(access(path.join(root, '.a11ynotebook', 'search-index.json'))).resolves.toBeUndefined();
+    await index.dispose();
+  });
+});
+
+describe('search index with protected file metadata (1.9.38 Area C)', () => {
+  it('reads removed tags from the protected store, never the plaintext sidecar', async () => {
+    const root = await vault();
+    await mkdir(path.join(root, '.a11ynotebook'), { recursive: true });
+    // A stale plaintext sidecar with no removals: if the index read
+    // it, the author tag would come back in the Tags list.
+    await writeFile(path.join(root, '.a11ynotebook', 'file-metadata.json'), JSON.stringify({}));
+    await writeFile(path.join(root, 'Page.webpage.html'), '<p>Some #authorTag text.</p>');
+    const adapter: SearchIndexProtectionAdapter = {
+      isProtected: () => false,
+      read: async () => null,
+      write: async () => undefined,
+      isFileMetadataProtected: () => true,
+      readFileMetadata: async () => ({
+        'Page.webpage.html': { tags: [], fields: {}, removedTags: ['authortag'] },
+      }),
+    };
+    const index = createSearchIndex(root, adapter);
+    await index.initialize();
+    expect(await index.getTags()).toEqual([]);
+    await index.dispose();
+  });
+
+  it('proceeds with no sidecar records while the protected store is locked', async () => {
+    const root = await vault();
+    await writeFile(path.join(root, 'Page.webpage.html'), '<p>Some #authorTag text.</p>');
+    const adapter: SearchIndexProtectionAdapter = {
+      isProtected: () => false,
+      read: async () => null,
+      write: async () => undefined,
+      isFileMetadataProtected: () => true,
+      readFileMetadata: async () => {
+        throw new Error('locked');
+      },
+    };
+    const index = createSearchIndex(root, adapter);
+    await index.initialize();
+    expect((await index.search({ text: 'findable' })).map((result) => result.path)).toEqual(['Note.md']);
     await index.dispose();
   });
 });
