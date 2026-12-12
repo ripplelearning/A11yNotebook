@@ -468,6 +468,40 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.38 re-fixes the 1.9.37 retest findings (import focus, docx
+  // reading, tags remove-all, Favorites add/delete, view
+  // announcements) and adds the Templates screen, the Add Favorite
+  // browse dialog, Cognitive Tools save locations, and Alt+Shift
+  // header shortcuts replacing the removed keyboard hook.
+  {
+    version: '1.9.38',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Alt+Shift+C makes the current row the header row and Alt+Shift+R makes the current column the header column, in spreadsheets and in Cognitive Tools Grid sheets alike, announcing “Row N is now the header row.” or “Column X is now the header column.” The shortcuts are fixed, work the same on Windows and Mac, and only work while the grid has focus and no cell edit is open; capital letters stay typable in all cells. The Windows keyboard hook from 1.9.37 is removed, so Shift+Insert+C and Shift+Insert+R type “C” and “R” again — use Alt+Shift+C and Alt+Shift+R instead.',
+          'Templates have their own screen (Ctrl+9), also reachable from Contents (“Templates (n)”), the View menu, and the command palette (“Templates view”). Every template is listed, built-ins included, nested templates flat with their folder path spoken (“Name — Template — Templates/Work”); Enter on a template creates a new note from it, and “Edit template” on its context menu opens the template itself for editing. The Templates folder stays in the Notebooks grid and count too.',
+          'Manage Favorites now has an “Add Favorite…” browse button, replacing “Add selected item”: check several items at once, grouped as Notebooks, Notes, Files, Links, Webpages, Templates, and Cognitive tools, with items that are already favorites shown checked, disabled, and marked “, already a favorite”. “Add selected to Favorites” stages them like the rest of Manage Favorites, announcing each with its shortcut and “Choose Apply to save.”; Apply announces “Favorites saved.”',
+          'Creating a Cognitive Tools asset now asks where to save it: “Save in” offers the Library root, any notebook or sub-section, and the Templates folder, with the current notebook preselected, and creation announces, for example, Created Grid "Plan" in Recipes. Saved assets appear in the Notes and Files grid with the short type names Grid and Flashcards (Outline and Mind map likewise).',
+          'New Grid sheets are Markdown grid files (.grid.md), and .csv is a spreadsheet everywhere. Existing .csv Grid sheets are not converted: they now open as spreadsheets, by extension, exactly like any other .csv file.',
+          'Cognitive tools saved at the library root now appear in their own “Library root cognitive tools” grid in Notes and Files, with a one-time offer to move them into a notebook (“Move them to a notebook…”); choosing “Keep at the library root” is remembered for that library and the offer is not shown again there.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Re-fix: when a pasted or imported file can import more than one way, the Import dialog now opens with focus on the checked Import As option — not the File name textbox — and the option’s description is spoken with it; the Make a copy / Create an Alius descriptions are spoken too. Single-type files keep their previous opening focus.',
+          'Re-fix: a .docx imported as a file opens and reads normally again, instead of saying “The document changed. Reopen it to continue reading.” If the document genuinely changes on disk while it is open, that message now comes with a “Reopen document” button, focused so it can be activated at once; reopening reloads the document and lands focus on its heading. Nothing reloads automatically.',
+          'Re-fix: “Remove all tags” is offered whenever any tags are showing, including a captured webpage whose only tags are the author’s own, and removing all tags now sticks — it also hides hashtags in a note’s body without ever editing the note text. Announcements say, for example, “Removed all tags. Hidden 2 tags from the file.” The Tags list now shows the current notebook only, sub-sections included, instead of the whole library; hidden tags stay in the suggestions, and picking one brings it back.',
+          'Re-fix: adding a favorite from Manage Favorites and from the command palette (“Add to Favorites” and “Manage Favorites”) works again, and adding announces the shortcut, for example “Added Plan to Favorites, shortcut Alt+1.” Shortcuts are now assigned automatically — the lowest free slot, Alt+1 through Alt+9 then Alt+0, reusing freed slots and never duplicating one — including a backfill for existing favorites that had no shortcut; a favorite deliberately set to “No shortcut” keeps having none, and when all ten slots are taken the announcement is just “Added Plan to Favorites.”',
+          'Favorited items now read with a suffix in the Notes and Files and Notebooks grids — “Plan, favorite, Alt+1”, or “Plan, favorite” with no shortcut — while non-favorites display exactly as before. Re-fix: deleting a favorite in Manage Favorites now lands focus on the next favorite’s Remove button (the previous one’s at the end of the list, Apply when none remain), the removal stages for Apply, and Ctrl+number view shortcuts keep working afterward.',
+          'Bullet and number markers in front of buttons and links are removed across the app; the lists themselves, and their announcements (“list, 5 items” and each item’s position), are kept. Text lists in notes and the User Guide keep their markers.',
+          'Re-fix: Ctrl+1, Ctrl+2, Ctrl+3, and Ctrl+4 now announce the view they land on, with its context — “Libraries in [library]”, “Notebooks in [library]”, “Notes and Files in [notebook]”, “Tasks in [library]” — and focus lands in that view’s grid on the selected row, matching Ctrl+0, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, and Ctrl+9.',
+          'The native View menu now includes Favorites view, which was missing, alongside Templates view.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.38')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.39')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -153,6 +153,20 @@ describe('release notes by version', () => {
     );
   });
 
+  it("1.9.38 re-fixes the 1.9.37 retest findings and adds Templates screen, browse add, and Alt+Shift headers: six new items and eight fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.38');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(14);
+    expect(allItems(sections).join('\n')).toContain('The Windows keyboard hook from 1.9.37 is removed');
+    expect(allItems(sections).join('\n')).toContain('Shift+Insert+C and Shift+Insert+R type');
+    expect(allItems(sections).join('\n')).toContain('Existing .csv Grid sheets are not converted');
+    expect(allItems(sections).join('\n')).toContain('Templates have their own screen (Ctrl+9)');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: “Remove all tags” is offered whenever any tags are showing');
+    expect(allItems(sections)).not.toContain(
+      'Favorites are here: mark any notebook, sub-section, note, file, template, link, spreadsheet, captured webpage, Grid sheet, or flashcard deck as a favorite, and open it from the Favorites tab (Ctrl+8) or the Favorites section in Contents. Alt+Ctrl+F favorites the selected item, Alt+0–Alt+9 open favorites whose shortcuts are assigned by picking a slot from a list in the Manage Favorites dialog, where changes are staged like Organize Library. A favorite carries a name plus an optional note; opening a template favorite creates a new note from it; a deleted favorite’s target vanishes silently; deleting a favorite asks for confirmation first.',
+    );
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -172,11 +186,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(117);
+    expect(items).toHaveLength(131);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      '“Remove all tags” in the metadata dialog now also hides the file’s own tags, including tags that came with a captured webpage. The dialog hides them; it never edits the page text. Tags removed in 1.9.35 stay hidden only once re-removed in the dialog.',
+      'The native View menu now includes Favorites view, which was missing, alongside Templates view.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

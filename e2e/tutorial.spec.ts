@@ -80,13 +80,13 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.37 fixes the 1.9.36
-    // retest findings and adds Favorites.
-    await expect(whatsNew.getByText(/Favorites are here/)).toBeVisible();
-    await expect(whatsNew.getByText(/The Import dialog now asks how to import/)).toBeVisible();
-    await expect(whatsNew.getByText(/Shift-Insert-C and Shift-Insert-R now assign/)).toBeVisible();
-    await expect(whatsNew.getByText(/Pressing Ctrl\+6, Ctrl\+7, or Ctrl\+0 now lands focus/)).toBeVisible();
-    await expect(whatsNew.getByText(/Remove all tags\u201d in the metadata dialog now also hides/)).toBeVisible();
+    // Only the running version's entries: 1.9.38 re-fixes the 1.9.37
+    // retest findings and adds the Templates screen.
+    await expect(whatsNew.getByText(/Alt\+Shift\+C makes the current row/)).toBeVisible();
+    await expect(whatsNew.getByText(/Templates have their own screen/)).toBeVisible();
+    await expect(whatsNew.getByText(/keyboard hook from 1\.9\.37 is removed/)).toBeVisible();
+    await expect(whatsNew.getByText(/Ctrl\+1, Ctrl\+2, Ctrl\+3, and Ctrl\+4 now announce/)).toBeVisible();
+    await expect(whatsNew.getByText(/Remove all tags\u201d is offered whenever/)).toBeVisible();
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
     await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);
