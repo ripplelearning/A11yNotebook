@@ -80,13 +80,15 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.39 re-ships the
-    // unpublished 1.9.38 batch (1.9.37 retest re-fixes, Templates screen).
+    // Only the running version's entries: 1.9.40 re-ships the
+    // unpublished 1.9.38/1.9.39 batch (1.9.37 retest re-fixes,
+    // Templates screen) plus the two save-reliability fixes.
     await expect(whatsNew.getByText(/Alt\+Shift\+C makes the current row/)).toBeVisible();
     await expect(whatsNew.getByText(/Templates have their own screen/)).toBeVisible();
     await expect(whatsNew.getByText(/keyboard hook from 1\.9\.37 is removed/)).toBeVisible();
     await expect(whatsNew.getByText(/Ctrl\+1, Ctrl\+2, Ctrl\+3, and Ctrl\+4 now announce/)).toBeVisible();
     await expect(whatsNew.getByText(/Remove all tags\u201d is offered whenever/)).toBeVisible();
+    await expect(whatsNew.getByText(/Choosing a transcription model now sticks/)).toBeVisible();
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
     await expect(whatsNew.getByText(/The Tasks view lists tasks again/)).toHaveCount(0);
