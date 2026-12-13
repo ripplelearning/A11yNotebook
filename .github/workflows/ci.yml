@@ -29,6 +29,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # docs/keyboard-shortcuts.md is generated from the command
+      # registry. The release workflow regenerates it and fails on a
+      # diff, which burned v1.9.38 unpublished when the generated file
+      # was hand-edited without teaching the generator. Run the same
+      # deterministic check here so it fails on the pull request
+      # instead of at tag time.
+      - name: Verify generated keyboard shortcuts are current
+        shell: bash
+        run: |
+          npm run docs:shortcuts
+          git diff --exit-code -- docs/keyboard-shortcuts.md
+
       - name: Type check
         run: npm run typecheck
 

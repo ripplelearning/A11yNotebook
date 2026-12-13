@@ -71,6 +71,7 @@ import {
 import { createVaultWatcher } from './watcher';
 import { readImport } from './import';
 import { createProvenanceStore, type Provenance } from './provenance';
+import { renameWithLockRetry } from './rename-retry';
 import { createProtectionStore } from './protection';
 import { createSupersededStore } from './superseded';
 import { formatLinkFile, isAllowedLinkUrl, isLinkPath, linkFileName, parseLinkUrl } from '../../src/shared/links';
@@ -899,8 +900,11 @@ export function createVaultService(
       if (expectedContent !== undefined && decodeNoteBytes(relativePath, await readFile(target)) !== expectedContent)
         throw new Error('Note changed on disk. Resolve the conflict before saving.');
       const retirePrevious = await preserveProvenance(relativePath, temporary, assertCurrent);
-      assertCurrent?.();
-      await rename(temporary, target);
+      // Rename over the existing file: on Windows a momentary lock
+      // (indexer, antivirus, sync client) refuses this with EPERM/
+      // EBUSY, so retry lock errors briefly instead of failing the
+      // save (see rename-retry.ts).
+      await renameWithLockRetry(temporary, target, assertCurrent);
       if (manifestEntry) recordManifestEntry(relativePath, manifestEntry);
       await retirePrevious().catch(() => undefined);
     } finally {
@@ -949,8 +953,11 @@ export function createVaultService(
       await resolveEntry(path.relative(root, temporary));
       await resolveEntry(relativePath);
       const retirePrevious = await preserveProvenance(relativePath, temporary, assertCurrent);
-      assertCurrent?.();
-      await rename(temporary, target);
+      // Rename over the existing file: on Windows a momentary lock
+      // (indexer, antivirus, sync client) refuses this with EPERM/
+      // EBUSY, so retry lock errors briefly instead of failing the
+      // save (see rename-retry.ts).
+      await renameWithLockRetry(temporary, target, assertCurrent);
       if (manifestEntry) recordManifestEntry(relativePath, manifestEntry);
       await retirePrevious().catch(() => undefined);
       await refreshSearchIndex();
@@ -3235,8 +3242,11 @@ export function createVaultService(
       await resolveEntry(path.relative(root, temporary));
       await resolveEntry(relativePath);
       const retirePrevious = await preserveProvenance(relativePath, temporary, assertCurrent);
-      assertCurrent?.();
-      await rename(temporary, target);
+      // Rename over the existing file: on Windows a momentary lock
+      // (indexer, antivirus, sync client) refuses this with EPERM/
+      // EBUSY, so retry lock errors briefly instead of failing the
+      // save (see rename-retry.ts).
+      await renameWithLockRetry(temporary, target, assertCurrent);
       await retirePrevious().catch(() => undefined);
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
