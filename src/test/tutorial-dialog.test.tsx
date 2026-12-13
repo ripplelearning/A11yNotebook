@@ -65,13 +65,15 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.39 re-ships the
-    // unpublished 1.9.38 batch (1.9.37 retest re-fixes, Templates screen).
+    // Only the running version's entries: 1.9.40 re-ships the
+    // unpublished 1.9.38/1.9.39 batch (1.9.37 retest re-fixes,
+    // Templates screen) plus the two save-reliability fixes.
     expect(screen.getByText(/Alt\+Shift\+C makes the current row/)).toBeInTheDocument();
     expect(screen.getByText(/Templates have their own screen/)).toBeInTheDocument();
     expect(screen.getByText(/keyboard hook from 1\.9\.37 is removed/)).toBeInTheDocument();
     expect(screen.getByText(/Ctrl\+1, Ctrl\+2, Ctrl\+3, and Ctrl\+4 now announce/)).toBeInTheDocument();
     expect(screen.getByText(/Remove all tags\u201d is offered whenever/)).toBeInTheDocument();
+    expect(screen.getByText(/Choosing a transcription model now sticks/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
