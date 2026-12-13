@@ -133,10 +133,14 @@ test('denied microphone shows the blocked dialog with Retry, and Alt+Ctrl+D retr
 
     // Cancel closes it; Alt+Ctrl+D again goes straight back to the
     // blocked dialog — the model is already chosen, so no model
-    // dialog appears a second time.
+    // dialog appears a second time. (A background settings save queued
+    // behind the model choice used to overwrite the choice, so this
+    // step intermittently opened the model chooser instead; settings
+    // saves now chain on each other — see settings-persist.ts.)
     await blocked.getByRole('button', { name: 'Cancel' }).click();
     await expect(blocked).toHaveCount(0);
     await pressShortcut(page, 'Control+Alt+D');
+    await expect(page.getByRole('dialog', { name: 'Choose a transcription model' })).toHaveCount(0);
     await chooseMicrophoneIfAsked(page);
     await expect(page.getByRole('alertdialog', { name: 'Microphone is blocked' })).toBeVisible({
       timeout: 15000,

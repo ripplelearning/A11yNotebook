@@ -56,6 +56,7 @@ import TutorialDialog, { readTutorialState, writeTutorialState } from './compone
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget, findViewGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
+import { createSettingsPersister, type SettingsPersister } from './settings-persist';
 import { addedToFavoritesMessage, favoriteGridSuffix } from '../shared/favorites';
 import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
 import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
@@ -1406,34 +1407,35 @@ export default function App() {
   // overwrite the stored settings file. Returns false when blocked.
   //
   // Saves run through one queue, in the order they started, and each
-  // save builds its next settings from the latest state at the moment
-  // it runs — never from the render its caller closed over. Two
+  // save builds its next settings from the settings the save ahead of
+  // it left — never from a snapshot captured before that save. Two
   // overlapping saves used to apply in completion order, so a snapshot
   // captured before a later choice could land after it and wipe that
   // choice, in memory and on disk: choosing a transcription model while
   // the library was still seeding its built-in templates (or recording
   // the last notebook) lost the model, and the next Alt+Ctrl+D opened
-  // the model chooser again instead of retrying the microphone. A
-  // failed save never blocks the saves behind it.
-  const persistSettingsQueueRef = useRef(Promise.resolve());
+  // the model chooser again instead of retrying the microphone. The
+  // queue alone did not close that hole: a queued save runs before
+  // React re-renders with the previous save's settings, so building on
+  // the rendered state still built on the pre-save snapshot. The
+  // persister keeps the chain itself, updated synchronously inside the
+  // queue (see settings-persist.ts). A failed save never blocks the
+  // saves behind it.
+  const settingsPersisterRef = useRef<SettingsPersister | null>(null);
+  if (!settingsPersisterRef.current) {
+    settingsPersisterRef.current = createSettingsPersister({
+      getBase: () => settingsRef.current,
+      save: (next) => window.a11yNotebook!.vault.saveSettings(next),
+      onSaved: (next) => setSettings(next),
+    });
+  }
   const persistSettings = useCallback(
     async (update: (prev: NotebookSettings) => NotebookSettings): Promise<boolean> => {
       if (settingsLoadFailed) {
         setStatusMessage('Settings did not load, so saving is disabled to protect your stored settings.');
         return false;
       }
-      const run = persistSettingsQueueRef.current.then(async () => {
-        const next = update(settingsRef.current);
-        await window.a11yNotebook!.vault.saveSettings(next);
-        setSettings(next);
-      });
-      persistSettingsQueueRef.current = run.catch(() => undefined);
-      try {
-        await run;
-        return true;
-      } catch {
-        return false;
-      }
+      return settingsPersisterRef.current!.persist(update);
     },
     [settingsLoadFailed],
   );
@@ -2070,16 +2072,38 @@ export default function App() {
     setSettingsVaultPath(undefined);
     setSettingsLoadFailed(false);
     if (securityLocked) return;
+    // A load that resolves after the user has already chosen a
+    // transcription model in this session carries a snapshot read
+    // before that choice: applying it as-is would drop the model from
+    // settings and clear its in-session confirmation, so the next
+    // Alt+Ctrl+D would open the model chooser again instead of
+    // retrying the microphone. Keep the confirmed choice over the
+    // stale snapshot, and keep it confirmed.
+    const confirmedAtLoadStart = transcriptionModelConfirmedRef.current;
+    const loadToken = settingsPersisterRef.current!.loadToken();
     void window.a11yNotebook?.vault
       .getSettings?.()
       .then((value) => {
         if (!cancelled) {
-          setSettings(value);
+          const confirmedDuringLoad =
+            transcriptionModelConfirmedRef.current !== null &&
+            transcriptionModelConfirmedRef.current !== confirmedAtLoadStart;
+          const loaded = confirmedDuringLoad
+            ? {
+                ...value,
+                transcriptionModel: transcriptionModelConfirmedRef.current ?? value.transcriptionModel,
+              }
+            : value;
+          // Adopt as the save chain's base only when no save landed
+          // while loading; otherwise the snapshot predates that save
+          // and adopting it would undo the save on the next write.
+          settingsPersisterRef.current!.adoptLoaded(loaded, loadToken);
+          setSettings(loaded);
           setSettingsVaultPath(vault?.path);
           setSettingsLoadFailed(false);
           // A new library (or a fresh launch) starts unconfirmed: only
           // a choice made in this session counts against the re-ask.
-          transcriptionModelConfirmedRef.current = null;
+          if (!confirmedDuringLoad) transcriptionModelConfirmedRef.current = null;
         }
       })
       .catch((error) => {
