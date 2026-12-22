@@ -262,13 +262,13 @@ test('Alt+Shift+C and Alt+Shift+R assign the header row and column', async () =>
     await b2.click();
     await expect(b2).toBeFocused();
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
     expect(await cellDescription(page, '300, B2')).toBe('Column header');
     expect(await cellDescription(page, '1200, B1')).toBe('');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, '300, B2')).toBeFocused();
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(statusLine(page)).toContainText('Column B is now the header column.', { timeout: 30000 });
+    await expect(page.locator('[aria-live="assertive"]')).toContainText('Column B is now the header column.', { timeout: 30000 });
     expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header');
     expect(await cellDescription(page, 'Food, A2')).toBe('Column header');
     await expect(page.getByRole('textbox')).toHaveCount(0);
@@ -391,7 +391,7 @@ test('letter and number headers are not announced, and the header row and column
     await expect(page.getByRole('menu')).toHaveCount(1);
     await expect(menu.getByRole('menuitem', { name: 'Set row 2 as header row' })).toBeVisible();
     await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
-    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
     expect(await cellDescription(page, '300, B2')).toBe('Column header');
     expect(await cellDescription(page, '1200, B1')).toBe('');
     expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
@@ -418,7 +418,7 @@ test('a header re-assignment survives closing and reopening the file', async () 
     await page.keyboard.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'Spreadsheet cell actions' });
     await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
-    await expect(statusLine(page)).toContainText('Row 2 is now the header row.', { timeout: 30000 });
+    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
     expect(await cellDescription(page, '300, B2')).toBe('Column header');
     // The assignment is stored in the library sidecar, not just in
     // memory: the write is fire-and-forget, so poll for the file.
