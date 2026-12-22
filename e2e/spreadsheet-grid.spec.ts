@@ -542,7 +542,7 @@ test('Tab-grown columns past 50 keep Excel-style letters and never restart at A'
     await expect(cell(page, 'empty, BA1')).toBeFocused();
     await expect(statusLine(page)).toContainText('Column BA added.', { timeout: 30000 });
     // The header row spells the new letters too.
-    const headers = await grid.locator('thead th').allTextContents();
+    const headers = await grid.locator('thead td').allTextContents();
     expect(headers.slice(-3)).toEqual(['AY', 'AZ', 'BA']);
 
     // The editor path grows the same way: type in the last column and
