@@ -645,6 +645,7 @@ export default function AssetsWorkspace({
           <GridEditor
             value={grid}
             path={asset.path}
+            openRequestVersion={selectionVersion}
             announce={announce}
             format="markdown"
             readOnly={busy || !!recovery?.draft}

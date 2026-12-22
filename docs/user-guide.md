@@ -1303,14 +1303,21 @@ mind-map trees use arrow keys to move, Enter for a new item on the same
 level, Tab and Shift+Tab to indent and outdent, and Alt+Up/Down to
 reorder. The mind-map picture is decoration; the accessible tree is the
 real content. Mind maps export to a new Markdown outline without
-overwriting an export that already exists. Grids use arrow keys, Home
-and End, and Ctrl+Home/End to move; Enter or F2 to edit, Enter to save
-the cell, Escape to cancel, and Shift+Enter for a line break inside a
-cell. Space sorts the focused column header; labelled controls sort and
-change rows and columns. Alt+Shift+C makes the current row the header
-row and Alt+Shift+R makes the current column the header column, the
-same as in a spreadsheet; the choice is saved with the grid file, so
-it is still in force when you reopen it. Flashcard decks use
+overwriting an export that already exists. Opening a Grid moves focus
+into its first cell. Grids work like spreadsheets: arrow keys, Home and
+End, and Ctrl+Home/End move; Shift+Arrow selects more cells; typing or
+F2 edits a cell, Enter saves the edit and moves down, Shift+Enter adds
+a line break inside a cell, and Escape cancels. Tab moves to the next
+cell, Delete or Backspace clears the selected cells, Ctrl+C copies,
+Ctrl+X cuts, Ctrl+V pastes, and Ctrl+Z undoes. Space pressed in a
+header cell sorts by that header column or row; Space elsewhere types,
+and the Sort button still sorts its column. Alt+Shift+C makes the
+current row the header row and Alt+Shift+R makes the current column
+the header column, the same as in a spreadsheet, and the cell menu
+(Shift+F10 or right-click) sets the same headers and inserts a row
+above or a column to the left of the focused cell; the header choice
+is saved with the grid file, so it is still in force when you reopen
+it. Flashcard decks use
 `question :: answer` or `Q:`/`A:` blocks. Show the answer, then rate it
 Again, Hard, Good, or Easy. Review schedules in the SM-2 style are saved
 in `.a11ynotebook/flashcards.json`, and changing a question or answer

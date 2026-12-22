@@ -1,13 +1,42 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { moveGridFocus, serializeCsv, serializeGridMarkdown, sortGrid, type GridData } from '../../../shared/assets';
+import {
+  insertGridColumnLeft,
+  insertGridRowAbove,
+  serializeCsv,
+  serializeGridMarkdown,
+  sortGrid,
+  sortGridByRow,
+  type GridData,
+} from '../../../shared/assets';
 import { columnLabel } from '../../../shared/spreadsheet';
-import { headerCellIdentity, headersForCell, type HeaderOverrides } from '../../../shared/spreadsheet-grid';
+import {
+  buildMergedCellMap,
+  cellReference,
+  clampPosition,
+  describeSelection,
+  headerCellIdentity,
+  headersForCell,
+  isCellInSelection,
+  moveActive,
+  moveBlock,
+  movePage,
+  moveToEdge,
+  normalizeSelection,
+  parseTabSeparated,
+  selectionCellCount,
+  serializeRange,
+  type GridPosition,
+  type GridSelection,
+  type HeaderOverrides,
+} from '../../../shared/spreadsheet-grid';
 import {
   gridHeaderSheetName,
   isEmptyHeaderOverrides,
   type SpreadsheetHeadersBySheet,
 } from '../../../shared/spreadsheet-headers';
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
+import { isLeakedScreenReaderChord, isScreenReaderModifierHeld } from '../../utils/screen-reader-keys';
+import { readSystemClipboardText, writeSystemClipboardText } from '../../system-clipboard-text';
 
 export interface GridEditorProps {
   value: GridData;
@@ -21,11 +50,54 @@ export interface GridEditorProps {
    * the same sidecar spreadsheet headers use, so they survive closing
    * and reopening — and for a `.csv` grid they are the same assignment
    * the spreadsheet view shows for that file. Without a path, an
-   * assignment lasts only while the editor is open.
+   * assignment lasts only while the editor is open. Opening a grid
+   * file also moves focus to its first cell, once per opened path.
    */
   path?: string;
-  /** Announces a header assignment, in the spreadsheet's own wording. */
+  /**
+   * Bumped by the host each time this grid is opened from outside
+   * (Notes and Files, Favorites), so reopening the grid that is
+   * already open moves focus into its first cell again. Saves and
+   * reloads do not bump it and never steal focus.
+   */
+  openRequestVersion?: number;
+  /** Announces grid actions, in the spreadsheet's own wording where one exists. */
   announce?: (message: string) => void;
+}
+
+interface SortState {
+  kind: 'column' | 'row';
+  index: number;
+  direction: 'ascending' | 'descending';
+}
+
+/** One grid undo step: the grid, headers, sort, and selection before the change. */
+interface GridUndoStep {
+  value: GridData;
+  headerOverrides: HeaderOverrides;
+  sort: SortState | undefined;
+  selection: GridSelection;
+}
+
+const FIRST_CELL: GridSelection = { anchor: { row: 0, column: 0 }, active: { row: 0, column: 0 } };
+// A grid has no merged cells; the shared movement helpers take the
+// spreadsheet's merged map, so they get an empty one.
+const NO_MERGED_CELLS = buildMergedCellMap([]);
+const UNDO_STACK_LIMIT = 50;
+/**
+ * How long a grid announcement waits before it is handed to the status
+ * region. The confirmation must land after any focus move from the
+ * same action (returning from the cell menu to the cell), or the
+ * screen reader speaks the focused cell over it and the confirmation
+ * is never heard — the 1.9.40 retest's header-assignment complaint.
+ * This mirrors the settle delay in status-announcer.ts, so the
+ * confirmation follows the cell announcement either way the host
+ * wires the announce prop.
+ */
+const ANNOUNCE_SETTLE_MS = 60;
+
+function copyGrid(value: GridData): GridData {
+  return { columns: [...value.columns], rows: value.rows.map((row) => [...row]) };
 }
 
 export default function GridEditor({
@@ -35,15 +107,43 @@ export default function GridEditor({
   format: defaultFormat,
   readOnly = false,
   path,
+  openRequestVersion,
   announce,
 }: GridEditorProps) {
-  const [active, setActive] = useState({ row: 0, column: 0 });
-  const [editing, setEditing] = useState<{ row: number; column: number; text: string }>();
-  const [sort, setSort] = useState<{ column: number; direction: 'ascending' | 'descending' }>();
+  const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
+  const [editing, setEditing] = useState<{
+    row: number;
+    column: number;
+    text: string;
+    origin: 'type' | 'f2';
+  }>();
+  const [sort, setSort] = useState<SortState>();
   const [format, setFormat] = useState<'csv' | 'markdown'>(defaultFormat ?? 'csv');
+  // The cell the context menu was opened for, with its screen position.
+  const [cellMenu, setCellMenu] = useState<{ row: number; column: number; x: number; y: number } | null>(null);
+  const [cellMenuPosition, setCellMenuPosition] = useState({ x: 0, y: 0 });
   const cells = useRef(new Map<string, HTMLTableCellElement>());
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const cellMenuRef = useRef<HTMLDivElement | null>(null);
   const ignoreBlur = useRef(false);
   const pendingFocus = useRef(false);
+  const gridHasFocus = useRef(false);
+  // In-app copy when the system clipboard is unavailable, mirroring
+  // the spreadsheet: copy stores the tab-separated text here too, and
+  // paste falls back to it when reading the system clipboard fails.
+  const internalClipboard = useRef<string | null>(null);
+  const undoStack = useRef<GridUndoStep[]>([]);
+  const redoStack = useRef<GridUndoStep[]>([]);
+  // The last value this editor handed to onChange. A value arriving
+  // from outside (discard edits, a reload) is not ours, and the undo
+  // history built on the old value must not resurrect it.
+  const emittedValue = useRef(value);
+  const announceTimer = useRef<ReturnType<typeof setTimeout>>();
+  const announceGeneration = useRef(0);
+  // The path whose grid already took focus on open; a save or reload
+  // for the same path must not steal focus back to the first cell.
+  const focusedPath = useRef<string | null>(null);
+  const focusedOpenRequest = useRef<number | undefined>(undefined);
   // The header row and column in force. The columns row (row 1) is the
   // header row until Alt+Shift+C assigns another row, exactly as a
   // spreadsheet's automatic headers stand until re-assigned; there is
@@ -58,20 +158,57 @@ export default function GridEditor({
   const columnHeaderId = `${headerDescriptionId}-column-header`;
   const rowHeaderId = `${headerDescriptionId}-row-header`;
   const headerCellIdPrefix = `${headerDescriptionId}-header-cell`;
-  const headerRow =
-    headerOverrides.row !== undefined && headerOverrides.row < value.rows.length + 1 ? headerOverrides.row : 0;
+  const rowCount = value.rows.length + 1;
+  const columnCount = value.columns.length;
+  const bounds = { rowCount, columnCount };
+  const headerRow = headerOverrides.row !== undefined && headerOverrides.row < rowCount ? headerOverrides.row : 0;
   const headerColumn =
-    headerOverrides.column !== undefined && headerOverrides.column < value.columns.length
-      ? headerOverrides.column
-      : undefined;
+    headerOverrides.column !== undefined && headerOverrides.column < columnCount ? headerOverrides.column : undefined;
+  const position = clampPosition(selection.active.row, selection.active.column, bounds);
+  const key = (row: number, column: number) => `${row}:${column}`;
+  const cellText = (row: number, column: number): string =>
+    row === 0 ? (value.columns[column] ?? '') : (value.rows[row - 1]?.[column] ?? '');
+
+  /** Announce after the focus move from the same action settles; see ANNOUNCE_SETTLE_MS. */
+  const announceGrid = (message: string) => {
+    if (!announce) return;
+    const generation = ++announceGeneration.current;
+    clearTimeout(announceTimer.current);
+    announceTimer.current = setTimeout(() => {
+      // A newer grid announcement supersedes a pending one, so a stale
+      // confirmation never overwrites the answer to the latest action.
+      if (generation === announceGeneration.current) announce(message);
+    }, ANNOUNCE_SETTLE_MS);
+  };
+  // Install the screen-reader modifier tracker while the grid is
+  // open, so an Insert press that precedes the first typed character
+  // is already being tracked when a leaked chord arrives.
+  useEffect(() => {
+    isScreenReaderModifierHeld();
+  }, []);
+  useEffect(
+    () => () => {
+      announceGeneration.current += 1;
+      clearTimeout(announceTimer.current);
+    },
+    [],
+  );
+
   const loadedPathRef = useRef(path);
   useEffect(() => {
-    // A different grid file starts from its own stored assignment.
+    // A different grid file starts from its own stored assignment,
+    // selection, and undo history.
     if (loadedPathRef.current !== path) {
       loadedPathRef.current = path;
       setHeaderOverrides({});
       storedHeadersRef.current = {};
       assignedBeforeLoadRef.current = false;
+      setSelection(FIRST_CELL);
+      setEditing(undefined);
+      setCellMenu(null);
+      setSort(undefined);
+      undoStack.current = [];
+      redoStack.current = [];
     }
     if (!path) return;
     let cancelled = false;
@@ -90,76 +227,771 @@ export default function GridEditor({
       cancelled = true;
     };
   }, [path]);
-  const assignHeaders = (next: HeaderOverrides, message: string) => {
-    assignedBeforeLoadRef.current = true;
-    setHeaderOverrides(next);
-    // Header cells change element (th/td) when the assignment moves,
-    // which replaces the focused cell; put focus back on the same
-    // coordinates once the new cells render.
-    pendingFocus.current = true;
-    announce?.(message);
+
+  // Opening a grid file lands focus in the grid's first cell, once per
+  // opened path — like opening a spreadsheet — instead of leaving
+  // focus in the Notes and Files grid. Saves and reloads for the same
+  // path never re-steal it. Creating a grid is the one exception the
+  // workspace owns: after a create it focuses the Asset file select
+  // once loading finishes, which runs after this and wins.
+  useEffect(() => {
     if (!path) return;
-    const saveHeaders = window.a11yNotebook?.vault?.saveSpreadsheetHeaders;
-    if (!saveHeaders) return;
-    // Wait for the stored assignment to arrive before writing, so an
-    // assignment made in the first moments cannot wipe another
-    // sheet's stored entry for this file.
-    void (headersLoadRef.current ?? Promise.resolve()).then(() => {
-      const bySheet: SpreadsheetHeadersBySheet = { ...storedHeadersRef.current };
-      const sheetName = gridHeaderSheetName(path);
-      if (isEmptyHeaderOverrides(next)) delete bySheet[sheetName];
-      else bySheet[sheetName] = next;
-      storedHeadersRef.current = bySheet;
-      return saveHeaders(path, bySheet);
-    }).catch(() => {
-      announce?.('The header setting could not be saved. It will last only until this file is closed.');
-    });
-  };
+    if (focusedPath.current === path && focusedOpenRequest.current === openRequestVersion) return;
+    const first = cells.current.get('0:0');
+    if (!first) return;
+    focusedPath.current = path;
+    focusedOpenRequest.current = openRequestVersion;
+    gridHasFocus.current = true;
+    pendingFocus.current = true;
+    setSelection(FIRST_CELL);
+    first.focus();
+  }, [path, openRequestVersion, rowCount, columnCount]);
+
+  // A value that did not come from this editor (discarded edits, a
+  // reload) invalidates the undo history built on the old value.
+  useEffect(() => {
+    if (value !== emittedValue.current) {
+      emittedValue.current = value;
+      undoStack.current = [];
+      redoStack.current = [];
+      setSort(undefined);
+    }
+  }, [value]);
+
   useEffect(() => {
     if (readOnly) setEditing(undefined);
   }, [readOnly]);
   useEffect(() => {
     if (defaultFormat) setFormat(defaultFormat);
   }, [defaultFormat]);
-  const position = moveGridFocus(active.row, active.column, '', value.rows.length + 1, value.columns.length);
-  const key = (row: number, column: number) => `${row}:${column}`;
+
+  // Row and column deletes can leave the selection past the end of
+  // the grid: pull it back in bounds.
   useEffect(() => {
-    if (pendingFocus.current) {
-      cells.current.get(key(position.row, position.column))?.focus();
-      pendingFocus.current = false;
+    setSelection((prev) => {
+      const anchor = clampPosition(prev.anchor.row, prev.anchor.column, { rowCount, columnCount });
+      const active = clampPosition(prev.active.row, prev.active.column, { rowCount, columnCount });
+      if (
+        anchor.row === prev.anchor.row &&
+        anchor.column === prev.anchor.column &&
+        active.row === prev.active.row &&
+        active.column === prev.active.column
+      )
+        return prev;
+      return { anchor, active };
+    });
+  }, [rowCount, columnCount]);
+
+  // Keep DOM focus on the active cell while the grid owns focus:
+  // arrow moves, commits, menu actions, and undo all land there. The
+  // editor textarea and the cell menu manage their own focus while
+  // they are open, and a change made from the buttons below the grid
+  // never steals focus back into it.
+  useEffect(() => {
+    if (editing || cellMenu) return;
+    if (!gridHasFocus.current && !pendingFocus.current) return;
+    pendingFocus.current = false;
+    cells.current.get(key(position.row, position.column))?.focus();
+  }, [selection, editing, cellMenu, position.row, position.column]);
+
+  // The editor textarea takes focus when it opens, caret at the end.
+  const editingRow = editing?.row;
+  const editingColumn = editing?.column;
+  useEffect(() => {
+    if (editingRow === undefined) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  }, [editingRow, editingColumn]);
+
+  // Opening the menu moves focus to its first item and clamps it into
+  // the viewport, like the spreadsheet cell menu.
+  useEffect(() => {
+    if (!cellMenu) return;
+    const element = cellMenuRef.current;
+    const first = element?.querySelector<HTMLElement>('[role="menuitem"]');
+    first?.focus();
+    if (element) {
+      const boundsRect = element.getBoundingClientRect();
+      setCellMenuPosition({
+        x: Math.max(0, Math.min(cellMenu.x, window.innerWidth - boundsRect.width)),
+        y: Math.max(0, Math.min(cellMenu.y, window.innerHeight - boundsRect.height)),
+      });
     }
-  }, [editing, position.row, position.column, value, headerOverrides]);
-  const focus = (row: number, column: number) => {
-    setActive({ row, column });
-    cells.current.get(key(row, column))?.focus();
+  }, [cellMenu]);
+
+  const persistHeaders = (next: HeaderOverrides) => {
+    if (!path) return;
+    const saveHeaders = window.a11yNotebook?.vault?.saveSpreadsheetHeaders;
+    if (!saveHeaders) return;
+    // Wait for the stored assignment to arrive before writing, so an
+    // assignment made in the first moments cannot wipe another
+    // sheet's stored entry for this file.
+    void (headersLoadRef.current ?? Promise.resolve())
+      .then(() => {
+        const bySheet: SpreadsheetHeadersBySheet = { ...storedHeadersRef.current };
+        const sheetName = gridHeaderSheetName(path);
+        if (isEmptyHeaderOverrides(next)) delete bySheet[sheetName];
+        else bySheet[sheetName] = next;
+        storedHeadersRef.current = bySheet;
+        return saveHeaders(path, bySheet);
+      })
+      .catch(() => {
+        announceGrid('The header setting could not be saved. It will last only until this file is closed.');
+      });
   };
-  const change = (next: GridData) => {
-    setSort(undefined);
+
+  const assignHeaders = (next: HeaderOverrides, message: string) => {
+    assignedBeforeLoadRef.current = true;
+    setHeaderOverrides(next);
+    // No refocus here: header cells stay the same DOM element when
+    // the assignment moves (a td whose role changes, like the
+    // spreadsheet), so focus never drops and the focused cell is not
+    // re-announced over this confirmation. The cell menu returns
+    // focus itself when it closes.
+    announceGrid(message);
+    persistHeaders(next);
+  };
+
+  const emit = (next: GridData) => {
+    emittedValue.current = next;
     onChange(next);
   };
-  const commit = () => {
+
+  /**
+   * Apply a grid change and record the step it replaces, so Ctrl+Z
+   * can restore it — value, header assignment, sort, and selection
+   * together, which is what makes inserting a row or column above a
+   * header undoable as one step. Every mutation goes through here.
+   */
+  const applyChange = (
+    next: GridData,
+    options: { headerOverrides?: HeaderOverrides; sort?: SortState; selection?: GridSelection } = {},
+  ) => {
+    undoStack.current.push({ value, headerOverrides, sort, selection });
+    if (undoStack.current.length > UNDO_STACK_LIMIT) undoStack.current.shift();
+    redoStack.current = [];
+    if (options.headerOverrides !== undefined) {
+      assignedBeforeLoadRef.current = true;
+      setHeaderOverrides(options.headerOverrides);
+      persistHeaders(options.headerOverrides);
+    }
+    setSort(options.sort);
+    if (options.selection) setSelection(options.selection);
+    emit(next);
+  };
+
+  const restoreStep = (step: GridUndoStep) => {
+    if (step.headerOverrides.row !== headerOverrides.row || step.headerOverrides.column !== headerOverrides.column) {
+      assignedBeforeLoadRef.current = true;
+      setHeaderOverrides(step.headerOverrides);
+      persistHeaders(step.headerOverrides);
+    }
+    setSort(step.sort);
+    setSelection(step.selection);
+    pendingFocus.current = true;
+    gridHasFocus.current = true;
+    emit(step.value);
+  };
+
+  const undoGrid = () => {
+    const step = undoStack.current.pop();
+    if (!step) {
+      announceGrid('Nothing to undo in the grid.');
+      return;
+    }
+    redoStack.current.push({ value, headerOverrides, sort, selection });
+    restoreStep(step);
+    announceGrid('Undid the last grid change.');
+  };
+
+  const redoGrid = () => {
+    const step = redoStack.current.pop();
+    if (!step) {
+      announceGrid('Nothing to redo in the grid.');
+      return;
+    }
+    undoStack.current.push({ value, headerOverrides, sort, selection });
+    if (undoStack.current.length > UNDO_STACK_LIMIT) undoStack.current.shift();
+    restoreStep(step);
+    announceGrid('Redid the grid change.');
+  };
+
+  const applySelection = (next: GridSelection, announceRange: boolean) => {
+    setSelection(next);
+    if (announceRange && selectionCellCount(next) > 1) announceGrid(describeSelection(next));
+  };
+
+  const beginEdit = (row: number, column: number, initialText?: string, origin: 'type' | 'f2' = 'f2') => {
+    if (readOnly) return;
+    ignoreBlur.current = false;
+    setSelection({ anchor: { row, column }, active: { row, column } });
+    setEditing({ row, column, text: initialText ?? cellText(row, column), origin });
+  };
+
+  const tabTarget = (row: number, column: number, forward: boolean): GridPosition => {
+    if (forward) {
+      if (column < columnCount - 1) return { row, column: column + 1 };
+      if (row < rowCount - 1) return { row: row + 1, column: 0 };
+      return { row, column };
+    }
+    if (column > 0) return { row, column: column - 1 };
+    if (row > 0) return { row: row - 1, column: columnCount - 1 };
+    return { row, column };
+  };
+
+  /**
+   * Commit the open edit and move: Enter moves down (growing a row at
+   * the bottom), Tab moves sideways (growing a column at the right
+   * edge), an arrow from a typing edit moves that way. Growth and
+   * the edit are one undo step.
+   */
+  const commitEdit = (move: 'stay' | 'down' | GridPosition) => {
     if (!editing || readOnly) return;
-    const next = { columns: [...value.columns], rows: value.rows.map((row) => [...row]) };
-    if (editing.row === 0) next.columns[editing.column] = editing.text;
-    else if (next.rows[editing.row - 1]) next.rows[editing.row - 1][editing.column] = editing.text;
-    change(next);
+    const { row, column, text } = editing;
+    const next = copyGrid(value);
+    if (row === 0) next.columns[column] = text;
+    else if (next.rows[row - 1]) next.rows[row - 1][column] = text;
+    let target: GridPosition = { row, column };
+    let grew: string | undefined;
+    if (move === 'down') {
+      if (row === rowCount - 1) {
+        next.rows.push(next.columns.map(() => ''));
+        grew = `Row ${rowCount + 1} added.`;
+      }
+      target = { row: row + 1, column };
+    } else if (move !== 'stay') {
+      target = move;
+      if (target.column >= columnCount) {
+        next.columns.push(`Column ${columnCount + 1}`);
+        for (const cellsRow of next.rows) cellsRow.push('');
+        grew = `Column ${columnLabel(target.column)} added.`;
+      }
+    }
+    ignoreBlur.current = true;
+    pendingFocus.current = true;
+    gridHasFocus.current = true;
+    setEditing(undefined);
+    if (text !== cellText(row, column) || grew) {
+      applyChange(next, { selection: { anchor: target, active: target } });
+    } else {
+      setSelection({ anchor: target, active: target });
+    }
+    if (grew) announceGrid(grew);
+  };
+
+  const cancelEdit = () => {
+    if (!editing) return;
+    ignoreBlur.current = true;
+    pendingFocus.current = true;
+    gridHasFocus.current = true;
+    setSelection({
+      anchor: { row: editing.row, column: editing.column },
+      active: { row: editing.row, column: editing.column },
+    });
     setEditing(undefined);
   };
+
   const sortColumn = (column: number) => {
     if (readOnly) return;
-    const direction = sort?.column === column && sort.direction === 'ascending' ? 'descending' : 'ascending';
-    setSort({ column, direction });
-    onChange(sortGrid(value, column, direction));
+    const direction =
+      sort?.kind === 'column' && sort.index === column && sort.direction === 'ascending' ? 'descending' : 'ascending';
+    applyChange(sortGrid(value, column, direction), {
+      sort: { kind: 'column', index: column, direction },
+    });
+    const headerText = value.columns[column];
+    announceGrid(`Sorted by column ${columnLabel(column)}${headerText ? `, ${headerText}` : ''}, ${direction}.`);
   };
+
+  const sortRow = (row: number) => {
+    if (readOnly) return;
+    const direction =
+      sort?.kind === 'row' && sort.index === row && sort.direction === 'ascending' ? 'descending' : 'ascending';
+    applyChange(sortGridByRow(value, row, direction), { sort: { kind: 'row', index: row, direction } });
+    const headerText = headerColumn === undefined ? '' : cellText(row, headerColumn);
+    announceGrid(`Sorted by row ${row + 1}${headerText ? `, ${headerText}` : ''}, ${direction}.`);
+  };
+
+  /** "B2", or "B2 to D4" for a range — copy, cut, paste, and clear announcements. */
+  const describeRange = (range: ReturnType<typeof normalizeSelection>): string =>
+    range.startRow === range.endRow && range.startColumn === range.endColumn
+      ? cellReference(range.startRow, range.startColumn)
+      : `${cellReference(range.startRow, range.startColumn)} to ${cellReference(range.endRow, range.endColumn)}`;
+
+  const clearedGrid = (range: ReturnType<typeof normalizeSelection>): { next: GridData; changed: boolean } => {
+    const next = copyGrid(value);
+    let changed = false;
+    for (let row = range.startRow; row <= range.endRow; row += 1) {
+      for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+        if (row === 0) {
+          if (next.columns[column] !== '') changed = true;
+          next.columns[column] = '';
+        } else if (next.rows[row - 1]) {
+          if (next.rows[row - 1][column] !== '') changed = true;
+          next.rows[row - 1][column] = '';
+        }
+      }
+    }
+    return { next, changed };
+  };
+
+  const copySelection = async (cut: boolean) => {
+    const range = normalizeSelection(selection);
+    const text = serializeRange(selection, cellText);
+    internalClipboard.current = text;
+    const wrote = await writeSystemClipboardText(text);
+    if (cut) {
+      const { next, changed } = clearedGrid(range);
+      if (!changed) {
+        announceGrid(`${describeRange(range)} is already empty.`);
+        return;
+      }
+      applyChange(next);
+      announceGrid(
+        wrote
+          ? `Cut ${describeRange(range)}.`
+          : `Cut ${describeRange(range)}. The system clipboard is unavailable, so this cut can only be pasted inside this grid.`,
+      );
+      return;
+    }
+    announceGrid(
+      wrote
+        ? `Copied ${describeRange(range)}.`
+        : `Copied ${describeRange(range)}. The system clipboard is unavailable, so this copy can only be pasted inside this grid.`,
+    );
+  };
+
+  /** Paste tab-separated clipboard text at the active cell, growing the grid to fit. */
+  const pasteClipboard = async () => {
+    if (readOnly) return;
+    let text = await readSystemClipboardText();
+    if (text === null) text = internalClipboard.current;
+    if (text === null || text === '') {
+      announceGrid('Nothing to paste.');
+      return;
+    }
+    const rows = parseTabSeparated(text);
+    const pastedColumns = Math.max(0, ...rows.map((row) => row.length));
+    const startRow = position.row;
+    const startColumn = position.column;
+    const endRow = startRow + rows.length - 1;
+    const endColumn = startColumn + pastedColumns - 1;
+    const next = copyGrid(value);
+    while (next.columns.length <= endColumn) {
+      next.columns.push('');
+      for (const cellsRow of next.rows) cellsRow.push('');
+    }
+    while (next.rows.length < endRow) next.rows.push(next.columns.map(() => ''));
+    rows.forEach((sourceRow, rowOffset) => {
+      sourceRow.forEach((cellValue, columnOffset) => {
+        const row = startRow + rowOffset;
+        const column = startColumn + columnOffset;
+        if (row === 0) next.columns[column] = cellValue;
+        else next.rows[row - 1][column] = cellValue;
+      });
+    });
+    pendingFocus.current = true;
+    gridHasFocus.current = true;
+    applyChange(next, {
+      selection: { anchor: { row: startRow, column: startColumn }, active: { row: endRow, column: endColumn } },
+    });
+    announceGrid(`Pasted ${describeRange({ startRow, endRow, startColumn, endColumn })}.`);
+  };
+
+  const clearSelection = () => {
+    if (readOnly) return;
+    const range = normalizeSelection(selection);
+    const { next, changed } = clearedGrid(range);
+    if (changed) applyChange(next);
+    announceGrid(changed ? `Cleared ${describeRange(range)}.` : `${describeRange(range)} is already empty.`);
+  };
+
+  const openCellMenu = (row: number, column: number, x: number, y: number) => {
+    gridHasFocus.current = true;
+    setSelection({ anchor: { row, column }, active: { row, column } });
+    setCellMenu({ row, column, x, y });
+  };
+
+  const closeCellMenu = (returnFocus = true) => {
+    const menu = cellMenu;
+    setCellMenu(null);
+    if (menu && returnFocus) {
+      pendingFocus.current = true;
+      gridHasFocus.current = true;
+      cells.current.get(key(menu.row, menu.column))?.focus();
+    }
+  };
+
+  const insertRowAbove = (row: number) => {
+    if (readOnly) return;
+    // The header assignment follows its content down: inserting at or
+    // above the assigned header row shifts it one row later. The
+    // automatic header row stays row 1 — the new empty row.
+    const shifted: HeaderOverrides =
+      headerOverrides.row !== undefined && headerOverrides.row >= row
+        ? { ...headerOverrides, row: headerOverrides.row + 1 }
+        : headerOverrides;
+    applyChange(insertGridRowAbove(value, row), {
+      headerOverrides: shifted === headerOverrides ? undefined : shifted,
+      selection: { anchor: { row, column: position.column }, active: { row, column: position.column } },
+    });
+    closeCellMenu();
+    announceGrid(`Inserted row above row ${row + 1}.`);
+  };
+
+  const insertColumnLeft = (column: number) => {
+    if (readOnly) return;
+    const shifted: HeaderOverrides =
+      headerOverrides.column !== undefined && headerOverrides.column >= column
+        ? { ...headerOverrides, column: headerOverrides.column + 1 }
+        : headerOverrides;
+    applyChange(insertGridColumnLeft(value, column), {
+      headerOverrides: shifted === headerOverrides ? undefined : shifted,
+      selection: { anchor: { row: position.row, column }, active: { row: position.row, column } },
+    });
+    closeCellMenu();
+    announceGrid(`Inserted column to the left of column ${columnLabel(column)}.`);
+  };
+
+  const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // While the cell menu is open, its keys stay here: the app's
+    // global handler must not open its own menu underneath.
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const items = Array.from(cellMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? items.length - 1
+            : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      closeCellMenu();
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const activeItem = items[index];
+      if (activeItem?.getAttribute('aria-disabled') !== 'true') activeItem?.click();
+    }
+    event.stopPropagation();
+  };
+
+  const onGridKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
+    // The editor textarea handles its own keys while it is open, so
+    // none of these fire mid-edit; and this handler only runs while
+    // the grid itself has focus. The Sort button inside a header
+    // cell keeps its own keys too.
+    if (editing) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, select, input, textarea')) return;
+    const cellElement = target.closest<HTMLElement>('td[data-row]');
+    const row = cellElement ? Number(cellElement.dataset.row) : position.row;
+    const column = cellElement ? Number(cellElement.dataset.column) : position.column;
+    // Alt+Shift+C makes the current row the header row and
+    // Alt+Shift+R makes the current column the header column — the
+    // same assignment and announcement as in a spreadsheet, matched
+    // by physical key so Mac Option+Shift assigns too.
+    const headerAssignment = headerAssignmentForKey(event);
+    if (headerAssignment === 'row') {
+      event.preventDefault();
+      event.stopPropagation();
+      assignHeaders({ ...headerOverrides, row }, `Row ${row + 1} is now the header row.`);
+      return;
+    }
+    if (headerAssignment === 'column') {
+      event.preventDefault();
+      event.stopPropagation();
+      assignHeaders({ ...headerOverrides, column }, `Column ${columnLabel(column)} is now the header column.`);
+      return;
+    }
+    // Shift+F10 and the Applications key open the cell menu for the
+    // focused cell, stopping here so the app's global handler does
+    // not open its own menu underneath.
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      event.preventDefault();
+      event.stopPropagation();
+      const boundsRect = cells.current.get(key(row, column))?.getBoundingClientRect();
+      openCellMenu(row, column, boundsRect?.left ?? 0, boundsRect?.bottom ?? 0);
+      return;
+    }
+    // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo grid changes. The
+    // app leaves these keys to a focused grid (table[role="grid"]),
+    // so the note-edit timeline never swallows them here.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'z' || event.key === 'Z')) {
+      event.preventDefault();
+      if (!readOnly) {
+        if (event.shiftKey) redoGrid();
+        else undoGrid();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'y' || event.key === 'Y')) {
+      event.preventDefault();
+      if (!readOnly) redoGrid();
+      return;
+    }
+    // Cut, copy, paste, and select-all are grid-local, mirroring the
+    // spreadsheet; the editor textarea keeps native text clipboard
+    // behavior while an edit is open.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      const pressed = event.key.toLowerCase();
+      if (pressed === 'c') {
+        event.preventDefault();
+        void copySelection(false);
+        return;
+      }
+      if (pressed === 'x') {
+        event.preventDefault();
+        if (!readOnly) void copySelection(true);
+        return;
+      }
+      if (pressed === 'v') {
+        event.preventDefault();
+        void pasteClipboard();
+        return;
+      }
+      if (pressed === 'a') {
+        event.preventDefault();
+        const full: GridSelection = {
+          anchor: { row: 0, column: 0 },
+          active: { row: rowCount - 1, column: columnCount - 1 },
+        };
+        setSelection(full);
+        announceGrid(`Entire grid selected. ${describeSelection(full)}.`);
+        return;
+      }
+    }
+    const extend = event.shiftKey;
+    switch (event.key) {
+      case 'ArrowUp':
+      case 'ArrowDown':
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        event.preventDefault();
+        const direction =
+          event.key === 'ArrowUp'
+            ? 'up'
+            : event.key === 'ArrowDown'
+              ? 'down'
+              : event.key === 'ArrowLeft'
+                ? 'left'
+                : 'right';
+        const isCellNonEmpty = (r: number, c: number) => cellText(r, c).trim() !== '';
+        const next =
+          event.ctrlKey || event.metaKey
+            ? moveBlock(selection, direction, bounds, NO_MERGED_CELLS, isCellNonEmpty, extend)
+            : moveActive(selection, direction, bounds, NO_MERGED_CELLS, extend);
+        applySelection(next, extend);
+        break;
+      }
+      case 'Home':
+      case 'End': {
+        event.preventDefault();
+        const control = event.ctrlKey || event.metaKey;
+        const edge = control
+          ? event.key === 'Home'
+            ? 'first-cell'
+            : 'last-cell'
+          : event.key === 'Home'
+            ? 'home'
+            : 'end';
+        applySelection(moveToEdge(selection, edge, bounds, NO_MERGED_CELLS, extend), extend);
+        break;
+      }
+      case 'PageUp':
+      case 'PageDown': {
+        if (event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        applySelection(
+          movePage(selection, event.key === 'PageDown' ? 'down' : 'up', 10, bounds, NO_MERGED_CELLS, extend),
+          extend,
+        );
+        break;
+      }
+      case 'Enter': {
+        // Enter moves to the first column of the next row, like a
+        // spreadsheet; Enter in the last row adds a row and moves
+        // into it. (Enter from the cell editor commits and moves
+        // straight down instead — see the editor key handler.)
+        event.preventDefault();
+        if (row === rowCount - 1) {
+          if (!readOnly) {
+            const next = copyGrid(value);
+            next.rows.push(next.columns.map(() => ''));
+            applyChange(next, {
+              selection: { anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } },
+            });
+            announceGrid(`Row ${rowCount + 1} added.`);
+          }
+          break;
+        }
+        applySelection({ anchor: { row: row + 1, column: 0 }, active: { row: row + 1, column: 0 } }, false);
+        break;
+      }
+      case 'Delete':
+      case 'Backspace': {
+        // Shift+Delete is permanent delete (an app-level key): leave
+        // it alone. A plain Delete or Backspace clears the selection.
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        clearSelection();
+        break;
+      }
+      case 'F2': {
+        event.preventDefault();
+        beginEdit(row, column);
+        break;
+      }
+      case 'Tab': {
+        // Ctrl+Tab cycles tabs (a registry command): let it reach the
+        // app handler. Backward Tab from the first cell leaves the
+        // grid the way Tab normally does; forward Tab in the last
+        // column adds a column and moves into it, like a spreadsheet,
+        // so Tab never wraps to the next row's first cell from there.
+        if (event.ctrlKey || event.metaKey) return;
+        if (event.shiftKey && row === 0 && column === 0) return;
+        if (!event.shiftKey && column === columnCount - 1) {
+          if (readOnly) {
+            // Nothing to grow into: move to the next row, or leave
+            // the grid from the very last cell.
+            if (row === rowCount - 1) return;
+            event.preventDefault();
+            applySelection({ anchor: { row: row + 1, column: 0 }, active: { row: row + 1, column: 0 } }, false);
+            return;
+          }
+          event.preventDefault();
+          const next = copyGrid(value);
+          next.columns.push(`Column ${columnCount + 1}`);
+          for (const cellsRow of next.rows) cellsRow.push('');
+          applyChange(next, {
+            selection: { anchor: { row, column: columnCount }, active: { row, column: columnCount } },
+          });
+          announceGrid(`Column ${columnLabel(columnCount)} added.`);
+          return;
+        }
+        event.preventDefault();
+        const next = tabTarget(row, column, !event.shiftKey);
+        applySelection({ anchor: next, active: next }, false);
+        break;
+      }
+      default: {
+        // Space pressed first in a header cell sorts by that header:
+        // a column header sorts the rows by its column, a row header
+        // sorts the columns by its row. The corner cell, both at
+        // once, sorts by its column. Space anywhere else types, and
+        // Space while editing types a space (the editor owns it).
+        if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey && !readOnly) {
+          if (row === headerRow) {
+            event.preventDefault();
+            sortColumn(column);
+            return;
+          }
+          if (column === headerColumn) {
+            event.preventDefault();
+            sortRow(row);
+            return;
+          }
+        }
+        // Typing a character starts editing with that character,
+        // seeded into the editor. A leaked screen-reader chord never
+        // starts editing: NVDA+Shift+C and NVDA+Shift+R include the
+        // Insert (NVDA) key, while typing a capital is just
+        // Shift+letter, so capital letters type directly and only a
+        // character typed while the NVDA modifier is held is treated
+        // as a chord. See utils/screen-reader-keys.
+        if (
+          event.key.length === 1 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.nativeEvent.isComposing &&
+          !isLeakedScreenReaderChord(event)
+        ) {
+          event.preventDefault();
+          beginEdit(row, column, event.key, 'type');
+        }
+        break;
+      }
+    }
+  };
+
+  const onEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!editing) return;
+    if (event.key === 'Enter' && !event.shiftKey) {
+      // Enter commits and moves down, from a typing edit and an F2
+      // edit alike. Shift+Enter keeps the grid's multiline cells: it
+      // adds a line instead of the spreadsheet's commit-and-move-up,
+      // because a grid cell can hold more than one line.
+      event.preventDefault();
+      commitEdit('down');
+    } else if (
+      (event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight') &&
+      editing.origin === 'type' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      // An edit started by typing commits on an arrow key and moves
+      // out of the cell that way; an F2 edit keeps the arrows for
+      // the caret inside the cell.
+      event.preventDefault();
+      const direction =
+        event.key === 'ArrowUp'
+          ? 'up'
+          : event.key === 'ArrowDown'
+            ? 'down'
+            : event.key === 'ArrowLeft'
+              ? 'left'
+              : 'right';
+      const next = moveActive({ anchor: editing, active: editing }, direction, bounds, NO_MERGED_CELLS, false).active;
+      commitEdit(next);
+    } else if (event.key === 'Tab') {
+      if (event.ctrlKey || event.metaKey) {
+        event.stopPropagation();
+        return;
+      }
+      // Backward Tab from the first cell leaves the editor and the
+      // blur commits; forward Tab from the last column grows one.
+      if (event.shiftKey && editing.row === 0 && editing.column === 0) {
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      commitEdit(
+        !event.shiftKey && editing.column === columnCount - 1
+          ? { row: editing.row, column: columnCount }
+          : tabTarget(editing.row, editing.column, !event.shiftKey),
+      );
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelEdit();
+    }
+    event.stopPropagation();
+  };
+
   const renderCell = (text: string, row: number, column: number) => {
-    // A header cell is a real th with its header role, and every data
-    // cell points at the header cells that head it through its headers
+    // A header cell carries its header role, and every data cell
+    // points at the header cells that head it through its headers
     // attribute, so a screen reader announces the header text on
-    // entering the cell — the same identification the spreadsheet grid
-    // gives its headers. The description adds "Column header" or "Row
-    // header" after the cell's own name.
+    // entering the cell — the same identification the spreadsheet
+    // grid gives its headers. The cell stays a td whatever its role:
+    // swapping th/td when the assignment moves would replace the
+    // focused element, drop focus, and re-announce the cell over the
+    // assignment confirmation. The description adds "Column header"
+    // or "Row header" after the cell's own name.
     const identity = headerCellIdentity(headerRow, headerColumn, row, column, headerCellIdPrefix);
-    const Component = identity ? 'th' : 'td';
     const isEditing = !readOnly && editing?.row === row && editing.column === column;
     const describedBy =
       row === headerRow || column === headerColumn
@@ -167,95 +999,68 @@ export default function GridEditor({
             .filter(Boolean)
             .join(' ')
         : undefined;
+    const ariaSort =
+      identity?.role === 'columnheader'
+        ? sort?.kind === 'column' && sort.index === column
+          ? sort.direction
+          : 'none'
+        : identity?.role === 'rowheader' && sort?.kind === 'row' && sort.index === row
+          ? sort.direction
+          : undefined;
     return (
-      <Component
+      <td
         key={column}
         role={identity?.role ?? 'gridcell'}
         id={identity?.id}
         headers={headersForCell(row, column, headerRow, headerColumn, headerCellIdPrefix)}
-        scope={identity ? (identity.role === 'columnheader' ? 'col' : 'row') : undefined}
         aria-colindex={column + 1}
+        aria-selected={isCellInSelection(selection, row, column)}
         aria-label={row === 0 ? `Column ${column + 1}: ${text || 'Empty'}` : undefined}
         aria-describedby={describedBy}
-        aria-sort={row === 0 && headerRow === 0 ? (sort?.column === column ? sort.direction : 'none') : undefined}
+        aria-sort={ariaSort}
+        data-row={row}
+        data-column={column}
         ref={(element) => {
           if (element) cells.current.set(key(row, column), element);
           else cells.current.delete(key(row, column));
         }}
         tabIndex={position.row === row && position.column === column ? 0 : -1}
         onFocus={(event) => {
-          if (event.target === event.currentTarget) setActive({ row, column });
-        }}
-        onClick={() => {
-          if (!isEditing) focus(row, column);
-        }}
-        onKeyDown={(event) => {
-          // While a cell edit is open its textarea owns the keys, so
-          // the header shortcuts never fire mid-edit; and this handler
-          // only runs for the focused cell, so they never fire when
-          // the grid does not have focus. Alt+Shift+C makes this row
-          // the header row, Alt+Shift+R makes this column the header
-          // column — the same keys, assignment, and announcement as
-          // in a spreadsheet, matched by physical key so Mac
-          // Option+Shift assigns too.
-          if (isEditing || event.target !== event.currentTarget) return;
-          const headerAssignment = headerAssignmentForKey(event);
-          if (headerAssignment === 'row') {
-            event.preventDefault();
-            event.stopPropagation();
-            assignHeaders({ ...headerOverrides, row }, `Row ${row + 1} is now the header row.`);
-            return;
-          }
-          if (headerAssignment === 'column') {
-            event.preventDefault();
-            event.stopPropagation();
-            assignHeaders(
-              { ...headerOverrides, column },
-              `Column ${columnLabel(column)} is now the header column.`,
-            );
-            return;
-          }
-          if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-            event.preventDefault();
-            const next = moveGridFocus(row, column, event.key, value.rows.length + 1, value.columns.length);
-            focus(next.row, next.column);
-          } else if (event.key === 'Home' || event.key === 'End') {
-            event.preventDefault();
-            focus(
-              event.ctrlKey ? (event.key === 'Home' ? 0 : value.rows.length) : row,
-              event.key === 'Home' ? 0 : value.columns.length - 1,
-            );
-          } else if ((event.key === 'Enter' || event.key === 'F2') && !readOnly) {
-            event.preventDefault();
-            ignoreBlur.current = false;
-            setEditing({ row, column, text });
-          } else if (event.key === ' ' && row === 0) {
-            event.preventDefault();
-            sortColumn(column);
+          // Focus and selection travel together: however focus
+          // arrived on this cell (click, Tab into the grid, a
+          // programmatic move), it is the active cell. Moves that
+          // already set the selection land on the active cell, so
+          // this is a no-op for them and a range survives.
+          if (
+            event.target === event.currentTarget &&
+            (selection.active.row !== row || selection.active.column !== column)
+          ) {
+            setSelection({ anchor: { row, column }, active: { row, column } });
           }
         }}
+        onClick={(event) => {
+          if (isEditing) return;
+          const next = event.shiftKey
+            ? { anchor: selection.anchor, active: { row, column } }
+            : { anchor: { row, column }, active: { row, column } };
+          applySelection(next, event.shiftKey);
+          cells.current.get(key(row, column))?.focus();
+        }}
+        onDoubleClick={() => beginEdit(row, column)}
       >
         {isEditing ? (
           <textarea
+            ref={editorRef}
             autoFocus
             rows={2}
             aria-label={`Edit row ${row === 0 ? 'header' : row}, column ${column + 1}`}
             value={editing.text}
             onChange={(event) => setEditing({ ...editing, text: event.target.value })}
             onBlur={() => {
-              if (!ignoreBlur.current) commit();
+              if (!ignoreBlur.current) commitEdit('stay');
               ignoreBlur.current = false;
             }}
-            onKeyDown={(event) => {
-              if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Escape') {
-                event.preventDefault();
-                ignoreBlur.current = true;
-                pendingFocus.current = true;
-                if (event.key === 'Enter') commit();
-                else setEditing(undefined);
-              }
-              event.stopPropagation();
-            }}
+            onKeyDown={onEditorKeyDown}
           />
         ) : row === 0 ? (
           <>
@@ -277,9 +1082,12 @@ export default function GridEditor({
         ) : (
           <span style={{ whiteSpace: 'pre-wrap' }}>{text || '\u00a0'}</span>
         )}
-      </Component>
+      </td>
     );
   };
+
+  const resetDisabled = headerOverrides.row === undefined && headerOverrides.column === undefined;
+
   return (
     <section aria-label="Grid editor">
       <span id={columnHeaderId} className="visually-hidden">
@@ -289,35 +1097,132 @@ export default function GridEditor({
         Row header
       </span>
       <p>
-        Arrow keys move between cells. Enter edits or saves an edit; Shift+Enter adds a line, Escape cancels. Space
-        sorts a header. Alt+Shift+C makes the current row the header row; Alt+Shift+R makes the current column the
-        header column.
+        Arrow keys move between cells; Shift+Arrow selects more cells. Typing or F2 edits a cell; Enter saves an edit
+        and moves down, Shift+Enter adds a line, Escape cancels. Tab moves to the next cell. Delete clears the selected
+        cells. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Z undoes. Space in a header cell sorts by that header.
+        Alt+Shift+C makes the current row the header row; Alt+Shift+R makes the current column the header column.
+        Shift+F10 opens the cell menu, which sets headers and inserts rows and columns.
       </p>
-      <table
-        role="grid"
-        aria-label="Editable grid"
-        aria-readonly={readOnly}
-        aria-rowcount={value.rows.length + 1}
-        aria-colcount={value.columns.length}
+      <div
+        onFocusCapture={() => {
+          gridHasFocus.current = true;
+        }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocus.current = false;
+        }}
       >
-        <thead>
-          <tr role="row" aria-rowindex={1}>
-            {value.columns.map((text, column) => renderCell(text, 0, column))}
-          </tr>
-        </thead>
-        <tbody>
-          {value.rows.map((row, index) => (
-            <tr key={index} role="row" aria-rowindex={index + 2}>
-              {row.map((text, column) => renderCell(text, index + 1, column))}
+        <table
+          role="grid"
+          aria-label="Editable grid"
+          aria-readonly={readOnly}
+          aria-rowcount={rowCount}
+          aria-colcount={columnCount}
+          onKeyDown={onGridKeyDown}
+          onContextMenu={(event) => {
+            // Right-click opens the cell menu for the cell under the
+            // pointer, stopping here so the app's global handler does
+            // not open its own menu underneath.
+            if (editing) return;
+            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+            if (!target) return;
+            const row = Number(target.dataset.row);
+            const column = Number(target.dataset.column);
+            if (!Number.isInteger(row) || !Number.isInteger(column)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openCellMenu(row, column, event.clientX, event.clientY);
+          }}
+        >
+          <thead>
+            <tr role="row" aria-rowindex={1}>
+              {value.columns.map((text, column) => renderCell(text, 0, column))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {value.rows.map((row, index) => (
+              <tr key={index} role="row" aria-rowindex={index + 2}>
+                {row.map((text, column) => renderCell(text, index + 1, column))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {cellMenu ? (
+          <div
+            ref={cellMenuRef}
+            role="menu"
+            aria-label="Grid cell actions"
+            className="global-context-menu"
+            style={{ left: cellMenuPosition.x, top: cellMenuPosition.y }}
+            onKeyDown={onCellMenuKeyDown}
+            onBlur={(event) => {
+              if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget))
+                closeCellMenu(false);
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              aria-keyshortcuts="Alt+Shift+C"
+              onClick={() => {
+                assignHeaders(
+                  { ...headerOverrides, row: cellMenu.row },
+                  `Row ${cellMenu.row + 1} is now the header row.`,
+                );
+                closeCellMenu();
+              }}
+            >
+              <span>Set row {cellMenu.row + 1} as header row</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-keyshortcuts="Alt+Shift+R"
+              onClick={() => {
+                assignHeaders(
+                  { ...headerOverrides, column: cellMenu.column },
+                  `Column ${columnLabel(cellMenu.column)} is now the header column.`,
+                );
+                closeCellMenu();
+              }}
+            >
+              <span>Set column {columnLabel(cellMenu.column)} as header column</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={resetDisabled}
+              onClick={() => {
+                if (resetDisabled) return;
+                assignHeaders({}, 'Automatic headers restored.');
+                closeCellMenu();
+              }}
+            >
+              <span>Reset automatic headers</span>
+            </button>
+            <button type="button" role="menuitem" aria-disabled={readOnly} onClick={() => insertRowAbove(cellMenu.row)}>
+              <span>Insert row above</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={readOnly}
+              onClick={() => insertColumnLeft(cellMenu.column)}
+            >
+              <span>Insert column to the left</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
       {!readOnly && (
         <div>
           <button
             type="button"
-            onClick={() => change({ ...value, rows: [...value.rows, value.columns.map(() => '')] })}
+            onClick={() => {
+              const next = copyGrid(value);
+              next.rows.push(next.columns.map(() => ''));
+              applyChange(next);
+              announceGrid('Row added at the end of the grid.');
+            }}
           >
             Add row
           </button>
@@ -325,32 +1230,64 @@ export default function GridEditor({
             type="button"
             disabled={position.row === 0}
             onClick={() => {
-              change({ ...value, rows: value.rows.filter((_, index) => index !== position.row - 1) });
-              setActive({ ...position, row: Math.max(0, position.row - 1) });
+              const deletedRow = position.row;
+              const next = copyGrid(value);
+              next.rows.splice(deletedRow - 1, 1);
+              // The header assignment follows its content: deleting a
+              // row above it shifts it up; deleting the header row
+              // itself returns to the automatic header row.
+              const shifted: HeaderOverrides =
+                headerOverrides.row === undefined || headerOverrides.row < deletedRow
+                  ? headerOverrides
+                  : headerOverrides.row === deletedRow
+                    ? { ...headerOverrides, row: undefined }
+                    : { ...headerOverrides, row: headerOverrides.row - 1 };
+              applyChange(next, {
+                headerOverrides: shifted === headerOverrides ? undefined : shifted,
+                selection: {
+                  anchor: { row: Math.max(0, deletedRow - 1), column: position.column },
+                  active: { row: Math.max(0, deletedRow - 1), column: position.column },
+                },
+              });
+              announceGrid(`Row ${deletedRow + 1} deleted.`);
             }}
           >
             Delete selected row
           </button>
           <button
             type="button"
-            onClick={() =>
-              change({
-                columns: [...value.columns, `Column ${value.columns.length + 1}`],
-                rows: value.rows.map((row) => [...row, '']),
-              })
-            }
+            onClick={() => {
+              const next = copyGrid(value);
+              next.columns.push(`Column ${columnCount + 1}`);
+              for (const cellsRow of next.rows) cellsRow.push('');
+              applyChange(next);
+              announceGrid('Column added at the end of the grid.');
+            }}
           >
             Add column
           </button>
           <button
             type="button"
-            disabled={value.columns.length <= 1}
+            disabled={columnCount <= 1}
             onClick={() => {
-              change({
-                columns: value.columns.filter((_, index) => index !== position.column),
-                rows: value.rows.map((row) => row.filter((_, index) => index !== position.column)),
+              const deletedColumn = position.column;
+              const next = copyGrid(value);
+              next.columns.splice(deletedColumn, 1);
+              for (const cellsRow of next.rows) cellsRow.splice(deletedColumn, 1);
+              const shifted: HeaderOverrides =
+                headerOverrides.column === undefined || headerOverrides.column < deletedColumn
+                  ? headerOverrides
+                  : headerOverrides.column === deletedColumn
+                    ? { ...headerOverrides, column: undefined }
+                    : { ...headerOverrides, column: headerOverrides.column - 1 };
+              applyChange(next, {
+                headerOverrides: shifted === headerOverrides ? undefined : shifted,
+                selection: {
+                  anchor: { row: position.row, column: Math.max(0, deletedColumn - 1) },
+                  active: { row: position.row, column: Math.max(0, deletedColumn - 1) },
+                },
               });
-              setActive({ ...position, column: Math.max(0, position.column - 1) });
+              announceGrid(`Column ${columnLabel(deletedColumn)} deleted.`);
             }}
           >
             Delete selected column

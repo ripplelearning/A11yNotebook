@@ -3273,7 +3273,10 @@ export default function App() {
       setAssetSelectionVersion((version) => version + 1);
       setAssetTabOpen(true);
       setSelectedTab('assets');
-      setPendingFocus('main');
+      // A Grid moves focus into its first cell when it opens (and on
+      // reopening the same grid, via the selection version), so the
+      // panel must not take focus back from it.
+      if (!dispatchPath.toLowerCase().endsWith('.grid.md')) setPendingFocus('main');
       return;
     }
     if (dispatchKind === 'attachment') {
@@ -10800,7 +10803,12 @@ export default function App() {
                     saveLocations={assetSaveLocations}
                     defaultSaveLocation={selectedNotebookPath ?? ''}
                     refresh={refreshVault}
-                    announce={setStatusMessage}
+                    // The shared announcer, not a plain status write:
+                    // grid confirmations (header assignment, insert,
+                    // sort, copy/paste) land in the same tick as a
+                    // focus move back to the cell, and a plain write
+                    // then is spoken over by the focused cell.
+                    announce={announceStatus}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
                     onCurrentAsset={(current) => {

@@ -122,7 +122,7 @@ describe('GridEditor', () => {
     render(<GridHarness />);
     const cell = screen.getByRole('gridcell', { name: 'Beta' });
     fireEvent.click(cell);
-    fireEvent.keyDown(cell, { key: 'Enter' });
+    fireEvent.keyDown(cell, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     expect(editor.tagName).toBe('TEXTAREA');
     fireEvent.change(editor, { target: { value: 'Two\nlines' } });
@@ -138,14 +138,16 @@ describe('GridEditor', () => {
     fireEvent.keyDown(header, { key: 'ArrowDown' });
     const beta = screen.getByRole('gridcell', { name: 'Beta' });
     expect(beta).toHaveFocus();
-    fireEvent.keyDown(beta, { key: 'Enter' });
+    fireEvent.keyDown(beta, { key: 'F2' });
     let input = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: 'Gamma' } });
+    // Enter commits and moves down, like a spreadsheet.
     fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByRole('gridcell', { name: 'Alpha' })).toHaveFocus();
     const gamma = screen.getByRole('gridcell', { name: 'Gamma' });
-    expect(gamma).toHaveFocus();
-    fireEvent.keyDown(gamma, { key: 'Enter' });
+    fireEvent.click(gamma);
+    fireEvent.keyDown(gamma, { key: 'F2' });
     input = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     fireEvent.change(input, { target: { value: 'Discard' } });
     fireEvent.keyDown(input, { key: 'Escape' });
@@ -155,7 +157,7 @@ describe('GridEditor', () => {
     expect(screen.getByRole('gridcell', { name: '2' })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('gridcell', { name: '2' }), { key: 'Home', ctrlKey: true });
     expect(header).toHaveFocus();
-    fireEvent.keyDown(header, { key: 'Enter' });
+    fireEvent.keyDown(header, { key: 'F2' });
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Label' } });
     fireEvent.blur(screen.getByRole('textbox'));
     expect(screen.getByRole('columnheader', { name: 'Column 1: Label' })).toBeInTheDocument();
@@ -235,13 +237,13 @@ describe('GridEditor', () => {
     }
     const announce = vi.fn();
 
-    it('Alt+Shift+C makes the current row the header row and announces it', () => {
+    it('Alt+Shift+C makes the current row the header row and announces it', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
       // Row 2 cells are the column headers now; the columns row is not.
       expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
       expect(screen.getByRole('columnheader', { name: '2' })).toBeInTheDocument();
@@ -249,13 +251,13 @@ describe('GridEditor', () => {
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     });
 
-    it('Alt+Shift+R makes the current column the header column and announces it', () => {
+    it('Alt+Shift+R makes the current column the header column and announces it', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
       const count = screen.getByRole('gridcell', { name: '2' });
       fireEvent.click(count);
       fireEvent.keyDown(count, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-      expect(announce).toHaveBeenCalledWith('Column B is now the header column.');
+      await waitFor(() => expect(announce).toHaveBeenCalledWith('Column B is now the header column.'));
       expect(screen.getByRole('rowheader', { name: '2' })).toHaveFocus();
       expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
       // The columns row stays the header row; its corner cell heads both.
@@ -263,20 +265,20 @@ describe('GridEditor', () => {
       expect(screen.getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
     });
 
-    it('assigns on Mac-shaped events, where Option+Shift types Ç and ‰', () => {
+    it('assigns on Mac-shaped events, where Option+Shift types Ç and ‰', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
       fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), {
         key: '‰',
         code: 'KeyR',
         altKey: true,
         shiftKey: true,
       });
-      expect(announce).toHaveBeenCalledWith('Column A is now the header column.');
+      await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
     });
 
     it('does nothing while a cell edit is open', () => {
@@ -284,7 +286,7 @@ describe('GridEditor', () => {
       render(<HeaderHarness />);
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
-      fireEvent.keyDown(beta, { key: 'Enter' });
+      fireEvent.keyDown(beta, { key: 'F2' });
       const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
       fireEvent.keyDown(editor, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
       fireEvent.keyDown(editor, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
@@ -309,7 +311,7 @@ describe('GridEditor', () => {
       const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
       fireEvent.click(alpha);
       fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(announce).toHaveBeenCalledWith('Row 3 is now the header row.');
+      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 3 is now the header row.'));
       // The save waits for the stored assignment to load first, so it
       // lands a tick after the keypress.
       await waitFor(() =>

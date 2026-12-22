@@ -1,0 +1,400 @@
+import { useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import GridEditor from '../renderer/features/assets/GridEditor';
+import type { GridData } from '../shared/assets';
+
+// 1.9.41: the Cognitive Tools Grid gets full spreadsheet keyboard
+// parity — type-to-edit, Enter moves down, Space-first-in-a-header
+// sorts, Delete clears, Tab moves, copy/paste, undo, the cell context
+// menu with insert row/column, and focus into the grid on open.
+
+const INITIAL: GridData = {
+  columns: ['Name', 'Count', 'City'],
+  rows: [
+    ['Beta', '2', 'York'],
+    ['Alpha', '1', 'Bath'],
+  ],
+};
+
+function Harness({
+  announce,
+  path,
+  openRequestVersion,
+  initial = INITIAL,
+}: {
+  announce?: (message: string) => void;
+  path?: string;
+  openRequestVersion?: number;
+  initial?: GridData;
+}) {
+  const [value, setValue] = useState<GridData>(initial);
+  return (
+    <GridEditor
+      value={value}
+      onChange={setValue}
+      path={path}
+      openRequestVersion={openRequestVersion}
+      announce={announce}
+      format="markdown"
+    />
+  );
+}
+
+function cell(name: string) {
+  return screen.getByRole('gridcell', { name });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete window.a11yNotebook;
+});
+
+describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
+  it('typing starts editing seeded with the character, capitals included', () => {
+    render(<Harness />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'Z', shiftKey: true });
+    const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveValue('Z');
+    fireEvent.change(editor, { target: { value: 'Zulu' } });
+    // Enter commits and moves down to the cell below.
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(cell('Zulu')).toBeInTheDocument();
+    expect(cell('Alpha')).toHaveFocus();
+  });
+
+  it('a leaked screen-reader chord does not type, but Shift+letter does', () => {
+    render(<Harness />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    // NVDA+Shift+C: the Insert modifier press reaches the page first.
+    fireEvent.keyDown(window, { key: 'Insert' });
+    fireEvent.keyDown(beta, { key: 'C', shiftKey: true });
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.keyUp(window, { key: 'Insert' });
+    // Plain Shift+C is typing a capital.
+    fireEvent.keyDown(beta, { key: 'C', shiftKey: true });
+    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toHaveValue('C');
+  });
+
+  it('Enter in navigation moves to the first column of the next row, growing at the bottom', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const count = cell('2');
+    act(() => count.focus());
+    fireEvent.keyDown(count, { key: 'Enter' });
+    expect(cell('Alpha')).toHaveFocus();
+    fireEvent.keyDown(cell('Alpha'), { key: 'Enter' });
+    // A new empty row was added and focus is in its first cell.
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 4 added.'));
+    expect(document.activeElement).toHaveAttribute('data-row', '3');
+    expect(document.activeElement).toHaveAttribute('data-column', '0');
+  });
+
+  it('F2 edit Enter moves down; typing edit arrow commits and leaves; F2 arrows stay', () => {
+    render(<Harness />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'F2' });
+    let editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    expect(editor).toHaveValue('Beta');
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toBeInTheDocument();
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(cell('Beta')).toHaveFocus();
+    fireEvent.keyDown(cell('Beta'), { key: 'x' });
+    editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(cell('x')).toBeInTheDocument();
+    expect(cell('2')).toHaveFocus();
+  });
+
+  it('Space first in a column header sorts by that column and announces; Space elsewhere types', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const header = screen.getByRole('columnheader', { name: 'Column 1: Name' });
+    act(() => header.focus());
+    fireEvent.keyDown(header, { key: ' ' });
+    expect(header).toHaveAttribute('aria-sort', 'ascending');
+    const rows = screen.getAllByRole('row');
+    expect(within(rows[1]).getByRole('gridcell', { name: 'Alpha' })).toBeInTheDocument();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Sorted by column A, Name, ascending.'));
+    // Space again toggles to descending.
+    fireEvent.keyDown(header, { key: ' ' });
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Sorted by column A, Name, descending.'));
+    // Space in a data cell types a space.
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: ' ' });
+    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toHaveValue(' ');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    // Space while editing types a space too (native textarea behavior:
+    // the editor stays open and no sort happens).
+    fireEvent.keyDown(cell('Beta'), { key: 'F2' });
+    const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    fireEvent.keyDown(editor, { key: ' ' });
+    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toBeInTheDocument();
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('Space first in a row header sorts the columns by that row', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    // Assign column A as the header column, so Beta/Alpha are row headers.
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
+    const rowHeader = screen.getByRole('rowheader', { name: 'Beta' });
+    expect(rowHeader).toHaveFocus();
+    fireEvent.keyDown(rowHeader, { key: ' ' });
+    // Columns reorder by the Beta row (Beta, 2, York): Count, Name, City.
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Sorted by row 2, Beta, ascending.'));
+    expect(screen.getByRole('columnheader', { name: 'Column 1: Count' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Column 2: Name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Column 3: City' })).toBeInTheDocument();
+    const rows = screen.getAllByRole('row');
+    expect(
+      within(rows[2])
+        .getAllByRole('gridcell')
+        .map((c) => c.textContent),
+    ).toEqual(['Alpha', 'Bath']);
+  });
+
+  it('Delete and Backspace clear the selection; undo and redo restore it', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'Delete' });
+    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Cleared A2.'));
+    fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+    expect(cell('Beta')).toBeInTheDocument();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Undid the last grid change.'));
+    fireEvent.keyDown(cell('Beta'), { key: 'Z', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Redid the grid change.'));
+    fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(cell('Beta'), { key: 'Backspace' });
+    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+  });
+
+  it('Tab moves between cells and grows a column at the right edge', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'Tab' });
+    expect(cell('2')).toHaveFocus();
+    fireEvent.keyDown(cell('2'), { key: 'Tab', shiftKey: true });
+    expect(cell('Beta')).toHaveFocus();
+    const york = cell('York');
+    act(() => york.focus());
+    fireEvent.keyDown(york, { key: 'Tab' });
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column D added.'));
+    expect(document.activeElement).toHaveAttribute('data-column', '3');
+    expect(document.activeElement).toHaveAttribute('data-row', '1');
+  });
+
+  it('Shift+Arrow extends the selection and announces the range; Ctrl+A selects all', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'ArrowRight', shiftKey: true });
+    expect(cell('2')).toHaveAttribute('aria-selected', 'true');
+    expect(cell('Beta')).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('A2 to B2, 1 row by 2 columns'));
+    fireEvent.keyDown(cell('2'), { key: 'a', ctrlKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Entire grid selected. A1 to C3, 3 rows by 3 columns.'));
+  });
+
+  it('copy, cut, and paste round-trip through the clipboard bridge', async () => {
+    const announce = vi.fn();
+    let clipboard = '';
+    const writeText = vi.fn(async (text: string) => {
+      clipboard = text;
+    });
+    vi.stubGlobal('a11yNotebook', {
+      clipboard: { writeText, readText: vi.fn(async () => clipboard) },
+    });
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(cell('2'), { key: 'c', ctrlKey: true });
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Beta\t2'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Copied A2 to B2.'));
+    const alpha = cell('Alpha');
+    act(() => alpha.focus());
+    fireEvent.keyDown(alpha, { key: 'v', ctrlKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Pasted A3 to B3.'));
+    const rows = screen.getAllByRole('row');
+    expect(within(rows[2]).getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+    // Cut clears and is undoable.
+    const pasted = within(rows[2]).getByRole('gridcell', { name: 'Beta' });
+    fireEvent.click(pasted);
+    fireEvent.keyDown(pasted, { key: 'x', ctrlKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Cut A3.'));
+    expect(within(screen.getAllByRole('row')[2]).queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+    expect(within(screen.getAllByRole('row')[2]).getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+  });
+
+  it('paste grows the grid to fit and announces the pasted range', async () => {
+    const announce = vi.fn();
+    vi.stubGlobal('a11yNotebook', {
+      clipboard: {
+        writeText: vi.fn(async () => undefined),
+        readText: vi.fn(async () => 'One\tTwo\tThree\tFour\nFive\tSix\tSeven\tEight'),
+      },
+    });
+    render(<Harness announce={announce} initial={{ columns: ['Name'], rows: [['Beta']] }} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'v', ctrlKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Pasted A2 to D3.'));
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '3');
+    expect(cell('Eight')).toBeInTheDocument();
+  });
+
+  it('the cell menu sets headers, resets them, and returns focus to the cell', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'F10', shiftKey: true });
+    const menu = screen.getByRole('menu', { name: 'Grid cell actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' })).toHaveFocus();
+    expect(within(menu).getByRole('menuitem', { name: 'Set column A as header column' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Reset automatic headers' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(within(menu).getByRole('menuitem', { name: 'Insert row above' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Insert column to the left' })).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+    // Reset from the menu restores the columns row as header row.
+    fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'ContextMenu' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset automatic headers' }));
+    expect(screen.getByRole('columnheader', { name: 'Column 1: Name' })).toBeInTheDocument();
+    expect(cell('Beta')).toHaveFocus();
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Automatic headers restored.'));
+  });
+
+  it('right-click opens the cell menu for that cell; Escape returns focus', () => {
+    render(<Harness />);
+    fireEvent.contextMenu(cell('1'), { clientX: 10, clientY: 10 });
+    expect(screen.getByRole('menuitem', { name: 'Set row 3 as header row' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Set column B as header column' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(cell('1')).toHaveFocus();
+  });
+
+  it('Insert row above shifts content and headers down, focuses the new row, and undoes', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    // Assign row 2 as header row first: inserting above it must move
+    // the assignment with its content.
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+    fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted row above row 2.'));
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
+    // Beta's row is row 3 now and still the header row.
+    expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
+    // Focus is on the new empty row 2 cell.
+    expect(document.activeElement).toHaveAttribute('data-row', '1');
+    expect(document.activeElement).toHaveAttribute('data-column', '0');
+    // Undo removes the inserted row and restores the header row.
+    fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '3');
+    expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
+  });
+
+  it('Insert column to the left shifts content and headers right, focuses the new column, and undoes', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
+    fireEvent.keyDown(screen.getByRole('rowheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert column to the left' }));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted column to the left of column A.'));
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
+    // Beta moved to column B and is still the row header.
+    expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
+    expect(document.activeElement).toHaveAttribute('data-column', '0');
+    expect(document.activeElement).toHaveAttribute('data-row', '1');
+    fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '3');
+    expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
+  });
+
+  it('inserting above the columns row demotes the old headers to a data row', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const header = screen.getByRole('columnheader', { name: 'Column 1: Name' });
+    act(() => header.focus());
+    fireEvent.keyDown(header, { key: 'F10', shiftKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted row above row 1.'));
+    expect(screen.getByRole('columnheader', { name: 'Column 1: Empty' })).toBeInTheDocument();
+    expect(cell('Name')).toBeInTheDocument();
+    expect(document.activeElement).toHaveAttribute('data-row', '0');
+  });
+
+  it('header assignment keeps focus on the same cell element, so it is not re-announced over', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
+    // Same DOM element, now a column header, still focused: no focus
+    // drop and no refocus for a screen reader to speak over the
+    // confirmation.
+    expect(document.activeElement).toBe(beta);
+    expect(beta).toHaveAttribute('role', 'columnheader');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+  });
+
+  it('opening a grid file focuses the first cell once; a save does not steal it back', () => {
+    const { rerender } = render(<Harness path="Recipes/Plan.grid.md" />);
+    expect(screen.getByRole('columnheader', { name: 'Column 1: Name' })).toHaveFocus();
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    // A save/reload for the same path re-renders with the same path:
+    // focus stays where the user put it.
+    rerender(<Harness path="Recipes/Plan.grid.md" />);
+    expect(cell('Beta')).toHaveFocus();
+    // Reopening the same grid from Notes and Files bumps the open
+    // request version and lands focus in the first cell again.
+    rerender(<Harness path="Recipes/Plan.grid.md" openRequestVersion={1} />);
+    expect(screen.getByRole('columnheader', { name: 'Column 1: Name' })).toHaveFocus();
+  });
+
+  it('undo with nothing to undo announces instead of failing silently', async () => {
+    const announce = vi.fn();
+    render(<Harness announce={announce} />);
+    const beta = cell('Beta');
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Nothing to undo in the grid.'));
+  });
+});
