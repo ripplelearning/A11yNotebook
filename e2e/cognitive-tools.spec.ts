@@ -63,10 +63,17 @@ test('Grid creation saves .grid.md in the current notebook and root tools can mo
     await expect(page.getByRole('combobox', { name: 'Asset file' })).toBeFocused();
 
     // Alt+Shift+R assigns the header column in the Cognitive grid.
+    // The confirmation is assertive, not in the polite status bar:
+    // the polite message was spoken over by the focused cell and
+    // never heard (December 22, 2026 retest), so header and insert
+    // confirmations use the grid's assertive live region instead.
     const header = page.getByRole('columnheader', { name: 'Column 2: Column 2' });
     await header.click();
     await pressShortcut(page, 'Alt+Shift+R');
-    await expect(statusLine(page)).toHaveText('Column B is now the header column.', { timeout: 10000 });
+    await expect(page.getByRole('region', { name: 'Grid editor' }).locator('[aria-live="assertive"]')).toHaveText(
+      'Column B is now the header column.',
+      { timeout: 10000 },
+    );
 
     // Back in Notes and Files, both Grids show type Grid.
     await switchView(page, 'Control+3', async () =>
