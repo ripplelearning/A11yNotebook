@@ -306,11 +306,17 @@ export interface VaultBridge {
   importFile(
     notebookPath: string,
   ): Promise<ImportPending | { pointer: PointerImport } | { pointerFailed: PointerImportFailure } | null>;
-  /** Finish a pending import with the user's copy-or-Alius choice; returns the created item and the updated view. */
+  /**
+   * Finish a pending import with the user's copy-or-Alius choice,
+   * import-as type, and file name; returns the created item and the
+   * updated view. An absent or empty file name keeps the name the
+   * import would have taken unchanged.
+   */
   importComplete?(
     pending: ImportPending,
     choice: ImportChoice,
     importAs?: ImportAsType,
+    fileName?: string,
   ): Promise<{ vault: VaultInfo; path: string }>;
   /** Pick a replacement original for a broken Alius record; returns the retargeted item and the updated view. */
   locateAlius?(path: string): Promise<{ vault: VaultInfo; path: string } | null>;

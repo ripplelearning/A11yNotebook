@@ -131,12 +131,19 @@ test('import a file as a copy does not open it', async () => {
     const dialog = page.getByRole('dialog', { name: 'Import file' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('radio', { name: /Make a copy/ })).toBeChecked();
+    // A plain single-type import asks for the file name and opens with
+    // focus in that textbox; renaming stores the copy under the
+    // typed name.
+    const fileName = dialog.getByRole('textbox', { name: 'File name' });
+    await expect(fileName).toHaveValue('Report.txt');
+    await expect(fileName).toBeFocused();
+    await fileName.fill('Quarterly report.txt');
     await dialog.getByRole('button', { name: 'Import' }).click();
-    await expect(page.getByRole('gridcell', { name: 'Report.txt' })).toBeVisible({ timeout: 30000 });
-    await expect(statusLine(page)).toContainText('Imported Report.txt. The original file was kept.', {
+    await expect(page.getByRole('gridcell', { name: 'Quarterly report.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Imported Quarterly report.txt. The original file was kept.', {
       timeout: 30000,
     });
-    await expectNoTab(page, 'Report');
+    await expectNoTab(page, 'Quarterly report');
     await expectNoDocumentChangedMessage(page);
     expect(launched.pageErrors).toEqual([]);
   } finally {
@@ -156,12 +163,19 @@ test('import a file as an Alius does not open it', async () => {
     const dialog = page.getByRole('dialog', { name: 'Import file' });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel(/Create an Alius/).click();
+    // The Alius record takes the typed file name, like a copy would.
+    await dialog.getByRole('textbox', { name: 'File name' }).fill('Report shortcut.txt');
     await dialog.getByRole('button', { name: 'Import' }).click();
-    await expect(page.getByRole('gridcell', { name: 'Report.txt.alius' })).toBeVisible({ timeout: 30000 });
-    await expect(statusLine(page)).toContainText('Imported Report.txt as an Alius. The original file was kept.', {
+    await expect(page.getByRole('gridcell', { name: 'Report shortcut.txt.alius' })).toBeVisible({
       timeout: 30000,
     });
-    await expectNoTab(page, 'Report');
+    await expect(statusLine(page)).toContainText(
+      'Imported Report shortcut.txt as an Alius. The original file was kept.',
+      {
+        timeout: 30000,
+      },
+    );
+    await expectNoTab(page, 'Report shortcut');
     await expectNoDocumentChangedMessage(page);
     expect(launched.pageErrors).toEqual([]);
   } finally {
@@ -231,6 +245,38 @@ test('import a .docx as an Alius shows no document-changed message, and opens cl
     await openGridEntry(page, 'Typing Speeds.docx.alius');
     await expect(page.getByText('Typing speeds vary widely.')).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('Practice improves accuracy over time.')).toBeVisible();
+    await expectNoDocumentChangedMessage(page);
+    expect(launched.pageErrors).toEqual([]);
+  } finally {
+    if (launched) await closeApp(launched.app, launched.paths);
+  }
+});
+
+test('import a .docx as a renamed note does not open it', async () => {
+  let launched: LaunchedApp | null = null;
+  try {
+    launched = await launchNoAutoOpenApp();
+    const { app, page, paths } = launched;
+    await openNotebook(page, 'Seeded');
+    const fixturePath = writeFixture(paths, 'Typing Speeds.docx', typingSpeedsDocx());
+    await stubImportDialog(app, [fixturePath]);
+    await runPaletteCommand(page, 'Import file');
+    const dialog = page.getByRole('dialog', { name: 'Import file' });
+    await expect(dialog).toBeVisible();
+    // Multi-type: focus opens on the checked Import As option, and
+    // the File name textbox is still there to rename the import.
+    await expect(dialog.getByRole('radio', { name: /^File$/ })).toBeFocused();
+    const fileName = dialog.getByRole('textbox', { name: 'File name' });
+    await expect(fileName).toHaveValue('Typing Speeds.docx');
+    await dialog.getByRole('radio', { name: /^Note$/ }).click();
+    await expect(fileName).toHaveValue('Typing Speeds.txt');
+    await fileName.fill('Speed notes.txt');
+    await dialog.getByRole('button', { name: 'Import' }).click();
+    await expect(page.getByRole('gridcell', { name: 'Speed notes.txt' })).toBeVisible({ timeout: 30000 });
+    await expect(statusLine(page)).toContainText('Imported Speed notes.txt. The original file was kept.', {
+      timeout: 30000,
+    });
+    await expectNoTab(page, 'Speed notes');
     await expectNoDocumentChangedMessage(page);
     expect(launched.pageErrors).toEqual([]);
   } finally {

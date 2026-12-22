@@ -3372,7 +3372,7 @@ export default function App() {
     if (isCurrent())
       setStatusMessage(
         isAliusPath(copy.path)
-          ? `Imported ${entry.name} as an Alius. The original file was kept.`
+          ? `Imported ${copy.name.replace(/\.alius$/i, '')} as an Alius. The original file was kept.`
           : `Imported ${entry.name} as ${copy.name}.`,
       );
   };
@@ -4124,20 +4124,20 @@ export default function App() {
     });
 
   const [importChoicePrompt, setImportChoicePrompt] = useState<ImportPending | null>(null);
-  /** Pasted files also ask for the file name in the copy-or-Alius dialog; imports never do. */
-  const [importChoiceAskName, setImportChoiceAskName] = useState(false);
   const importChoiceResolver = useRef<
     ((result: { choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }) => void) | null
   >(null);
 
-  /** Ask copy or Alius for a pending import; resolves 'cancel' when the dialog is dismissed. */
+  /**
+   * Ask copy or Alius, the import-as type, and the file name for a
+   * pending import — every import asks all three, pasted files
+   * included; resolves 'cancel' when the dialog is dismissed.
+   */
   const askImportChoice = (
     pending: ImportPending,
-    askName = false,
   ): Promise<{ choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }> =>
     new Promise((resolve) => {
       importChoiceResolver.current = resolve;
-      setImportChoiceAskName(askName);
       setImportChoicePrompt(pending);
     });
 
@@ -4197,10 +4197,10 @@ export default function App() {
       setStatusMessage('Finishing this import is unavailable.');
       return null;
     }
-    const { choice, importAs } = await askImportChoice(pending);
+    const { choice, name, importAs } = await askImportChoice(pending);
     if (choice === 'cancel') return null;
     if (isCurrent && !isCurrent()) return null;
-    return bridge.importComplete(pending, choice, importAs);
+    return bridge.importComplete(pending, choice, importAs, name);
   };
 
   /**
@@ -4260,7 +4260,7 @@ export default function App() {
     const notebookPath = await resolvePasteNotebook();
     if (!notebookPath) return;
     const pending = await bridge.pasteFileStart(source, notebookPath);
-    const { choice, name, importAs } = await askImportChoice(pending, true);
+    const { choice, name, importAs } = await askImportChoice(pending);
     if (choice === 'cancel' || !name) return;
     const created = await bridge.pasteFileComplete(pending, choice, name, importAs);
     setVault(created.vault);
@@ -9242,7 +9242,9 @@ export default function App() {
             // Imported items never open automatically: the user opens
             // them when ready (Tristen, 1.9.17 retest).
             if (created && isAliusPath(created.path)) {
-              setStatusMessage(`Imported ${updated.sourceName} as an Alius. The original file was kept.`);
+              setStatusMessage(
+                `Imported ${created.name.replace(/\.alius$/i, '')} as an Alius. The original file was kept.`,
+              );
             } else if (created) {
               setStatusMessage(`Imported ${created.name}. The original file was kept.`);
             }
@@ -10480,7 +10482,6 @@ export default function App() {
       {importChoicePrompt ? (
         <ImportAliusDialog
           pending={importChoicePrompt}
-          askName={importChoiceAskName}
           onChoice={(choice, name, importAs) => {
             setImportChoicePrompt(null);
             importChoiceResolver.current?.({ choice, name, importAs });

@@ -173,7 +173,12 @@ Use **File → New note**, **File → New notebook**, or **Tools → Import
 file**. Imported files are copied into the notebook you have selected.
 When a file can be imported more than one way, the dialog asks whether
 to import it as a note, a file, or a spreadsheet, and otherwise imports
-it the usual way.
+it the usual way. Every import — from the file picker, from a file
+already in the library, or pasted — shows a **File name** textbox
+starting with the name the file would take unchanged; edit it to store
+the copy or Alius under a different name, or leave it (or clear it) to
+keep the usual name. The extension follows the import-as choice, so a
+file imported as a note takes the note's extension whatever you type.
 Making a notebook asks where it goes: the Library root by default, or
 inside the notebook you have selected. The new notebook becomes the
 selected notebook, and the app announces where it was made. Select an

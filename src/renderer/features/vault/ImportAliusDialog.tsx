@@ -1,4 +1,4 @@
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useId, useRef, useState } from 'react';
 import Modal from '../../components/Modal';
 import type { ImportChoice, ImportPending } from '../../../shared/alius';
 import { importAsOptions, type ImportAsType } from '../../../shared/import-types';
@@ -7,11 +7,6 @@ export type ImportDialogChoice = ImportChoice | 'cancel';
 
 interface Props {
   pending: ImportPending;
-  /**
-   * Ask for the file name as well as the copy-or-Alius choice (pasted
-   * files). Imports keep their fixed destination name and never ask.
-   */
-  askName?: boolean;
   onChoice: (choice: ImportDialogChoice, name?: string, importAs?: ImportAsType) => void;
 }
 
@@ -31,15 +26,18 @@ function singleTypeSentence(type: ImportAsType): string {
 
 /**
  * Copy or Alius prompt, shown for every import: the user always chooses,
- * with no "don't ask again" checkbox and no remembered default. Feature 2
- * (paste) reuses this dialog for pasted files, with the file-name
- * question added. When the file can be imported more than one way, the
- * dialog also asks whether to import it as a note, a file, or a
- * spreadsheet; the first choice is the usual automatic conversion, so
- * accepting the dialog unchanged imports exactly as before.
+ * with no "don't ask again" checkbox and no remembered default. Every
+ * import — file picker, in-library, and pasted files alike — also asks
+ * for the file name, starting from the name the import would take
+ * unchanged, so accepting the dialog as-is imports exactly as before.
+ * When the file can be imported more than one way, the dialog also asks
+ * whether to import it as a note, a file, or a spreadsheet; the first
+ * choice is the usual automatic conversion.
  */
-export default function ImportAliusDialog({ pending, askName, onChoice }: Props) {
+export default function ImportAliusDialog({ pending, onChoice }: Props) {
   const descriptionId = useId();
+  const errorId = useId();
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [choice, setChoice] = useState<ImportChoice>('copy');
   // A pending import always names its source, but a caller that hands
   // the dialog something else must not crash the app: an unknown name
@@ -51,10 +49,12 @@ export default function ImportAliusDialog({ pending, askName, onChoice }: Props)
   /** Switching the import-as type re-points the file name at the new type's extension. */
   const chooseImportAs = (type: ImportAsType) => {
     setImportAs(type);
-    if (!askName) return;
     const option = options.find((item) => item.type === type);
     if (!option) return;
-    const stem = name.trim().replace(/\.[^.]*$/, '') || 'Pasted file';
+    // A cleared name falls back to the name the import would have
+    // taken unchanged, never to a made-up one.
+    const stem =
+      name.trim().replace(/\.[^.]*$/, '') || pending.destinationName.replace(/\.[^.]*$/, '') || 'Imported file';
     setName(`${stem}${option.extension}`);
   };
   return (
@@ -62,16 +62,18 @@ export default function ImportAliusDialog({ pending, askName, onChoice }: Props)
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (askName) {
-            const trimmed = name.trim();
-            if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed === '.' || trimmed === '..') {
-              setError('Enter a file name without separators or reserved characters.');
-              return;
-            }
-            onChoice(choice, trimmed, importAs);
+          const trimmed = name.trim();
+          // An empty name keeps the name the import would have taken
+          // unchanged; only characters a file name cannot hold stop
+          // the import, with the reason announced and focus returned
+          // to the textbox so it can be fixed in place.
+          if (trimmed && (/[\\/:*?"<>|]/.test(trimmed) || trimmed === '.' || trimmed === '..')) {
+            setError('Enter a file name without separators or reserved characters.');
+            nameInputRef.current?.focus();
+            nameInputRef.current?.select();
             return;
           }
-          onChoice(choice, undefined, importAs);
+          onChoice(choice, trimmed || pending.destinationName, importAs);
         }}
       >
         <p>You are importing “{pending.sourceName}”. How should it be stored in the library?</p>
@@ -142,21 +144,29 @@ export default function ImportAliusDialog({ pending, askName, onChoice }: Props)
             <p>The library is encrypted, but the original file itself is not encrypted.</p>
           ) : null}
         </fieldset>
-        {askName ? (
-          <label>
-            File name
-            {/* Single-type files keep opening focus in the File name
-                textbox; with an Import As choice, the checked option
-                above takes focus instead. */}
-            <input
-              data-autofocus={options.length > 1 ? undefined : true}
-              value={name}
-              maxLength={200}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
+        <label>
+          File name
+          {/* Single-type files open with focus in the File name
+              textbox; with an Import As choice, the checked option
+              above takes focus instead. */}
+          <input
+            ref={nameInputRef}
+            data-autofocus={options.length > 1 ? undefined : true}
+            value={name}
+            maxLength={200}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (error) setError('');
+            }}
+          />
+        </label>
+        {error ? (
+          <p id={errorId} role="alert">
+            {error}
+          </p>
         ) : null}
-        {error ? <p role="alert">{error}</p> : null}
         <button type="submit">Import</button>
         <button type="button" onClick={() => onChoice('cancel')}>
           Cancel

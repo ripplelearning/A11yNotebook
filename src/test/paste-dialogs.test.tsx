@@ -139,7 +139,6 @@ describe('paste dialogs', () => {
           sourceName: 'Report.docx',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={onChoice}
       />,
     );
@@ -162,7 +161,6 @@ describe('paste dialogs', () => {
           sourceName: 'Report.docx',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={onChoice}
       />,
     );
@@ -187,7 +185,6 @@ describe('paste dialogs', () => {
           sourceName: 'Letter.rtf',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={onChoice}
       />,
     );
@@ -211,7 +208,6 @@ describe('paste dialogs', () => {
           sourceName: 'Data.csv',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={onChoice}
       />,
     );
@@ -234,7 +230,6 @@ describe('paste dialogs', () => {
           sourceName: 'Report.txt',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={onChoice}
       />,
     );
@@ -258,7 +253,6 @@ describe('paste dialogs', () => {
           sourceName: 'Report.docx',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={vi.fn()}
       />,
     );
@@ -280,7 +274,8 @@ describe('paste dialogs', () => {
     expect(file).not.toHaveAttribute('data-autofocus');
   });
 
-  it('opens a plain import of a multi-type file on the checked Import As option', () => {
+  it('opens a plain import of a multi-type file on the checked Import As option, with an editable file name', () => {
+    const onChoice = vi.fn();
     render(
       <ImportAliusDialog
         pending={{
@@ -291,13 +286,21 @@ describe('paste dialogs', () => {
           sourceName: 'Data.csv',
           libraryEncrypted: false,
         }}
-        onChoice={vi.fn()}
+        onChoice={onChoice}
       />,
     );
     const spreadsheet = screen.getByRole('radio', { name: /^Spreadsheet$/ });
     expect(spreadsheet).toBeChecked();
     expect(spreadsheet).toHaveFocus();
     expect(spreadsheet).toHaveAccessibleDescription('Import as a spreadsheet you can open and edit.');
+    // The file name is asked on a plain import too, not only for a
+    // pasted file, and starts as the name it would take unchanged.
+    const name = screen.getByRole('textbox', { name: 'File name' });
+    expect(name).toHaveValue('Data.csv');
+    expect(name).not.toHaveFocus();
+    fireEvent.change(name, { target: { value: 'Survey results.csv' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Survey results.csv', 'spreadsheet');
   });
 
   it('keeps opening focus in the file name for a pasted single-type file', () => {
@@ -311,14 +314,14 @@ describe('paste dialogs', () => {
           sourceName: 'Report.txt',
           libraryEncrypted: false,
         }}
-        askName
         onChoice={vi.fn()}
       />,
     );
     expect(screen.getByRole('textbox', { name: 'File name' })).toHaveFocus();
   });
 
-  it('opens a plain import of a single-type file on the Make a copy option', () => {
+  it('opens a plain import of a single-type file in the File name textbox', () => {
+    const onChoice = vi.fn();
     render(
       <ImportAliusDialog
         pending={{
@@ -329,14 +332,21 @@ describe('paste dialogs', () => {
           sourceName: 'Report.pdf',
           libraryEncrypted: false,
         }}
-        onChoice={vi.fn()}
+        onChoice={onChoice}
       />,
     );
     expect(screen.queryByRole('group', { name: 'Import as' })).toBeNull();
-    expect(screen.getByRole('radio', { name: /Make a copy/ })).toHaveFocus();
+    const name = screen.getByRole('textbox', { name: 'File name' });
+    expect(name).toHaveValue('Report.pdf');
+    expect(name).toHaveFocus();
+    fireEvent.change(name, { target: { value: 'Quarterly report.pdf' } });
+    fireEvent.click(screen.getByLabelText(/Create an Alius/));
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('alius', 'Quarterly report.pdf', 'file');
   });
 
-  it('does not ask for a file name on a plain import', () => {
+  it('asks for the file name on a plain multi-type import and follows the import-as extension', () => {
+    const onChoice = vi.fn();
     render(
       <ImportAliusDialog
         pending={{
@@ -347,9 +357,65 @@ describe('paste dialogs', () => {
           sourceName: 'Report.docx',
           libraryEncrypted: false,
         }}
-        onChoice={vi.fn()}
+        onChoice={onChoice}
       />,
     );
-    expect(screen.queryByRole('textbox', { name: 'File name' })).toBeNull();
+    const name = screen.getByRole('textbox', { name: 'File name' });
+    expect(name).toHaveValue('Report.docx');
+    fireEvent.change(name, { target: { value: 'Annual report.docx' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Note$/ }));
+    expect(name).toHaveValue('Annual report.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Annual report.txt', 'note');
+  });
+
+  it('keeps the usual name when the file name is cleared or left unchanged', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.txt',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.txt',
+          sourceName: 'Report.txt',
+          libraryEncrypted: false,
+        }}
+        onChoice={onChoice}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'File name' }), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Report.txt', 'note');
+  });
+
+  it('announces an unusable file name, returns focus to it, and does not import', () => {
+    const onChoice = vi.fn();
+    render(
+      <ImportAliusDialog
+        pending={{
+          source: '/tmp/Report.txt',
+          sourceInLibrary: false,
+          notebookPath: 'Work',
+          destinationName: 'Report.txt',
+          sourceName: 'Report.txt',
+          libraryEncrypted: false,
+        }}
+        onChoice={onChoice}
+      />,
+    );
+    const name = screen.getByRole('textbox', { name: 'File name' });
+    fireEvent.change(name, { target: { value: 'Bad/name.txt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a file name without separators or reserved characters.');
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription('Enter a file name without separators or reserved characters.');
+    // Fixing the name clears the error and the import goes through.
+    fireEvent.change(name, { target: { value: 'Good name.txt' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onChoice).toHaveBeenCalledWith('copy', 'Good name.txt', 'note');
   });
 });

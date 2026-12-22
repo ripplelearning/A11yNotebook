@@ -171,8 +171,17 @@ describe('command surface visibility', () => {
       runImport();
       await waitFor(() => expect(bridge.vault.importFile).toHaveBeenCalledExactlyOnceWith('Research'));
       await screen.findByRole('dialog', { name: 'Import file' });
+      // A plain file-picker import asks for the file name too; the
+      // single-type dialog opens with focus in that textbox, and the
+      // typed name is threaded through to finish the import.
+      const fileName = screen.getByRole('textbox', { name: 'File name' });
+      expect(fileName).toHaveValue('External.pdf');
+      expect(fileName).toHaveFocus();
+      fireEvent.change(fileName, { target: { value: 'Renamed external.pdf' } });
       fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-      await waitFor(() => expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'file'));
+      await waitFor(() =>
+        expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'file', 'Renamed external.pdf'),
+      );
       menu('show-notes-files');
       expect(await screen.findByRole('gridcell', { name: 'External.pdf' })).toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

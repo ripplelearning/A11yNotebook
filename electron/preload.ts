@@ -424,8 +424,8 @@ const bridge: NotebookBridge = {
     openExternal: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultOpenExternal, relativePath),
     openUrl: (url) => ipcRenderer.invoke(CHANNELS.vaultOpenUrl, url),
     importFile: (notebookPath) => ipcRenderer.invoke(CHANNELS.vaultImport, notebookPath),
-    importComplete: (pending, choice, importAs) =>
-      ipcRenderer.invoke(CHANNELS.vaultImportComplete, pending, choice, importAs),
+    importComplete: (pending, choice, importAs, fileName) =>
+      ipcRenderer.invoke(CHANNELS.vaultImportComplete, pending, choice, importAs, fileName),
     locateAlius: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultLocateAlius, relativePath),
     importAsNote: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultImportAsNote, relativePath),
     importEntry: (relativePath) => ipcRenderer.invoke(CHANNELS.vaultImportEntry, relativePath),

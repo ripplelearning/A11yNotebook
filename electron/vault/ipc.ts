@@ -563,6 +563,41 @@ function resolveImportAs(source: string, importAs: unknown): ImportAsType {
   return importAs as ImportAsType;
 }
 
+/**
+ * True when a file name typed in the import dialog can be stored: a
+ * single name with no separators or reserved characters. The dialog
+ * checks this first and announces the problem; this is the same check
+ * at the boundary, so a name that slips past the renderer still
+ * cannot escape the destination notebook.
+ */
+function isUsableImportFileName(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return (
+    !!trimmed &&
+    trimmed === path.posix.basename(trimmed) &&
+    !/[\\/:*?"<>|\p{Cc}]/u.test(trimmed) &&
+    trimmed !== '.' &&
+    trimmed !== '..'
+  );
+}
+
+/**
+ * Destination file name from the name typed in the import dialog: the
+ * typed stem with the chosen import-as type's extension, which always
+ * wins — an RTF import still becomes an HTML note and a Word .doc
+ * still becomes a text note when "note" is chosen, whatever extension
+ * was typed. A typed name with no stem of its own (just an extension)
+ * falls back to the stem the import would have taken unchanged.
+ */
+function typedImportDestination(fileName: string, extension: string, fallbackStem: string): string {
+  const typedName = fileName.trim();
+  const typedStem = typedName.toLowerCase().endsWith(extension)
+    ? typedName.slice(0, typedName.length - extension.length)
+    : libraryItemDisplayName(typedName);
+  return `${typedStem.trim() || fallbackStem}${extension}`;
+}
+
 async function copyImportedDocument(
   vault: VaultService,
   relative: string,
@@ -3160,12 +3195,7 @@ export function setupVaultIpc(
         typeof destinationName !== 'string' ||
         !destinationName ||
         (choice !== 'copy' && choice !== 'alius') ||
-        typeof fileName !== 'string' ||
-        !fileName.trim() ||
-        fileName !== path.posix.basename(fileName) ||
-        /[\\/:]/.test(fileName) ||
-        fileName === '.' ||
-        fileName === '..'
+        !isUsableImportFileName(fileName)
       )
         throw new Error('Invalid paste request.');
       const access = captureVaultAccess(event, isTrustedSender);
@@ -3178,15 +3208,7 @@ export function setupVaultIpc(
         const bytes = await readImportSource(absolute, access.assertCurrent);
         access.assertCurrent();
         const converted = convertImportedBytes(absolute, bytes, resolveImportAs(absolute, importAs));
-        // The user's name is the stem; the chosen import-as type's
-        // extension always wins, so an RTF paste still becomes an HTML
-        // note and a Word .doc still becomes a text note when "note"
-        // is chosen, whatever was typed.
-        const typedName = fileName.trim();
-        const typedStem = typedName.toLowerCase().endsWith(converted.extension)
-          ? typedName.slice(0, typedName.length - converted.extension.length)
-          : libraryItemDisplayName(typedName);
-        const destination = `${typedStem || 'Pasted file'}${converted.extension}`;
+        const destination = typedImportDestination(fileName, converted.extension, 'Pasted file');
         if (choice === 'alius') {
           return vault.createAlius(
             { source: absolute, notebookPath, name: destination },
@@ -4594,7 +4616,7 @@ export function setupVaultIpc(
   });
   ipcMain.handle(
     IPC_CHANNELS.vaultImportComplete,
-    async (event, pending: unknown, choice: unknown, importAs: unknown) => {
+    async (event, pending: unknown, choice: unknown, importAs: unknown, fileName: unknown) => {
       assertTrusted(event, isTrustedSender);
       if (!pending || typeof pending !== 'object') throw new Error('Invalid import request.');
       const { source, sourceInLibrary, notebookPath, destinationName } = pending as {
@@ -4603,6 +4625,12 @@ export function setupVaultIpc(
         notebookPath?: unknown;
         destinationName?: unknown;
       };
+      // The typed file name is optional: absent or empty keeps the
+      // name the import would have taken unchanged, exactly as
+      // imports behaved before the name was editable. A name that is
+      // present must be storable — the dialog announces that problem
+      // first, so reaching here with one means it slipped past.
+      const typedName = typeof fileName === 'string' && fileName.trim() ? fileName : undefined;
       if (
         typeof source !== 'string' ||
         !source ||
@@ -4610,7 +4638,9 @@ export function setupVaultIpc(
         typeof notebookPath !== 'string' ||
         typeof destinationName !== 'string' ||
         !destinationName ||
-        (choice !== 'copy' && choice !== 'alius')
+        (choice !== 'copy' && choice !== 'alius') ||
+        (fileName !== undefined && typeof fileName !== 'string') ||
+        (typedName !== undefined && !isUsableImportFileName(typedName))
       )
         throw new Error('Invalid import request.');
       const access = captureVaultAccess(event, isTrustedSender);
@@ -4621,7 +4651,23 @@ export function setupVaultIpc(
         // since the prompt, and both paths re-validate it before writing.
         const absolute = sourceInLibrary ? await vault.resolveEntry(source) : path.resolve(source);
         if (choice === 'alius') {
-          return vault.createAlius({ source: absolute, notebookPath }, access.assertCurrent);
+          if (!typedName) {
+            return vault.createAlius({ source: absolute, notebookPath }, access.assertCurrent);
+          }
+          // The record takes the typed name with the chosen type's
+          // extension, the same name a copy would have taken — the
+          // name shown in the dialog — instead of the original's.
+          const type = resolveImportAs(absolute, importAs);
+          const option = importAsOptions(absolute).find((item) => item.type === type);
+          const destination = typedImportDestination(
+            typedName,
+            option?.extension ?? path.extname(absolute).toLowerCase(),
+            libraryItemDisplayName(path.basename(absolute)),
+          );
+          return vault.createAlius(
+            { source: absolute, notebookPath, name: destination },
+            access.assertCurrent,
+          );
         }
         const bytes = await readImportSource(absolute, access.assertCurrent);
         access.assertCurrent();
@@ -4629,15 +4675,25 @@ export function setupVaultIpc(
         const absoluteBase = path.basename(absolute);
         // The pending name carries the default conversion's extension;
         // the chosen type's extension wins instead, so only the stem
-        // has to match — a different stem means the file changed.
+        // has to match — a different stem means the file changed. The
+        // typed name travels separately from the pending name, so
+        // renaming the import never trips this guard: it still checks
+        // the file that was picked, not the name it will take.
         const expectedName =
           libraryItemDisplayName(absoluteBase) + converted.extension;
         const expectedStem = expectedName.replace(/\.[^.]*$/, '');
         if (expectedStem !== destinationName.replace(/\.[^.]*$/, ''))
           throw new Error('The selected file changed. Select it again.');
+        const destination = typedName
+          ? typedImportDestination(
+              typedName,
+              converted.extension,
+              libraryItemDisplayName(absoluteBase),
+            )
+          : expectedName;
         return copyImportedDocument(
           vault,
-          path.posix.join(notebookPath, expectedName),
+          path.posix.join(notebookPath, destination),
           converted.bytes,
           false,
           access.assertCurrent,

@@ -428,6 +428,95 @@ describe('extended vault IPC integration', () => {
     await expect(invoke(IPC_CHANNELS.vaultImportEntry, path.join(mock.root, 'Topic.md'))).rejects.toThrow();
   });
 
+  it('stores a plain import under the typed file name, for a copy and for an Alius', async () => {
+    mock.openSelection = path.join(temporary, 'Report.md');
+    await writeFile(mock.openSelection, '# Report\n');
+    const copyPending = await invoke(IPC_CHANNELS.vaultImport, 'Folder');
+    const copied = (await invoke(
+      IPC_CHANNELS.vaultImportComplete,
+      copyPending,
+      'copy',
+      'note',
+      'Quarterly report.md',
+    )) as { path: string };
+    expect(copied.path).toBe('Folder/Quarterly report.md');
+    expect(await readFile(path.join(mock.root, 'Folder', 'Quarterly report.md'), 'utf8')).toBe('# Report\n');
+    expect(await readdir(path.join(mock.root, 'Folder'))).not.toContain('Report.md');
+    // The original outside the library keeps its own name and contents.
+    expect(await readFile(mock.openSelection, 'utf8')).toBe('# Report\n');
+
+    const aliusPending = await invoke(IPC_CHANNELS.vaultImport, 'Folder');
+    const alius = (await invoke(
+      IPC_CHANNELS.vaultImportComplete,
+      aliusPending,
+      'alius',
+      'note',
+      'Report shortcut.md',
+    )) as { path: string };
+    expect(alius.path).toBe('Folder/Report shortcut.md.alius');
+    expect(JSON.parse(await readFile(path.join(mock.root, alius.path), 'utf8'))).toEqual({
+      version: 1,
+      target: mock.openSelection,
+    });
+  });
+
+  it('renames an in-library import and lets the chosen type extension win over the typed one', async () => {
+    const entryPending = await invoke(IPC_CHANNELS.vaultImportEntry, 'Topic.md');
+    const renamed = (await invoke(
+      IPC_CHANNELS.vaultImportComplete,
+      entryPending,
+      'copy',
+      'note',
+      'Topic copy.md',
+    )) as { path: string };
+    // No collision with the original, so no "(imported)" suffix.
+    expect(renamed.path).toBe('Topic copy.md');
+    expect(await readFile(path.join(mock.root, 'Topic.md'), 'utf8')).toContain('alpha');
+
+    mock.openSelection = path.join(temporary, 'Data.csv');
+    await writeFile(mock.openSelection, 'a,b\n1,2\n');
+    const csvPending = await invoke(IPC_CHANNELS.vaultImport, 'Folder');
+    const asNote = (await invoke(
+      IPC_CHANNELS.vaultImportComplete,
+      csvPending,
+      'copy',
+      'note',
+      'Data notes.csv',
+    )) as { path: string };
+    // Imported as a note, so the stored name takes the note extension
+    // even though the typed name kept the spreadsheet one.
+    expect(asNote.path).toBe('Folder/Data notes.txt');
+    expect(await readFile(path.join(mock.root, asNote.path), 'utf8')).toBe('a,b\n1,2\n');
+  });
+
+  it('keeps the usual import name when the typed name is empty, and refuses an unusable one', async () => {
+    mock.openSelection = path.join(temporary, 'Plain.md');
+    await writeFile(mock.openSelection, '# Plain\n');
+    const emptyPending = await invoke(IPC_CHANNELS.vaultImport, 'Folder');
+    const kept = (await invoke(IPC_CHANNELS.vaultImportComplete, emptyPending, 'copy', 'note', '   ')) as {
+      path: string;
+    };
+    expect(kept.path).toBe('Folder/Plain.md');
+
+    const badPending = await invoke(IPC_CHANNELS.vaultImport, 'Folder');
+    await expect(
+      invoke(IPC_CHANNELS.vaultImportComplete, badPending, 'copy', 'note', 'Bad/name.md'),
+    ).rejects.toThrow('Invalid import request');
+    await expect(
+      invoke(IPC_CHANNELS.vaultImportComplete, badPending, 'alius', 'note', 'Bad:name.md'),
+    ).rejects.toThrow('Invalid import request');
+    expect(await readdir(path.join(mock.root, 'Folder'))).not.toContain('Bad');
+
+    // The stem guard still checks the picked file itself: a pending
+    // name that no longer matches the source is refused even though
+    // the typed destination name is allowed to differ.
+    const changedPending = { ...(badPending as object), destinationName: 'Other.md' };
+    await expect(
+      invoke(IPC_CHANNELS.vaultImportComplete, changedPending, 'copy', 'note', 'Renamed.md'),
+    ).rejects.toThrow('The selected file changed');
+    expect(await readdir(path.join(mock.root, 'Folder'))).not.toContain('Renamed.md');
+  });
+
   it('revokes a selected-entry import when locking is requested during native consent', async () => {
     await invoke(IPC_CHANNELS.vaultSecuritySetup, 'vault password 123');
     let entered!: () => void;
