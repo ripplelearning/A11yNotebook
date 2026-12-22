@@ -25,7 +25,13 @@ const appointments: CalendarAppointment[] = [
   },
 ];
 
-function setup(options: { tasks?: VaultTask[]; autoFocusGrids?: boolean } = {}) {
+function setup(
+  options: {
+    tasks?: VaultTask[];
+    autoFocusGrids?: boolean;
+    getTasks?: () => Promise<VaultTask[]>;
+  } = {},
+) {
   const vault: VaultInfo = {
     path: '/study',
     name: 'Study',
@@ -65,7 +71,7 @@ function setup(options: { tasks?: VaultTask[]; autoFocusGrids?: boolean } = {}) 
             autoFocusGridsOnViewSwitch: options.autoFocusGrids ?? false,
           }) as NotebookSettings,
       ),
-      getTasks: vi.fn(async () => options.tasks ?? ([] as VaultTask[])),
+      getTasks: vi.fn(options.getTasks ?? (async () => options.tasks ?? ([] as VaultTask[]))),
       getLinkIndex: vi.fn(async () => ({ links: [] })),
       getBookmarks: vi.fn(async () => []),
       getReminders: vi.fn(async () => []),
@@ -369,6 +375,62 @@ describe('calendar view announcements', () => {
     await waitFor(() => expect(statusText()).toBe('Tasks in Study'), { timeout: 10000 });
     expect(document.activeElement).toBe(heading);
     expect(document.activeElement).not.toBe(screen.getByRole('tabpanel'));
+  });
+
+  it('Ctrl+4 before the tasks load lands on the heading, then completes onto the first row when they arrive', async () => {
+    // Windows CI, PR #345: Ctrl+4 pressed while the task scan (or the
+    // template seeding that creates the first tasks) was still in
+    // flight landed on the Tasks heading, and focus stayed there
+    // after the rows rendered — the grid landing never completed.
+    let resolveTasks: (tasks: VaultTask[]) => void = () => {};
+    const tasksPromise = new Promise<VaultTask[]>((resolve) => {
+      resolveTasks = resolve;
+    });
+    setup({ getTasks: () => tasksPromise });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('4');
+    const heading = await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Tasks in Study',
+    });
+    await waitFor(() => expect(statusText()).toBe('Tasks in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(heading);
+
+    await act(async () => {
+      resolveTasks([{ id: 't1', path: 'Research/Plan.md', text: 'Write plan', complete: false }]);
+    });
+    await waitFor(
+      () => {
+        const row = document.activeElement as HTMLElement;
+        expect(row.dataset.context).toBe('task-row');
+        expect(row.textContent).toContain('Write plan');
+      },
+      { timeout: 10000 },
+    );
+  });
+
+  it('tasks arriving after focus moved off the Tasks heading do not yank focus back', async () => {
+    let resolveTasks: (tasks: VaultTask[]) => void = () => {};
+    const tasksPromise = new Promise<VaultTask[]>((resolve) => {
+      resolveTasks = resolve;
+    });
+    setup({ getTasks: () => tasksPromise });
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('4');
+    const heading = await within(screen.getByRole('tabpanel')).findByRole('heading', {
+      name: 'Tasks in Study',
+    });
+    await waitFor(() => expect(statusText()).toBe('Tasks in Study'), { timeout: 10000 });
+    expect(document.activeElement).toBe(heading);
+
+    // The user moves on before the rows arrive: the late completion
+    // must not steal focus from where they went.
+    const searchButton = screen.getByRole('button', { name: 'Search' });
+    searchButton.focus();
+    await act(async () => {
+      resolveTasks([{ id: 't1', path: 'Research/Plan.md', text: 'Write plan', complete: false }]);
+    });
+    await within(screen.getByRole('tabpanel')).findByText(/Write plan/);
+    expect(document.activeElement).toBe(searchButton);
   });
 
   it('auto-focus grids on does not fight the Ctrl+2 landing or its announcement', async () => {

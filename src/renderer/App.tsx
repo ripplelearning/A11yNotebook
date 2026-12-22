@@ -1987,6 +1987,15 @@ export default function App() {
   // collides with the focus change and the spoken name is the new
   // view's, never the tab panel's pre-change label.
   const [pendingViewGridFocus, setPendingViewGridFocus] = useState<string | null>(null);
+  // A grid landing that fell back to the view heading (or the panel)
+  // because the view's rows had not loaded yet — Ctrl+4 pressed while
+  // the task scan, or the built-in template seeding that creates the
+  // first tasks, is still in flight on a slow machine. The landing is
+  // completed onto the first row once the rows arrive, but only while
+  // focus is still on the fallback the landing left it on and only
+  // briefly: a user who has moved on, or rows that arrive much later,
+  // must never have focus yanked away.
+  const lateGridLandingRef = useRef<{ tab: string; fallback: HTMLElement; at: number } | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
   const viewHeadingRef = useCallback((tab: string): RefObject<HTMLHeadingElement> | null => {
@@ -2891,7 +2900,18 @@ export default function App() {
     if (target) {
       target.focus();
       setActiveRegion('main');
+      // The heading/panel fallback means the rows were not there yet
+      // (or there are none): remember the landing so it can complete
+      // onto the first row if rows arrive moments later. A genuinely
+      // empty view simply never completes it, and the heading focus
+      // plus announcement above stand as the landing.
+      const landedInGrid =
+        target.dataset.context === 'task-row' || target.getAttribute('role') === 'gridcell';
+      lateGridLandingRef.current = landedInGrid
+        ? null
+        : { tab: requestedTab, fallback: target, at: Date.now() };
     } else {
+      lateGridLandingRef.current = null;
       focusNow('main');
     }
     if (announcement) announceStatus(announcement);
@@ -2904,6 +2924,42 @@ export default function App() {
     focusNow,
     announceStatus,
   ]);
+
+  // Complete a fallback grid landing (see lateGridLandingRef) once
+  // the view's rows arrive: focus moves from the heading/panel the
+  // landing left it on to the first row/cell, with no second
+  // announcement — the view was already announced at the fallback,
+  // and the row's own focus announcement names where focus now is.
+  useEffect(() => {
+    const late = lateGridLandingRef.current;
+    if (!late) return;
+    if (selectedTab !== late.tab || Date.now() - late.at > 15000) {
+      lateGridLandingRef.current = null;
+      return;
+    }
+    if (document.activeElement !== late.fallback) {
+      lateGridLandingRef.current = null;
+      return;
+    }
+    const preferredPath =
+      late.tab === 'libraries'
+        ? (vault?.path ?? null)
+        : late.tab === 'notebooks'
+          ? (selectedNotebookPath ?? treeSelection)
+          : late.tab === 'notes-files'
+            ? treeSelection
+            : null;
+    const target = findViewGridFocusTarget(tabPanelRef.current, late.tab, preferredPath);
+    if (
+      target &&
+      target !== late.fallback &&
+      (target.dataset.context === 'task-row' || target.getAttribute('role') === 'gridcell')
+    ) {
+      lateGridLandingRef.current = null;
+      target.focus();
+      setActiveRegion('main');
+    }
+  }, [tasks, vault, recentLibraries, selectedTab, selectedNotebookPath, treeSelection]);
 
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
@@ -9149,6 +9205,7 @@ export default function App() {
     pendingAnnouncementRef.current = null;
     pendingViewHeadingFocusRef.current = null;
     setPendingViewGridFocus(null);
+    lateGridLandingRef.current = null;
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
