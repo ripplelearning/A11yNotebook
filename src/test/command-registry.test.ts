@@ -151,6 +151,19 @@ describe('command registry', () => {
     expect(palette.some((command) => command.id === 'context-toggle-task')).toBe(false);
   });
 
+  it('gives a favorite exactly the short menu: Open, Remove Favorite, Manage Favorites', () => {
+    // Registry order is menu order. App relabels context-open to
+    // "Open" in this context; nothing else may join the menu.
+    expect(getContextMenuCommands('favorite').map((command) => command.id)).toEqual([
+      'context-open',
+      'context-remove-favorite',
+      'manage-favorites',
+    ]);
+    expect(getCommandById('context-remove-favorite')?.label).toBe('Remove Favorite');
+    // Remove Favorite needs a menu target, so the palette never lists it.
+    expect(getPaletteCommands().some((command) => command.id === 'context-remove-favorite')).toBe(false);
+  });
+
   it('has unique command ids and labels', () => {
     expect(new Set(COMMANDS.map((command) => command.id)).size).toBe(COMMANDS.length);
     expect(new Set(COMMANDS.map((command) => command.label)).size).toBe(COMMANDS.length);
