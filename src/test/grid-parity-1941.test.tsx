@@ -149,7 +149,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
+    expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
     const rowHeader = screen.getByRole('rowheader', { name: 'Beta' });
     expect(rowHeader).toHaveFocus();
     fireEvent.keyDown(rowHeader, { key: ' ' });
@@ -284,13 +284,13 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
     // Reset from the menu restores the columns row as header row.
     fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'ContextMenu' });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset automatic headers' }));
     expect(screen.getByRole('columnheader', { name: 'Column 1: Name' })).toBeInTheDocument();
     expect(cell('Beta')).toHaveFocus();
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Automatic headers restored.'));
+    expect(await screen.findByText('Automatic headers restored.')).toBeInTheDocument();
   });
 
   it('right-click opens the cell menu for that cell; Escape returns focus', () => {
@@ -311,10 +311,10 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted row above row 2.'));
+    expect(await screen.findByText('Inserted row above row 2.')).toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
     // Beta's row is row 3 now and still the header row.
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
@@ -333,10 +333,10 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
+    expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('rowheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert column to the left' }));
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted column to the left of column A.'));
+    expect(await screen.findByText('Inserted column to the left of column A.')).toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
     // Beta moved to column B and is still the row header.
     expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
@@ -354,7 +354,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     act(() => header.focus());
     fireEvent.keyDown(header, { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Inserted row above row 1.'));
+    expect(await screen.findByText('Inserted row above row 1.')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Column 1: Empty' })).toBeInTheDocument();
     expect(cell('Name')).toBeInTheDocument();
     expect(document.activeElement).toHaveAttribute('data-row', '0');
@@ -371,7 +371,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     // confirmation.
     expect(document.activeElement).toBe(beta);
     expect(beta).toHaveAttribute('role', 'columnheader');
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
   });
 
   it('opening a grid file focuses the first cell once; a save does not steal it back', () => {

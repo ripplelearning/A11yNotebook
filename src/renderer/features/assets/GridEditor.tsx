@@ -37,6 +37,7 @@ import {
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
 import { isLeakedScreenReaderChord, isScreenReaderModifierHeld } from '../../utils/screen-reader-keys';
 import { readSystemClipboardText, writeSystemClipboardText } from '../../system-clipboard-text';
+import { useAssertiveAnnouncer } from '../../utils/use-assertive-announcer';
 
 export interface GridEditorProps {
   value: GridData;
@@ -122,6 +123,12 @@ export default function GridEditor({
   // The cell the context menu was opened for, with its screen position.
   const [cellMenu, setCellMenu] = useState<{ row: number; column: number; x: number; y: number } | null>(null);
   const [cellMenuPosition, setCellMenuPosition] = useState({ x: 0, y: 0 });
+  // Confirmations that must be heard over the focused cell's own
+  // re-announcement (header assignment, insert) go through the same
+  // assertive region the spreadsheet uses, not the polite status
+  // announcer: the polite message was spoken over and never heard
+  // (December 22, 2026 retest). See utils/use-assertive-announcer.
+  const { assertiveMessage, announceAssertive } = useAssertiveAnnouncer();
   const cells = useRef(new Map<string, HTMLTableCellElement>());
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const cellMenuRef = useRef<HTMLDivElement | null>(null);
@@ -347,10 +354,11 @@ export default function GridEditor({
     setHeaderOverrides(next);
     // No refocus here: header cells stay the same DOM element when
     // the assignment moves (a td whose role changes, like the
-    // spreadsheet), so focus never drops and the focused cell is not
-    // re-announced over this confirmation. The cell menu returns
-    // focus itself when it closes.
-    announceGrid(message);
+    // spreadsheet), so focus never drops. The confirmation itself is
+    // assertive, mirroring the spreadsheet, so it is heard even when
+    // the cell menu returns focus to the cell and the screen reader
+    // re-announces it.
+    announceAssertive(message);
     persistHeaders(next);
   };
 
@@ -637,7 +645,7 @@ export default function GridEditor({
       selection: { anchor: { row, column: position.column }, active: { row, column: position.column } },
     });
     closeCellMenu();
-    announceGrid(`Inserted row above row ${row + 1}.`);
+    announceAssertive(`Inserted row above row ${row + 1}.`);
   };
 
   const insertColumnLeft = (column: number) => {
@@ -651,7 +659,7 @@ export default function GridEditor({
       selection: { anchor: { row: position.row, column }, active: { row: position.row, column } },
     });
     closeCellMenu();
-    announceGrid(`Inserted column to the left of column ${columnLabel(column)}.`);
+    announceAssertive(`Inserted column to the left of column ${columnLabel(column)}.`);
   };
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1095,6 +1103,9 @@ export default function GridEditor({
       </span>
       <span id={rowHeaderId} className="visually-hidden">
         Row header
+      </span>
+      <span aria-live="assertive" aria-atomic="true" className="visually-hidden">
+        {assertiveMessage}
       </span>
       <p>
         Arrow keys move between cells; Shift+Arrow selects more cells. Typing or F2 edits a cell; Enter saves an edit

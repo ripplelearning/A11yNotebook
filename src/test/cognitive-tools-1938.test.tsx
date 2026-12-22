@@ -215,13 +215,13 @@ describe('Grid header assignment', () => {
     const beta = screen.getByRole('gridcell', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    await waitFor(() => expect(announce).toHaveBeenLastCalledWith('Row 3 is now the header row.'));
+    expect(await screen.findByText('Row 3 is now the header row.')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
 
     const two = screen.getByRole('columnheader', { name: '2' });
     act(() => two.focus());
     fireEvent.keyDown(two, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    await waitFor(() => expect(announce).toHaveBeenLastCalledWith('Column B is now the header column.'));
+    expect(await screen.findByText('Column B is now the header column.')).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
   });
 

@@ -243,7 +243,7 @@ describe('GridEditor', () => {
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+      expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
       // Row 2 cells are the column headers now; the columns row is not.
       expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
       expect(screen.getByRole('columnheader', { name: '2' })).toBeInTheDocument();
@@ -257,7 +257,7 @@ describe('GridEditor', () => {
       const count = screen.getByRole('gridcell', { name: '2' });
       fireEvent.click(count);
       fireEvent.keyDown(count, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-      await waitFor(() => expect(announce).toHaveBeenCalledWith('Column B is now the header column.'));
+      expect(await screen.findByText('Column B is now the header column.')).toBeInTheDocument();
       expect(screen.getByRole('rowheader', { name: '2' })).toHaveFocus();
       expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
       // The columns row stays the header row; its corner cell heads both.
@@ -271,14 +271,14 @@ describe('GridEditor', () => {
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
-      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.'));
+      expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
       fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), {
         key: '‰',
         code: 'KeyR',
         altKey: true,
         shiftKey: true,
       });
-      await waitFor(() => expect(announce).toHaveBeenCalledWith('Column A is now the header column.'));
+      expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
     });
 
     it('does nothing while a cell edit is open', () => {
@@ -311,7 +311,7 @@ describe('GridEditor', () => {
       const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
       fireEvent.click(alpha);
       fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 3 is now the header row.'));
+      expect(await screen.findByText('Row 3 is now the header row.')).toBeInTheDocument();
       // The save waits for the stored assignment to load first, so it
       // lands a tick after the keypress.
       await waitFor(() =>
