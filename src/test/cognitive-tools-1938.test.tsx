@@ -196,7 +196,7 @@ describe('Notes and Files grid presence', () => {
 });
 
 describe('Grid header assignment', () => {
-  it('Alt+Shift+C and Alt+Shift+R assign headers and announce them', () => {
+  it('Alt+Shift+C and Alt+Shift+R assign headers and announce them', async () => {
     const announce = vi.fn();
     render(
       <GridEditor
@@ -215,13 +215,13 @@ describe('Grid header assignment', () => {
     const beta = screen.getByRole('gridcell', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    expect(announce).toHaveBeenLastCalledWith('Row 3 is now the header row.');
+    expect(await screen.findByText('Row 3 is now the header row.')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
 
     const two = screen.getByRole('columnheader', { name: '2' });
     act(() => two.focus());
     fireEvent.keyDown(two, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(announce).toHaveBeenLastCalledWith('Column B is now the header column.');
+    expect(await screen.findByText('Column B is now the header column.')).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
   });
 
@@ -237,7 +237,7 @@ describe('Grid header assignment', () => {
     );
     const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
     act(() => alpha.focus());
-    fireEvent.keyDown(alpha, { key: 'Enter' });
+    fireEvent.keyDown(alpha, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     fireEvent.keyDown(editor, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
     expect(announce).not.toHaveBeenCalled();

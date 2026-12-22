@@ -381,6 +381,67 @@ export function sortGrid(grid: GridData, column: number, direction: 'ascending' 
   };
 }
 
+/**
+ * Sort the columns by the values in one row (row 0 is the columns row,
+ * row 1 the first data row): the column headers and every data row are
+ * permuted together, so each column keeps its own cells. This is the
+ * row-header counterpart of sortGrid — Space on a row header sorts the
+ * columns by that row, exactly as Space on a column header sorts the
+ * rows by that column. The grid model allows it because a grid is a
+ * plain rectangle: nothing ties a column to its position.
+ */
+export function sortGridByRow(grid: GridData, row: number, direction: 'ascending' | 'descending'): GridData {
+  validateGrid(grid);
+  if (!Number.isInteger(row) || row < 0 || row > grid.rows.length) throw new Error('Invalid row');
+  const keyRow = row === 0 ? grid.columns : grid.rows[row - 1];
+  const order = grid.columns
+    .map((_, column) => column)
+    .sort((a, b) => {
+      const left = keyRow[a];
+      const right = keyRow[b];
+      const comparison = left < right ? -1 : left > right ? 1 : 0;
+      return direction === 'ascending' ? comparison : -comparison;
+    });
+  return {
+    columns: order.map((column) => grid.columns[column]),
+    rows: grid.rows.map((cells) => order.map((column) => cells[column])),
+  };
+}
+
+/**
+ * Insert an empty row above the given row (row 0 is the columns row).
+ * Inserting above the columns row makes the new empty row the columns
+ * row and demotes the old column headers to the first data row, so the
+ * content the user was looking at shifts down one row either way.
+ */
+export function insertGridRowAbove(grid: GridData, row: number): GridData {
+  validateGrid(grid);
+  if (!Number.isInteger(row) || row < 0 || row > grid.rows.length) throw new Error('Invalid row');
+  const empty = grid.columns.map(() => '');
+  if (row === 0) {
+    return { columns: empty, rows: [[...grid.columns], ...grid.rows.map((cells) => [...cells])] };
+  }
+  const rows = grid.rows.map((cells) => [...cells]);
+  rows.splice(row - 1, 0, empty);
+  return { columns: [...grid.columns], rows };
+}
+
+/** Insert an empty column to the left of the given column. */
+export function insertGridColumnLeft(grid: GridData, column: number): GridData {
+  validateGrid(grid);
+  if (!Number.isInteger(column) || column < 0 || column >= grid.columns.length) throw new Error('Invalid column');
+  const columns = [...grid.columns];
+  columns.splice(column, 0, '');
+  return {
+    columns,
+    rows: grid.rows.map((cells) => {
+      const next = [...cells];
+      next.splice(column, 0, '');
+      return next;
+    }),
+  };
+}
+
 export const assetTypes: readonly AssetType[] = [
   {
     id: 'outline',

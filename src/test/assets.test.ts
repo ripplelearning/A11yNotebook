@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   assetTypes,
   createAssetRegistry,
+  insertGridColumnLeft,
+  insertGridRowAbove,
   moveGridFocus,
   parseCsv,
   parseFlashcards,
@@ -15,6 +17,7 @@ import {
   serializeMindMap,
   serializeOutline,
   sortGrid,
+  sortGridByRow,
   validateMindMap,
   validateCardSchedule,
 } from '../shared/assets';
@@ -166,6 +169,67 @@ describe('grid serialization and navigation', () => {
     ]);
     expect(input.rows[0]).toEqual(['b', '1']);
     expect(() => sortGrid(input, -1, 'ascending')).toThrow();
+  });
+  it('sorts columns by a row, permuting headers and cells together', () => {
+    const input = {
+      columns: ['Name', 'Count', 'City'],
+      rows: [
+        ['Beta', '2', 'York'],
+        ['Alpha', '1', 'Bath'],
+      ],
+    };
+    // Sorting by the first data row orders the columns by Beta/2/York.
+    expect(sortGridByRow(input, 1, 'ascending')).toEqual({
+      columns: ['Count', 'Name', 'City'],
+      rows: [
+        ['2', 'Beta', 'York'],
+        ['1', 'Alpha', 'Bath'],
+      ],
+    });
+    expect(sortGridByRow(input, 1, 'descending').columns).toEqual(['City', 'Name', 'Count']);
+    // Row 0 sorts by the column headers themselves.
+    expect(sortGridByRow(input, 0, 'ascending').columns).toEqual(['City', 'Count', 'Name']);
+    expect(input.columns).toEqual(['Name', 'Count', 'City']);
+    expect(() => sortGridByRow(input, 3, 'ascending')).toThrow();
+    expect(() => sortGridByRow(input, -1, 'ascending')).toThrow();
+  });
+  it('inserts a row above and a column to the left without mutation', () => {
+    const input = {
+      columns: ['Name', 'Count'],
+      rows: [
+        ['Beta', '2'],
+        ['Alpha', '1'],
+      ],
+    };
+    expect(insertGridRowAbove(input, 1)).toEqual({
+      columns: ['Name', 'Count'],
+      rows: [
+        ['', ''],
+        ['Beta', '2'],
+        ['Alpha', '1'],
+      ],
+    });
+    // Above the columns row, the empty row becomes the columns row and
+    // the old headers become the first data row.
+    expect(insertGridRowAbove(input, 0)).toEqual({
+      columns: ['', ''],
+      rows: [
+        ['Name', 'Count'],
+        ['Beta', '2'],
+        ['Alpha', '1'],
+      ],
+    });
+    expect(insertGridColumnLeft(input, 1)).toEqual({
+      columns: ['Name', '', 'Count'],
+      rows: [
+        ['Beta', '', '2'],
+        ['Alpha', '', '1'],
+      ],
+    });
+    expect(insertGridColumnLeft(input, 0).columns).toEqual(['', 'Name', 'Count']);
+    expect(input.rows).toHaveLength(2);
+    expect(() => insertGridRowAbove(input, 3)).toThrow();
+    expect(() => insertGridColumnLeft(input, 2)).toThrow();
   });
   it('moves and clamps at every edge including a header-only grid', () => {
     expect(moveGridFocus(1, 1, 'ArrowUp', 3, 3)).toEqual({ row: 0, column: 1 });
