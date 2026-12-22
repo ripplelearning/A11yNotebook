@@ -6,6 +6,7 @@
 // The selection is an anchor (where a range started) plus the active
 // cell (where it ends); a plain move collapses both to the new cell.
 import { columnLabel, parseCellReference, type SpreadsheetCell } from './spreadsheet';
+import type { SpreadsheetDropdowns } from './spreadsheet-dropdowns';
 
 export interface GridPosition {
   row: number;
@@ -243,10 +244,17 @@ export function cellReference(row: number, column: number): string {
   return `${columnLabel(column)}${row + 1}`;
 }
 
-/** A header re-assignment from the grid's context menu: one row, one column, or neither. */
+/**
+ * A header re-assignment from the grid's context menu: one row, one
+ * column, or neither. The sheet's cell dropdowns ride in the same
+ * per-sheet record (and the same sidecar file) so one store carries
+ * everything the grid remembers about a sheet; see
+ * spreadsheet-dropdowns.ts.
+ */
 export interface HeaderOverrides {
   row?: number;
   column?: number;
+  dropdowns?: SpreadsheetDropdowns;
 }
 
 function hasText(cell: SpreadsheetCell | undefined): boolean {
