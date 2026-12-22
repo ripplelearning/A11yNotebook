@@ -258,6 +258,58 @@ test.describe('favorites', () => {
     }
   });
 
+  test('Ctrl+N adds favorites immediately with already-favorites hidden, and the favorite context menu removes without asking', async () => {
+    const { app, page, paths } = await launchFavoritesApp([
+      {
+        id: 'plan',
+        path: 'Research/Plan.md',
+        kind: 'note',
+        name: 'Plan',
+        shortcut: 'Alt+1',
+        order: 0,
+        created: '2026-12-08T00:00:00.000Z',
+      },
+    ]);
+    try {
+      await openFavoritesView(page);
+      const plan = page.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+      await expect(plan).toBeVisible();
+      await plan.focus();
+      await pressShortcut(page, 'Control+N');
+      const dialog = page.getByRole('dialog', { name: 'Add Favorites' });
+      await expect(dialog).toBeVisible({ timeout: 10000 });
+      // Plan is already a favorite: it is not listed at all.
+      await expect(dialog.getByRole('checkbox', { name: /Plan/ })).toHaveCount(0);
+      await dialog.getByRole('checkbox', { name: 'Meeting — Template — Templates' }).check();
+      await dialog.getByRole('button', { name: 'Add selected to Favorites' }).click();
+      // Saved immediately: no Manage dialog or Apply step, and the
+      // announcement names the auto-assigned shortcut.
+      await expect(dialog).toHaveCount(0);
+      await expect(statusLine(page)).toHaveText('Added Meeting to Favorites, shortcut Alt+2.', {
+        timeout: 10000,
+      });
+      const meeting = page.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ });
+      await expect(meeting).toBeVisible();
+      await expect(plan).toBeFocused();
+
+      // Shift+F10 on a favorite opens the short menu only.
+      await plan.focus();
+      await page.keyboard.press('Shift+F10');
+      const menu = page.getByRole('menu', { name: 'Actions for Plan' });
+      await expect(menu).toBeVisible({ timeout: 5000 });
+      await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Remove Favorite', 'Manage Favorites']);
+      // Remove Favorite is immediate: no native confirmation appears,
+      // the announcement names the removal, and focus lands on the
+      // next favorite.
+      await menu.getByRole('menuitem', { name: 'Remove Favorite' }).click();
+      await expect(statusLine(page)).toHaveText('Removed Plan from Favorites.', { timeout: 10000 });
+      await expect(page.getByRole('button', { name: /Plan/ })).toHaveCount(0);
+      await expect(meeting).toBeFocused();
+    } finally {
+      await closeApp(app, paths);
+    }
+  });
+
   test('Manage delete with keyboard keeps focus inside, Apply removes, and Ctrl+number works after', async () => {
     const { app, page, paths } = await launchFavoritesApp();
     try {

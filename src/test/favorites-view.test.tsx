@@ -80,6 +80,7 @@ function setup(
       getBookmarks: vi.fn(async () => []),
       getFavorites: vi.fn(async () => favorites),
       saveFavorites: vi.fn(async (staged: VaultFavorite[]) => staged),
+      removeFavorite: vi.fn(async (id: string) => favorites.filter((favorite) => favorite.id !== id)),
       addFavorite: vi.fn(async () => addResult ?? favorites),
       getReminders: vi.fn(async () => []),
       search: vi.fn(async () => []),
@@ -510,6 +511,239 @@ describe('favorites view', () => {
       () => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Apply' })),
       { timeout: 10000 },
     );
+  });
+
+  it('Shift+F10 on a favorite opens the short menu: Open, Remove Favorite, Manage Favorites', async () => {
+    setup([planFavorite, { ...templateFavorite, shortcut: 'Alt+2' }]);
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Open', 'Remove Favorite', 'Manage Favorites']);
+    // Escape closes the menu and focus returns to the favorite.
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: 'Open' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull(), { timeout: 10000 });
+    expect(document.activeElement).toBe(plan);
+  });
+
+  it('the Menu key and right-click open the same short favorite menu', async () => {
+    setup();
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'ContextMenu' });
+    let menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(3);
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: 'Open' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull(), { timeout: 10000 });
+
+    fireEvent.contextMenu(plan, { clientX: 10, clientY: 10 });
+    menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Open', 'Remove Favorite', 'Manage Favorites']);
+  });
+
+  it('Open on the favorite context menu opens the favorite', async () => {
+    const { bridge } = setup();
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Open' }));
+    await waitFor(
+      () => expect(bridge.vault.readNote.mock.calls.some((call) => call[0] === 'Research/Plan.md')).toBe(true),
+      { timeout: 10000 },
+    );
+    await waitFor(() => expect(statusText()).toBe('Opened Plan.'), { timeout: 10000 });
+  });
+
+  it('Manage Favorites on the favorite context menu opens the Manage dialog', async () => {
+    setup();
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Manage Favorites' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Favorites' });
+    expect(within(dialog).getByLabelText('Name for Plan')).toBeInTheDocument();
+  });
+
+  it('Remove Favorite removes immediately without confirmation, announces, and focuses the next favorite', async () => {
+    const { bridge } = setup([planFavorite, { ...templateFavorite, shortcut: 'Alt+2' }]);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove Favorite' }));
+    await waitFor(() => expect(bridge.vault.removeFavorite).toHaveBeenCalledWith('fav-1'), {
+      timeout: 10000,
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Plan \(Alt\+1\)/ })).toBeNull(), {
+      timeout: 10000,
+    });
+    await waitFor(() => expect(statusText()).toBe('Removed Plan from Favorites.'), { timeout: 10000 });
+    await waitFor(
+      () => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ })),
+      { timeout: 10000 },
+    );
+  });
+
+  it('Remove Favorite on the last favorite focuses the previous favorite', async () => {
+    setup([planFavorite, { ...templateFavorite, shortcut: 'Alt+2' }]);
+    await openFavoritesView();
+    const meeting = screen.getByRole('button', { name: /Meeting \(Alt\+2\) — Note/ });
+    meeting.focus();
+    fireEvent.keyDown(meeting, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Meeting' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove Favorite' }));
+    await waitFor(() => expect(statusText()).toBe('Removed Meeting from Favorites.'), { timeout: 10000 });
+    await waitFor(
+      () => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ })),
+      { timeout: 10000 },
+    );
+  });
+
+  it('Remove Favorite on the only favorite focuses Manage Favorites and shows the empty state', async () => {
+    setup();
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    fireEvent.keyDown(plan, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Plan' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove Favorite' }));
+    await waitFor(() => expect(statusText()).toBe('Removed Plan from Favorites.'), { timeout: 10000 });
+    expect(screen.getByText(/No favorites yet/)).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage Favorites' })), {
+      timeout: 10000,
+    });
+  });
+
+  it('Ctrl+N in Favorites opens Add Favorites with already-favorites hidden, and saves immediately', async () => {
+    const { bridge } = setup();
+    await openFavoritesView();
+    const plan = screen.getByRole('button', { name: /Plan \(Alt\+1\) — Note/ });
+    plan.focus();
+    shortcut('n');
+    const dialog = await screen.findByRole('dialog', { name: 'Add Favorites' });
+    expect(within(dialog).getByText(/Items already in Favorites are not shown/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Adding saves immediately/)).toBeInTheDocument();
+    // Plan is already a favorite: hidden entirely, and its Notes group
+    // is dropped. No checked/disabled already-a-favorite rows here.
+    expect(within(dialog).queryByRole('checkbox', { name: /Plan/ })).toBeNull();
+    expect(
+      within(dialog)
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['Notebooks', 'Templates']);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Research — Notebook — Library root' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Meeting — Template — Templates' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add selected to Favorites' }));
+    // Saved right away — no Manage dialog, no Apply step.
+    await waitFor(() => expect(bridge.vault.saveFavorites).toHaveBeenCalled(), { timeout: 10000 });
+    const saved = bridge.vault.saveFavorites.mock.calls[0][0] as VaultFavorite[];
+    expect(saved.map((favorite) => [favorite.path, favorite.shortcut])).toEqual([
+      ['Research/Plan.md', 'Alt+1'],
+      ['Research', 'Alt+2'],
+      ['Templates/Meeting.md', 'Alt+3'],
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Favorites' })).toBeNull(), {
+      timeout: 10000,
+    });
+    expect(screen.queryByRole('dialog', { name: 'Manage Favorites' })).toBeNull();
+    await waitFor(
+      () =>
+        expect(statusText()).toBe(
+          'Added Research to Favorites, shortcut Alt+2. Added Meeting to Favorites, shortcut Alt+3.',
+        ),
+      { timeout: 10000 },
+    );
+    // The new favorites are in the list, and focus returned to Plan.
+    expect(screen.getByRole('button', { name: /Research \(Alt\+2\) — Notebook/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Meeting \(Alt\+3\) — Note/ })).toBeInTheDocument();
+    expect(document.activeElement).toBe(plan);
+  });
+
+  it('Ctrl+N Add Favorites says everything is already favorited when nothing is left to add', async () => {
+    setup([{ ...planFavorite, path: 'Plan.md' }], undefined, [
+      { name: 'Plan.md', path: 'Plan.md', kind: 'note', provenance: 'created' },
+    ]);
+    await openFavoritesView();
+    shortcut('n');
+    const dialog = await screen.findByRole('dialog', { name: 'Add Favorites' });
+    expect(within(dialog).getByText('Everything in this library is already in Favorites.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Add selected to Favorites' })).toBeDisabled();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Favorites' })).toBeNull(), {
+      timeout: 10000,
+    });
+  });
+
+  it('Ctrl+N Add Favorites announces no shortcut when all ten slots are taken', async () => {
+    const slots = ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+5', 'Alt+6', 'Alt+7', 'Alt+8', 'Alt+9', 'Alt+0'];
+    const full = slots.map((shortcut, index) => ({
+      id: `fav-full-${index}`,
+      path: `Other/Item${index}.md`,
+      kind: 'note' as const,
+      name: `Item${index}`,
+      shortcut,
+      order: index,
+      created: '2026-12-08T00:00:00.000Z',
+    }));
+    const { bridge } = setup(full);
+    await openFavoritesView();
+    shortcut('n');
+    const dialog = await screen.findByRole('dialog', { name: 'Add Favorites' });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Plan — Note — Research' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add selected to Favorites' }));
+    await waitFor(() => expect(bridge.vault.saveFavorites).toHaveBeenCalled(), { timeout: 10000 });
+    const saved = bridge.vault.saveFavorites.mock.calls[0][0] as VaultFavorite[];
+    expect(saved.find((favorite) => favorite.path === 'Research/Plan.md')?.shortcut).toBeUndefined();
+    await waitFor(() => expect(statusText()).toBe('Added Plan to Favorites.'), { timeout: 10000 });
+  });
+
+  it('a failed Ctrl+N save keeps Add Favorites open with the selection and an alert', async () => {
+    const { bridge } = setup();
+    await openFavoritesView();
+    shortcut('n');
+    const dialog = await screen.findByRole('dialog', { name: 'Add Favorites' });
+    const meeting = within(dialog).getByRole('checkbox', { name: 'Meeting — Template — Templates' });
+    fireEvent.click(meeting);
+    bridge.vault.saveFavorites.mockRejectedValueOnce(new Error('disk full'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add selected to Favorites' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Nothing was saved/);
+    expect(screen.getByRole('dialog', { name: 'Add Favorites' })).toBeInTheDocument();
+    expect(meeting).toBeChecked();
+    // Retrying with a working save closes the dialog and announces.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add selected to Favorites' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Favorites' })).toBeNull(), {
+      timeout: 10000,
+    });
+    await waitFor(() => expect(statusText()).toBe('Added Meeting to Favorites, shortcut Alt+2.'), { timeout: 10000 });
+  });
+
+  it('Ctrl+N outside Favorites keeps the current-view behavior', async () => {
+    setup();
+    await screen.findByRole('heading', { name: 'Study' }, { timeout: 10000 });
+    shortcut('2');
+    await screen.findByRole('heading', { name: /Notebooks in Study/ }, { timeout: 10000 });
+    shortcut('n');
+    expect(await screen.findByRole('dialog', { name: 'New notebook' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Add Favorites' })).toBeNull();
   });
 
   it('grids speak the favorite suffix with tooltip; non-favorites are unchanged', async () => {
