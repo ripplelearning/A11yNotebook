@@ -283,6 +283,7 @@ export default function ManageFavoritesDialog({
         <AddFavoriteBrowseDialog
           entries={entries}
           stagedPaths={stagedPaths}
+          mode="staged"
           onCancel={() => setBrowseOpen(false)}
           onConfirm={stageBrowseSelection}
         />

@@ -57,7 +57,8 @@ import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget, findViewGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
 import { createSettingsPersister, type SettingsPersister } from './settings-persist';
-import { addedToFavoritesMessage, favoriteGridSuffix } from '../shared/favorites';
+import { addedToFavoritesMessage, favoriteGridSuffix, sortFavorites } from '../shared/favorites';
+import { stageBrowseFavorites, type FavoriteBrowseItem } from '../shared/favorite-browse';
 import { clipboardPreview, registerTextClipboardAnnouncements } from './text-clipboard-announcer';
 import { readSystemClipboardText, writeSystemClipboardText } from './system-clipboard-text';
 import UpdateDialog from './components/UpdateDialog';
@@ -279,6 +280,7 @@ import NotebooksScreen from './features/screens/NotebooksScreen';
 import NotesFilesScreen from './features/screens/NotesFilesScreen';
 import FavoritesScreen from './features/favorites/FavoritesScreen';
 import ManageFavoritesDialog from './features/favorites/ManageFavoritesDialog';
+import AddFavoriteBrowseDialog from './features/favorites/AddFavoriteBrowseDialog';
 import ExternalFileDialog from './features/vault/ExternalFileDialog';
 import { isInternallySupportedPath } from '../shared/file-provenance';
 import { SPREADSHEET_NOTE_EXTENSION } from '../shared/spreadsheet';
@@ -300,7 +302,8 @@ type DialogId =
   | 'note-metadata'
   | 'file-metadata'
   | 'broken-links'
-  | 'manage-favorites';
+  | 'manage-favorites'
+  | 'add-favorites';
 type TreeAction = 'new-note' | 'new-template' | 'rename' | 'move' | 'delete' | 'reveal' | 'external' | 'bookmark' | 'favorite';
 
 interface ContextMenuRequest {
@@ -1648,7 +1651,13 @@ export default function App() {
               ? 'create-reminder'
               : selectedTab === 'templates'
                 ? 'new-from-template'
-                : 'new-note';
+                : // Ctrl+N in Favorites opens Add Favorites; there is no
+                  // registry command for it, so Manage Favorites stands
+                  // in for the disabled check (a dirty cognitive asset
+                  // must not disable adding favorites).
+                  selectedTab === 'favorites'
+                  ? 'manage-favorites'
+                  : 'new-note';
   const currentEditLockKey = currentNote && vault ? `${vault.path}\0${currentNote.path}` : null;
   const currentNoteEditLocked = !!currentEditLockKey && lockedEditPaths.has(currentEditLockKey);
   const currentNoteProtected =
@@ -5289,6 +5298,81 @@ export default function App() {
     }
   };
 
+  // Where focus lands in the Favorites view after a context-menu
+  // removal next renders: the next favorite's button, the previous
+  // favorite's at the end of the list, or the Manage Favorites button
+  // when the list is empty. The removed button unmounts, which would
+  // otherwise drop focus to <body> (the menu's own focus restore
+  // targets that same removed button).
+  const pendingFavoriteFocusRef = useRef<string | 'manage' | null>(null);
+  useEffect(() => {
+    const pending = pendingFavoriteFocusRef.current;
+    if (!pending) return;
+    pendingFavoriteFocusRef.current = null;
+    if (selectedTab !== 'favorites') return;
+    const target =
+      pending === 'manage'
+        ? (document.getElementById('favorites-manage-button') ?? document.getElementById('favorites-heading'))
+        : Array.from(document.querySelectorAll<HTMLElement>('[data-favorite-id]')).find(
+            (element) => element.dataset.favoriteId === pending,
+          );
+    target?.focus();
+  }, [favorites, selectedTab]);
+
+  /**
+   * Remove Favorite on a favorite's context menu: immediate, no
+   * confirmation (Manage Favorites removal still asks first). The
+   * freed shortcut slot backfills to a shortcut-less favorite in the
+   * store, as every removal does.
+   */
+  const removeFavoriteFromView = async (favorite: VaultFavorite) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) return;
+    const ordered = sortFavorites(favorites);
+    const index = ordered.findIndex((item) => item.id === favorite.id);
+    const landing = ordered[index + 1] ?? ordered[index - 1];
+    pendingFavoriteFocusRef.current = landing ? landing.id : 'manage';
+    try {
+      const next = await bridge.removeFavorite(favorite.id);
+      favoritesGenerationRef.current += 1;
+      setFavorites(next);
+      announceStatus(`Removed ${favorite.name} from Favorites.`);
+    } catch {
+      pendingFavoriteFocusRef.current = null;
+      announceStatus('Could not remove the favorite.');
+    }
+  };
+
+  /**
+   * Ctrl+N in the Favorites view: the Add Favorites dialog saves
+   * immediately on "Add selected to Favorites" — unlike the Manage
+   * Favorites browse dialog, nothing is staged for Apply. Each added
+   * favorite is auto-assigned the lowest free shortcut slot, and the
+   * announcement names the slots the saved list actually carries
+   * (no shortcut wording when all ten slots are taken). A failed
+   * save throws back to the dialog, which stays open with the
+   * checked items intact.
+   */
+  const addFavoritesDirectly = async (items: FavoriteBrowseItem[]) => {
+    const bridge = window.a11yNotebook?.vault;
+    if (!bridge) throw new Error('Favorites are unavailable.');
+    const { next } = stageBrowseFavorites(
+      favorites,
+      items,
+      () => crypto.randomUUID(),
+      () => new Date().toISOString(),
+    );
+    const saved = await bridge.saveFavorites(next);
+    favoritesGenerationRef.current += 1;
+    setFavorites(saved);
+    setActiveDialog(null);
+    const messages = items.flatMap((item) => {
+      const added = saved.find((favorite) => favorite.path === item.path);
+      return added ? [addedToFavoritesMessage(added.name, added.shortcut)] : [];
+    });
+    if (messages.length) announceStatus(messages.join(' '));
+  };
+
   // Declining the root-assets move offer is remembered for this
   // library only, so the offer never nags on later launches. The root
   // tools stay visible in their grid either way.
@@ -7132,6 +7216,21 @@ export default function App() {
       Array.from(request.invoker.querySelectorAll<HTMLButtonElement>('button'))
         .find((button) => /dismiss/i.test(button.textContent ?? ''))
         ?.click();
+    } else if (
+      request.context === 'favorite' &&
+      (commandId === 'context-open' || commandId === 'context-remove-favorite')
+    ) {
+      // The favorite itself, not just its target entry: Open behaves
+      // exactly like activating the favorite (a template favorite
+      // creates a note, a cognitive-tool favorite opens in Cognitive
+      // Tools), and Remove Favorite removes immediately.
+      const favorite = favorites.find((item) => item.path === request.path);
+      if (!favorite) return;
+      if (commandId === 'context-remove-favorite') await removeFavoriteFromView(favorite);
+      else {
+        const message = await openFavorite(favorite);
+        if (message) announceStatus(message);
+      }
     } else if (commandId === 'context-edit-template' && entry) {
       await editTemplateEntry(entry);
     } else if (commandId === 'context-open' && entry && selectedTab === 'templates') {
@@ -8208,6 +8307,11 @@ export default function App() {
       // starting at the library root like activating a template there.
       setTemplateInitialNotebookPath('');
       openNewNoteFromTemplate();
+    } else if (selectedTab === 'favorites') {
+      // Ctrl+N in the Favorites view adds favorites: the Add
+      // Favorites dialog lists only items that are not favorites
+      // yet and saves immediately on confirm.
+      setActiveDialog('add-favorites');
     } else {
       void createNote();
     }
@@ -10193,8 +10297,12 @@ export default function App() {
             command.id !== 'edit-link' || !contextEntry || !isAliusPath(contextEntry.path),
         )
         .map((command) =>
-          command.id === 'context-open' && selectedTab === 'templates'
-            ? { ...command, label: 'New note from template' }
+          command.id === 'context-open' && contextMenu.context === 'favorite'
+            ? // The Favorites view's short menu reads Open, Remove
+              // Favorite, Manage Favorites.
+              { ...command, label: 'Open' }
+            : command.id === 'context-open' && selectedTab === 'templates'
+              ? { ...command, label: 'New note from template' }
             : command.id === 'annotate-pdf-selection'
             ? { ...command, label: 'Add note' }
             : command.id === 'context-pin-tab' && contextMenu.tabId && pinnedTabs.has(contextMenu.tabId)
@@ -10275,8 +10383,13 @@ export default function App() {
   if (contextMenu?.context === 'tree-note' && (!securityEnabled || encryptedNotePath === contextMenu.path))
     disabledContextCommands.add('context-encrypt-note');
   if (!entryClipboard) disabledContextCommands.add('library-paste');
-  const contextMenuLabel = contextMenu?.path
-    ? `Actions for ${contextMenu.path.split('/').at(-1)}`
+  const contextMenuLabel =
+    contextMenu?.context === 'favorite' && contextMenu.path
+      ? // The favorite's own name, which may differ from its target's
+        // file name after a rename in Manage Favorites.
+        `Actions for ${favorites.find((favorite) => favorite.path === contextMenu.path)?.name ?? contextMenu.path.split('/').at(-1)}`
+      : contextMenu?.path
+        ? `Actions for ${contextMenu.path.split('/').at(-1)}`
     : contextMenu?.tabId
       ? `Actions for ${tabs.find((tab) => tab.id === contextMenu.tabId)?.label ?? contextMenu.tabId}`
       : contextMenu?.context === 'editor-selection'
@@ -12029,6 +12142,19 @@ export default function App() {
             const message = await openFavorite(favorite);
             if (message) announceStatus(message);
           }}
+        />
+      ) : null}
+      {activeDialog === 'add-favorites' ? (
+        // Ctrl+N in the Favorites view. Same inventory as the Manage
+        // browse dialog (hidden originals stay hidden), but
+        // already-favorites are not shown and confirming saves
+        // immediately instead of staging for Apply.
+        <AddFavoriteBrowseDialog
+          entries={flattenEntries(displayEntries)}
+          stagedPaths={new Set(favorites.map((favorite) => favorite.path))}
+          mode="direct"
+          onCancel={closeDialog}
+          onConfirm={addFavoritesDirectly}
         />
       ) : null}
       {activeDialog === 'filled-copy' && filledCopyRequest ? (
