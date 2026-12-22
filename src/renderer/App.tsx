@@ -1987,6 +1987,15 @@ export default function App() {
   // collides with the focus change and the spoken name is the new
   // view's, never the tab panel's pre-change label.
   const [pendingViewGridFocus, setPendingViewGridFocus] = useState<string | null>(null);
+  // A grid landing that fell back to the view heading (or the panel)
+  // because the view's rows had not loaded yet — Ctrl+4 pressed while
+  // the task scan, or the built-in template seeding that creates the
+  // first tasks, is still in flight on a slow machine. The landing is
+  // completed onto the first row once the rows arrive, but only while
+  // focus is still on the fallback the landing left it on and only
+  // briefly: a user who has moved on, or rows that arrive much later,
+  // must never have focus yanked away.
+  const lateGridLandingRef = useRef<{ tab: string; fallback: HTMLElement; at: number } | null>(null);
 
   /** The heading ref for a view opened with heading focus, or null for views without one. */
   const viewHeadingRef = useCallback((tab: string): RefObject<HTMLHeadingElement> | null => {
@@ -2891,7 +2900,18 @@ export default function App() {
     if (target) {
       target.focus();
       setActiveRegion('main');
+      // The heading/panel fallback means the rows were not there yet
+      // (or there are none): remember the landing so it can complete
+      // onto the first row if rows arrive moments later. A genuinely
+      // empty view simply never completes it, and the heading focus
+      // plus announcement above stand as the landing.
+      const landedInGrid =
+        target.dataset.context === 'task-row' || target.getAttribute('role') === 'gridcell';
+      lateGridLandingRef.current = landedInGrid
+        ? null
+        : { tab: requestedTab, fallback: target, at: Date.now() };
     } else {
+      lateGridLandingRef.current = null;
       focusNow('main');
     }
     if (announcement) announceStatus(announcement);
@@ -2904,6 +2924,42 @@ export default function App() {
     focusNow,
     announceStatus,
   ]);
+
+  // Complete a fallback grid landing (see lateGridLandingRef) once
+  // the view's rows arrive: focus moves from the heading/panel the
+  // landing left it on to the first row/cell, with no second
+  // announcement — the view was already announced at the fallback,
+  // and the row's own focus announcement names where focus now is.
+  useEffect(() => {
+    const late = lateGridLandingRef.current;
+    if (!late) return;
+    if (selectedTab !== late.tab || Date.now() - late.at > 15000) {
+      lateGridLandingRef.current = null;
+      return;
+    }
+    if (document.activeElement !== late.fallback) {
+      lateGridLandingRef.current = null;
+      return;
+    }
+    const preferredPath =
+      late.tab === 'libraries'
+        ? (vault?.path ?? null)
+        : late.tab === 'notebooks'
+          ? (selectedNotebookPath ?? treeSelection)
+          : late.tab === 'notes-files'
+            ? treeSelection
+            : null;
+    const target = findViewGridFocusTarget(tabPanelRef.current, late.tab, preferredPath);
+    if (
+      target &&
+      target !== late.fallback &&
+      (target.dataset.context === 'task-row' || target.getAttribute('role') === 'gridcell')
+    ) {
+      lateGridLandingRef.current = null;
+      target.focus();
+      setActiveRegion('main');
+    }
+  }, [tasks, vault, recentLibraries, selectedTab, selectedNotebookPath, treeSelection]);
 
   // A just-created note takes editor focus once it is actually in Editing
   // mode. Declared after the panel-focus effect above so it wins over the
@@ -3384,7 +3440,7 @@ export default function App() {
     if (isCurrent())
       setStatusMessage(
         isAliusPath(copy.path)
-          ? `Imported ${entry.name} as an Alius. The original file was kept.`
+          ? `Imported ${copy.name.replace(/\.alius$/i, '')} as an Alius. The original file was kept.`
           : `Imported ${entry.name} as ${copy.name}.`,
       );
   };
@@ -4136,20 +4192,20 @@ export default function App() {
     });
 
   const [importChoicePrompt, setImportChoicePrompt] = useState<ImportPending | null>(null);
-  /** Pasted files also ask for the file name in the copy-or-Alius dialog; imports never do. */
-  const [importChoiceAskName, setImportChoiceAskName] = useState(false);
   const importChoiceResolver = useRef<
     ((result: { choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }) => void) | null
   >(null);
 
-  /** Ask copy or Alius for a pending import; resolves 'cancel' when the dialog is dismissed. */
+  /**
+   * Ask copy or Alius, the import-as type, and the file name for a
+   * pending import — every import asks all three, pasted files
+   * included; resolves 'cancel' when the dialog is dismissed.
+   */
   const askImportChoice = (
     pending: ImportPending,
-    askName = false,
   ): Promise<{ choice: ImportDialogChoice; name?: string; importAs?: ImportAsType }> =>
     new Promise((resolve) => {
       importChoiceResolver.current = resolve;
-      setImportChoiceAskName(askName);
       setImportChoicePrompt(pending);
     });
 
@@ -4209,10 +4265,10 @@ export default function App() {
       setStatusMessage('Finishing this import is unavailable.');
       return null;
     }
-    const { choice, importAs } = await askImportChoice(pending);
+    const { choice, name, importAs } = await askImportChoice(pending);
     if (choice === 'cancel') return null;
     if (isCurrent && !isCurrent()) return null;
-    return bridge.importComplete(pending, choice, importAs);
+    return bridge.importComplete(pending, choice, importAs, name);
   };
 
   /**
@@ -4272,7 +4328,7 @@ export default function App() {
     const notebookPath = await resolvePasteNotebook();
     if (!notebookPath) return;
     const pending = await bridge.pasteFileStart(source, notebookPath);
-    const { choice, name, importAs } = await askImportChoice(pending, true);
+    const { choice, name, importAs } = await askImportChoice(pending);
     if (choice === 'cancel' || !name) return;
     const created = await bridge.pasteFileComplete(pending, choice, name, importAs);
     setVault(created.vault);
@@ -9152,6 +9208,7 @@ export default function App() {
     pendingAnnouncementRef.current = null;
     pendingViewHeadingFocusRef.current = null;
     setPendingViewGridFocus(null);
+    lateGridLandingRef.current = null;
     // While the citation dialog is open, its own view commands still work:
     // they switch the dialog between the generator and the bibliography.
     // Its switch-to-edit action also works: it flips the mode from inside
@@ -9349,7 +9406,9 @@ export default function App() {
             // Imported items never open automatically: the user opens
             // them when ready (Tristen, 1.9.17 retest).
             if (created && isAliusPath(created.path)) {
-              setStatusMessage(`Imported ${updated.sourceName} as an Alius. The original file was kept.`);
+              setStatusMessage(
+                `Imported ${created.name.replace(/\.alius$/i, '')} as an Alius. The original file was kept.`,
+              );
             } else if (created) {
               setStatusMessage(`Imported ${created.name}. The original file was kept.`);
             }
@@ -10596,7 +10655,6 @@ export default function App() {
       {importChoicePrompt ? (
         <ImportAliusDialog
           pending={importChoicePrompt}
-          askName={importChoiceAskName}
           onChoice={(choice, name, importAs) => {
             setImportChoicePrompt(null);
             importChoiceResolver.current?.({ choice, name, importAs });

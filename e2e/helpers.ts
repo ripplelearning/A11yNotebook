@@ -150,10 +150,25 @@ export async function closeApp(app: ElectronApplication | null, paths: SeedPaths
 /**
  * Wait for the app shell to render. Cold Vite compile can lag the first
  * render well past the default 5s expect timeout, so use the full 30s.
+ *
+ * On the Windows CI runner the renderer module load intermittently
+ * stalls outright: the static index.html title is there but the shell
+ * never paints (a blank window for the full 30s, in a different spec
+ * each run, while the launches before and after it load fine). That
+ * load is never retried by the app, so reload once and wait again —
+ * a genuinely broken shell stays blank after the reload and still
+ * fails here, and no test state exists yet at launch to lose.
  */
 export async function waitForApp(page: Page): Promise<void> {
   await expect(page).toHaveTitle(/A11y Notebook/);
-  await expect(page.getByRole('banner', { name: 'Application header' })).toBeVisible({ timeout: 30000 });
+  const banner = page.getByRole('banner', { name: 'Application header' });
+  try {
+    await expect(banner).toBeVisible({ timeout: 20000 });
+  } catch {
+    await page.reload();
+    await expect(page).toHaveTitle(/A11y Notebook/);
+    await expect(banner).toBeVisible({ timeout: 30000 });
+  }
 }
 
 /** The footer status line, where the app reports saves, jumps, and errors. */

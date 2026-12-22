@@ -949,8 +949,15 @@ describe('contextual shell document workflows', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Import file' }));
     await waitFor(() => expect(bridge.vault.importEntry).toHaveBeenCalledWith('Research/External.md'));
     await screen.findByRole('dialog', { name: 'Import file' });
+    // An in-library import asks for the file name too, and the typed
+    // name is threaded through to finish the import.
+    const fileName = screen.getByRole('textbox', { name: 'File name' });
+    expect(fileName).toHaveFocus();
+    fireEvent.change(fileName, { target: { value: 'External copy.md' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    await waitFor(() => expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'note'));
+    await waitFor(() =>
+      expect(bridge.vault.importComplete).toHaveBeenCalledWith(pending, 'copy', 'note', 'External copy.md'),
+    );
     // The import finishes in the grid: the managed copy is listed, but
     // never opened automatically — the user opens it when ready.
     await waitFor(() =>
