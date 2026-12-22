@@ -8,6 +8,7 @@
 // A renamed or moved file keeps its entry through the same key
 // remapping the file-metadata sidecar gets on a move.
 import type { HeaderOverrides } from './spreadsheet-grid';
+import { normalizeSpreadsheetDropdowns } from './spreadsheet-dropdowns';
 
 /** The sidecar file holding every spreadsheet's header re-assignments. */
 export const SPREADSHEET_HEADERS_FILENAME = 'spreadsheet-headers.json';
@@ -23,9 +24,17 @@ export type SpreadsheetHeadersBySheet = Record<string, HeaderOverrides>;
 /** The whole sidecar: one entry per library-relative spreadsheet path. */
 export type SpreadsheetHeadersStore = Record<string, SpreadsheetHeadersBySheet>;
 
-/** True when an override assigns nothing: it stores no information. */
+/**
+ * True when an override assigns nothing and carries no dropdowns: it
+ * stores no information. A record holding only dropdowns is not
+ * empty — resetting the headers must never drop a sheet's dropdowns.
+ */
 export function isEmptyHeaderOverrides(overrides: HeaderOverrides): boolean {
-  return overrides.row === undefined && overrides.column === undefined;
+  return (
+    overrides.row === undefined &&
+    overrides.column === undefined &&
+    (!overrides.dropdowns || Object.keys(overrides.dropdowns).length === 0)
+  );
 }
 
 function cleanIndex(value: unknown): number | undefined {
@@ -50,6 +59,10 @@ export function normalizeHeaderOverrides(value: unknown): HeaderOverrides | null
   if (record.column !== undefined) {
     const column = cleanIndex(record.column);
     if (column !== undefined) overrides.column = column;
+  }
+  if (record.dropdowns !== undefined) {
+    const dropdowns = normalizeSpreadsheetDropdowns(record.dropdowns);
+    if (dropdowns !== undefined) overrides.dropdowns = dropdowns;
   }
   return overrides;
 }

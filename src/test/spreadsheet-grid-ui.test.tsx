@@ -110,6 +110,12 @@ function stubWorkingClipboard() {
   return clipboard;
 }
 
+/** Header confirmations land in the assertive region, delayed past the cell readout. */
+async function expectAssertive(message: string) {
+  const region = await screen.findByText(message);
+  expect(region).toHaveAttribute('aria-live', 'assertive');
+}
+
 describe('spreadsheet grid', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -709,7 +715,7 @@ describe('spreadsheet headers', () => {
 
   it('re-assigns the header row from the keyboard context menu', async () => {
     stubVault();
-    const { announce } = renderSheet();
+    renderSheet();
     const b2 = await screen.findByLabelText('300, B2');
     b2.focus();
     fireEvent.keyDown(b2, { key: 'F10', shiftKey: true });
@@ -720,11 +726,14 @@ describe('spreadsheet headers', () => {
       'aria-disabled',
       'true',
     );
-    // The first item has focus; activate it with Enter.
-    expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' }));
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Enter' });
+    // The first item (Insert row above) has focus; activate the
+    // header item with Enter.
+    expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Insert row above' }));
+    const setHeader = within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' });
+    setHeader.focus();
+    fireEvent.keyDown(setHeader, { key: 'Enter' });
     expect(screen.queryByRole('menu', { name: 'Spreadsheet cell actions' })).not.toBeInTheDocument();
-    expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+    await expectAssertive('Row 2 is now the header row.');
     // Row 2 is the header row now; column A is still the automatic header column.
     expect(cellDescription('Food, A2')).toBe('Column header, Row header');
     expect(cellDescription('300, B2')).toBe('Column header');
@@ -736,12 +745,12 @@ describe('spreadsheet headers', () => {
 
   it('re-assigns the header column from the right-click menu and resets to automatic', async () => {
     stubVault();
-    const { announce } = renderSheet();
+    renderSheet();
     const c1 = await screen.findByLabelText('Note, C1');
     fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
     const menu = screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Set column C as header column' }));
-    expect(announce).toHaveBeenCalledWith('Column C is now the header column.');
+    await expectAssertive('Column C is now the header column.');
     expect(cellDescription('Note, C1')).toBe('Column header, Row header');
     expect(cellDescription('empty, C2')).toBe('Row header');
     expect(cellDescription('Food, A2')).toBeUndefined();
@@ -753,7 +762,7 @@ describe('spreadsheet headers', () => {
     const reset = within(second).getByRole('menuitem', { name: 'Reset automatic headers' });
     expect(reset).toHaveAttribute('aria-disabled', 'false');
     fireEvent.click(reset);
-    expect(announce).toHaveBeenCalledWith('Automatic headers restored.');
+    await expectAssertive('Automatic headers restored.');
     expect(cellDescription('Note, C1')).toBe('Column header');
     expect(cellDescription('empty, C2')).toBeUndefined();
     expect(cellDescription('Food, A2')).toBe('Row header');
@@ -795,7 +804,7 @@ describe('spreadsheet headers', () => {
       getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1 } })),
       saveSpreadsheetHeaders,
     });
-    const { announce, unmount } = renderSheet();
+    const { unmount } = renderSheet();
     // The stored assignment is in force from the open: row 2 is the
     // header row, column A is still the automatic header column.
     await screen.findByLabelText('Rent, A1');
@@ -806,7 +815,7 @@ describe('spreadsheet headers', () => {
     const c1 = screen.getByLabelText('Note, C1');
     fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Set column C as header column' }));
-    expect(announce).toHaveBeenCalledWith('Column C is now the header column.');
+    await expectAssertive('Column C is now the header column.');
     expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
       Budget: { row: 1, column: 2 },
     });
@@ -969,10 +978,7 @@ describe('blank spreadsheet note', () => {
     expect(grid).toHaveAttribute('aria-colcount', '50');
     expect(screen.getByLabelText('empty, A1')).toHaveAttribute('aria-colindex', '1');
     expect(screen.getByLabelText('empty, AX50')).toHaveAttribute('aria-colindex', '50');
-    expect(screen.getByLabelText('empty, AX50').closest('[role="row"]')).toHaveAttribute(
-      'aria-rowindex',
-      '50',
-    );
+    expect(screen.getByLabelText('empty, AX50').closest('[role="row"]')).toHaveAttribute('aria-rowindex', '50');
     const last = screen.getByLabelText('empty, AX50');
     fireEvent.click(last);
     fireEvent.keyDown(last, { key: 'Tab' });

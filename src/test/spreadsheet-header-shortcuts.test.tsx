@@ -65,6 +65,12 @@ function cellDescription(name: string): string | undefined {
     .join(', ');
 }
 
+/** Header confirmations land in the assertive region, delayed past the cell readout. */
+async function expectAssertive(message: string) {
+  const region = await screen.findByText(message);
+  expect(region).toHaveAttribute('aria-live', 'assertive');
+}
+
 const altShiftC = { key: 'C', code: 'KeyC', altKey: true, shiftKey: true };
 const altShiftR = { key: 'R', code: 'KeyR', altKey: true, shiftKey: true };
 
@@ -76,12 +82,12 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
   it('Alt+Shift+C makes the current row the header row, announces, and saves it', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubBridge({ saveSpreadsheetHeaders });
-    const { announce } = renderSheet();
+    renderSheet();
     const b2 = await screen.findByLabelText('300, B2');
     fireEvent.click(b2);
     expect(document.activeElement).toHaveAttribute('aria-label', '300, B2');
     fireEvent.keyDown(b2, altShiftC);
-    expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+    await expectAssertive('Row 2 is now the header row.');
     expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
       Budget: { row: 1 },
     });
@@ -98,11 +104,11 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
   it('Alt+Shift+R makes the current column the header column, announces, and saves it', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubBridge({ saveSpreadsheetHeaders });
-    const { announce } = renderSheet();
+    renderSheet();
     const c1 = await screen.findByLabelText('Note, C1');
     fireEvent.click(c1);
     fireEvent.keyDown(c1, altShiftR);
-    expect(announce).toHaveBeenCalledWith('Column C is now the header column.');
+    await expectAssertive('Column C is now the header column.');
     expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
       Budget: { column: 2 },
     });
@@ -115,13 +121,13 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
   it('assigns on Mac-shaped events, where Option+Shift types Ç and ‰', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubBridge({ saveSpreadsheetHeaders });
-    const { announce } = renderSheet();
+    renderSheet();
     const b2 = await screen.findByLabelText('300, B2');
     fireEvent.click(b2);
     fireEvent.keyDown(b2, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
-    expect(announce).toHaveBeenCalledWith('Row 2 is now the header row.');
+    await expectAssertive('Row 2 is now the header row.');
     fireEvent.keyDown(b2, { key: '‰', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(announce).toHaveBeenCalledWith('Column B is now the header column.');
+    await expectAssertive('Column B is now the header column.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { row: 1, column: 1 },
     });
