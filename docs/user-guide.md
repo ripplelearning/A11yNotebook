@@ -637,7 +637,15 @@ is announced with its shortcut, for example "Plan.md, favorite,
 Alt+1". Open the Favorites view with Ctrl+8 (or from the View menu, or
 from the Favorites section in Contents): activating a favorite opens
 its item, and opening a template favorite creates a new note from that
-template instead of editing the template. **Manage Favorites**, in the
+template instead of editing the template. Pressing Ctrl+N in the
+Favorites view opens **Add Favorites**, which lists everything in the
+library that is not already a favorite, grouped by type with a
+checkbox for each item; choosing **Add selected to Favorites** there
+saves immediately and announces each added favorite with its
+automatically assigned shortcut. A favorite's context menu
+(Shift+F10, the Applications key, or right-click) offers **Open**,
+**Remove Favorite** (immediate, with no confirmation; the item itself
+is kept), and **Manage Favorites**. **Manage Favorites**, in the
 Favorites view and the command palette, opens a dialog where you can
 rename a favorite, give it a note, move it up
 or down, open it, or remove it (removal asks first). Its

@@ -75,6 +75,7 @@ export type CommandId =
   | 'add-to-favorites'
   | 'manage-favorites'
   | 'context-favorite'
+  | 'context-remove-favorite'
   | 'format-bold'
   | 'format-italic'
   | 'format-heading1'
@@ -150,6 +151,7 @@ export type MenuContext =
   | 'document-preview'
   | 'pdf-selection'
   | 'library'
+  | 'favorite'
   | 'pdf-semantic';
 
 export type CommandActionContext = {
@@ -352,7 +354,7 @@ export const COMMANDS: CommandDefinition[] = [
     id: 'context-open', contextOnly: true,
     label: 'Open selected item',
     description: 'Open the focused item.',
-    contexts: ['tree-note', 'search-result', 'annotation', 'reminder', 'reader-link', 'document-preview', 'link'],
+    contexts: ['tree-note', 'search-result', 'annotation', 'reminder', 'reader-link', 'document-preview', 'link', 'favorite'],
   },
   {
     id: 'edit-link',
@@ -432,6 +434,15 @@ export const COMMANDS: CommandDefinition[] = [
     label: 'Add selected item to Favorites',
     description: 'Add the selected item to Favorites.',
     contexts: ['tree-note', 'tree-folder', 'attachment', 'link', 'search-result'],
+  },
+  {
+    // Favorites view only: the short menu there is Open, Remove
+    // Favorite, Manage Favorites. Removal is immediate, with no
+    // confirmation; the item itself is never deleted.
+    id: 'context-remove-favorite', contextOnly: true,
+    label: 'Remove Favorite',
+    description: 'Remove this item from Favorites. The item itself is kept.',
+    contexts: ['favorite'],
   },
   {
     id: 'context-new-note', contextOnly: true,
@@ -913,7 +924,7 @@ export const COMMANDS: CommandDefinition[] = [
     id: 'manage-favorites',
     label: 'Manage Favorites',
     description: 'Rename, reorder, assign shortcuts to, or remove favorites.',
-    contexts: ['general'],
+    contexts: ['general', 'favorite'],
   },
   {
     id: 'bookmark-heading-at-cursor',

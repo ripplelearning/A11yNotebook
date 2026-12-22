@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import Modal from './Modal';
 import {
   parseFrontMatter,
@@ -11,6 +11,19 @@ import {
   type ScalarType,
 } from '../../shared/front-matter';
 import { extractHashtags } from '../../shared/tags';
+
+/**
+ * How long an announcement waits before its text lands in the live
+ * region. Adding or removing a tag also moves focus (to the New tag
+ * field, the next tag, and so on), and NVDA speaks that focus change
+ * first: an announcement set in the same tick was spoken over by the
+ * focus announcement and never heard (1.9.40 retest). Clearing the
+ * region at once and setting the text after this delay lets the
+ * focus announcement finish, then the polite region follows it.
+ * Assertive would only invert the problem, interrupting the focus
+ * announcement instead.
+ */
+const ANNOUNCE_DELAY_MS = 400;
 
 interface NoteMetadataDialogProps {
   noteTitle: string;
@@ -108,8 +121,10 @@ function toEntries(rows: Row[]): FrontMatterEntry[] {
  * item, each with its own remove button, instead of one comma-separated
  * string: editing or removing a single tag must not need caret surgery
  * inside a joined list. Removals and additions are announced in a live
- * region, and focus moves to the next field so a screen reader user is
- * never stranded when the control they used disappears.
+ * region (delayed, so the announcement follows the focus move instead
+ * of being spoken over by it), and focus moves to the next field so a
+ * screen reader user is never stranded when the control they used
+ * disappears.
  *
  * Tags the file itself carries (hashtags in a captured page's text)
  * are shown in their own group with the same remove treatment: the
@@ -161,6 +176,24 @@ export default function NoteMetadataDialog({
   const fileTagButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const newKeyInputRef = useRef<HTMLInputElement>(null);
   const applyButtonRef = useRef<HTMLButtonElement>(null);
+  const announceTimerRef = useRef<number | undefined>(undefined);
+
+  /**
+   * Announce in the dialog's polite live region, delayed so the
+   * announcement follows — instead of being spoken over by — the
+   * focus move from the same action. The region clears immediately
+   * (so a repeated message still announces) and the text lands after
+   * ANNOUNCE_DELAY_MS. A newer announcement replaces a pending one:
+   * removing several tags in quick succession speaks only the last.
+   */
+  const announce = useCallback((message: string) => {
+    window.clearTimeout(announceTimerRef.current);
+    setAnnouncement('');
+    announceTimerRef.current = window.setTimeout(() => setAnnouncement(message), ANNOUNCE_DELAY_MS);
+  }, []);
+
+  // A pending announcement must not fire after the dialog closes.
+  useEffect(() => () => window.clearTimeout(announceTimerRef.current), []);
 
   const focusInput = (key: string) => {
     // State updates land after this event handler returns, so focus
@@ -205,7 +238,7 @@ export default function NoteMetadataDialog({
         ),
       );
     }
-    setAnnouncement(`Removed tag ${tag}.`);
+    announce(`Removed tag ${tag}.`);
     // Focus the next file tag's remove button, or the Tags group's
     // add field when none remain.
     window.setTimeout(() => {
@@ -261,7 +294,7 @@ export default function NoteMetadataDialog({
     ) {
       setRemovedFileTagsState((current) => (current.includes(lowered) ? current : [...current, lowered]));
     }
-    setAnnouncement(
+    announce(
       removed.trim()
         ? `Removed ${describeItem(row, removed.trim())}.`
         : `Removed an empty ${row.key.toLowerCase() === 'tags' ? 'tag' : `${row.key} value`}.`,
@@ -295,7 +328,14 @@ export default function NoteMetadataDialog({
       ),
     );
     setNewItemTexts((current) => ({ ...current, [rowIndex]: '' }));
-    setAnnouncement(`Added ${describeItem(row, cleaned)}.`);
+    announce(`Added ${describeItem(row, cleaned)}.`);
+    // Land focus on the row's add field (the New tag field for tags),
+    // ready for the next entry. Without this, adding from a
+    // suggestion button unmounted that button and focus fell to the
+    // body, leaving the modal's recovery to pull it to the first
+    // focusable control — and that stray focus announcement spoke
+    // over the "Added tag" one.
+    focusInput(`row:${rowIndex}:add`);
   };
 
   /**
@@ -310,7 +350,7 @@ export default function NoteMetadataDialog({
     if (hidden.length > 0) {
       setRemovedFileTagsState((current) => [...current, ...hidden.filter((tag) => !current.includes(tag))]);
     }
-    setAnnouncement(
+    announce(
       hidden.length > 0
         ? `Removed all tags. Hidden ${hidden.length === 1 ? '1 tag' : `${hidden.length} tags`} from the file.`
         : 'Removed all tags.',
@@ -354,7 +394,7 @@ export default function NoteMetadataDialog({
       removeAllTags();
       return;
     } else {
-      setAnnouncement(`Removed field ${row.key}.`);
+      announce(`Removed field ${row.key}.`);
     }
     setRows((current) => current.filter((_, i) => i !== index));
     // Focus the next row's first field, the previous row's, or the new
@@ -384,9 +424,13 @@ export default function NoteMetadataDialog({
     setError('');
     if (tagsRowIndex === -1) {
       unremoveFileTag(cleaned);
+      // The new tags row lands after the existing rows; its New tag
+      // field is where focus goes, as in addItem.
+      const newRowIndex = rows.length;
       setRows((current) => [...current, { key: 'tags', kind: 'list', text: '', items: [cleaned] }]);
       setNewItemTexts((current) => ({ ...current, [-1]: '' }));
-      setAnnouncement(`Added tag ${cleaned}.`);
+      announce(`Added tag ${cleaned}.`);
+      focusInput(`row:${newRowIndex}:add`);
     } else {
       addItem(tagsRowIndex, cleaned);
     }
@@ -439,7 +483,7 @@ export default function NoteMetadataDialog({
     ]);
     setNewKey('');
     setNewValue('');
-    setAnnouncement(`Added field ${key}.`);
+    announce(`Added field ${key}.`);
   };
 
   const fileTagsGroup =
