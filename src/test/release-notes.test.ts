@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.41')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.42')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -199,6 +199,22 @@ describe('release notes by version', () => {
     expect(allItems(sections).join('\n')).toContain('Choosing a transcription model now sticks.');
   });
 
+
+  it("1.9.41 re-fixes the 1.9.40 retest findings and adds dropdowns, insert row/column, and Grid parity: four new items and four fixes", () => {
+    const sections = getReleaseNotesForVersion('1.9.41');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(8);
+    expect(allItems(sections).join('\n')).toContain('Spreadsheet cells can now have dropdown lists');
+    expect(allItems(sections).join('\n')).toContain('visible only inside A11yNotebook');
+    expect(allItems(sections).join('\n')).toContain('Insert row above and Insert column to the left');
+    expect(allItems(sections).join('\n')).toContain('full spreadsheet keyboard parity');
+    expect(allItems(sections).join('\n')).toContain('Ctrl+N in Favorites opens Add Favorites');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: spreadsheet header assignment');
+    expect(allItems(sections).join('\n')).toContain('every import now has an editable File name textbox');
+    expect(allItems(sections).join('\n')).toContain('announcements are now delayed');
+    expect(allItems(sections).join('\n')).not.toContain('Templates have their own screen');
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -218,11 +234,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(134);
+    expect(items).toHaveLength(142);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toBe(
-      'Choosing a transcription model now sticks. A background settings save could wipe the choice, so Alt+Ctrl+D asked you to choose a model again; settings saves are now chained so a later save can no longer overwrite the model choice.',
+      'Re-fix: Ctrl+1, Ctrl+2, Ctrl+3, and Ctrl+4 view focus now lands reliably even when the view’s rows arrive late, as could happen in Tasks.',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {
