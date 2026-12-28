@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { filterDropdownOptions, normalizeDropdownOptions } from '../../../shared/spreadsheet-dropdowns';
+import {
+  filterDropdownOptions,
+  normalizeDropdownDefaultValue,
+  normalizeDropdownOptions,
+  type DropdownDefinition,
+} from '../../../shared/spreadsheet-dropdowns';
 
 /**
  * The two faces of a spreadsheet cell dropdown: the dialog that
@@ -17,23 +22,34 @@ interface DialogProps {
   cellReference: string;
   /** Existing options when editing; empty when creating. */
   initialOptions: string[];
-  onSave: (options: string[]) => void;
+  /** Existing Default Value when editing; empty when creating. */
+  initialDefaultValue?: string;
+  onSave: (definition: DropdownDefinition) => void;
   onCancel: () => void;
 }
 
-export function SpreadsheetDropdownDialog({ cellReference, initialOptions, onSave, onCancel }: DialogProps) {
+export function SpreadsheetDropdownDialog({
+  cellReference,
+  initialOptions,
+  initialDefaultValue = '',
+  onSave,
+  onCancel,
+}: DialogProps) {
+  const [defaultValue, setDefaultValue] = useState(initialDefaultValue);
   const [options, setOptions] = useState<string[]>(() => (initialOptions.length > 0 ? [...initialOptions] : ['', '']));
   const [error, setError] = useState('');
   const titleId = useId();
   const descriptionId = useId();
+  const defaultValueRef = useRef<HTMLInputElement | null>(null);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = useRef<number | 'add' | null>(null);
 
-  // Focus the first option field when the dialog opens, so a keyboard
-  // user lands in the list they came to edit.
+  // Focus the Default Value field when the dialog opens: it is the
+  // first field, the label the cell shows and speaks before a value
+  // is chosen, so a keyboard user lands on it first.
   useEffect(() => {
-    inputRefs.current[0]?.focus();
+    defaultValueRef.current?.focus();
   }, []);
 
   // After adding or removing a field, put focus where the user's
@@ -64,7 +80,7 @@ export function SpreadsheetDropdownDialog({ cellReference, initialOptions, onSav
       inputRefs.current[0]?.focus();
       return;
     }
-    onSave(cleaned);
+    onSave({ options: cleaned, defaultValue: normalizeDropdownDefaultValue(defaultValue) });
   };
 
   return (
@@ -103,8 +119,15 @@ export function SpreadsheetDropdownDialog({ cellReference, initialOptions, onSav
         {initialOptions.length > 0 ? 'Edit dropdown' : 'Create dropdown'} for cell {cellReference}
       </h2>
       <p id={descriptionId}>
-        Type one option in each field. The cell will offer these options in a list, opened with Alt+Down Arrow, and only
-        a value from the list can be chosen.
+        The Default Value is the label shown and spoken for the cell while no option has been chosen; leave it blank to
+        use Select. Type one option in each field below it. The cell will offer these options in a list, opened with
+        Alt+Down Arrow, and only a value from the list can be chosen.
+      </p>
+      <p>
+        <label>
+          Default Value{' '}
+          <input ref={defaultValueRef} value={defaultValue} onChange={(event) => setDefaultValue(event.target.value)} />
+        </label>
       </p>
       {error ? <p role="alert">{error}</p> : null}
       {options.map((option, index) => (
