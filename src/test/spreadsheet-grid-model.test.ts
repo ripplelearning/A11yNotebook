@@ -336,13 +336,15 @@ describe('multiple tables per sheet', () => {
       column: 1,
     });
     expect(canonicalHeaderOverrides({ rows: [] })).toEqual({ rows: [] });
-    const original = { rows: [0, 4], row: 0, dropdowns: { '1:1': ['Open'] } };
+    const original = { rows: [0, 4], row: 0, dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } } };
     const clone = cloneHeaderOverrides(original);
     clone.rows!.push(9);
-    clone.dropdowns!['1:1'].push('Done');
+    clone.dropdowns!['1:1'].options.push('Done');
     expect(original.rows).toEqual([0, 4]);
-    expect(original.dropdowns['1:1']).toEqual(['Open']);
-    expect(resetHeaderOverrides(original)).toEqual({ dropdowns: { '1:1': ['Open'] } });
+    expect(original.dropdowns['1:1'].options).toEqual(['Open']);
+    expect(resetHeaderOverrides(original)).toEqual({
+      dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } },
+    });
   });
 
   it('resolves each cell to the nearest header in its own segment', () => {
@@ -458,11 +460,11 @@ describe('multiple tables per sheet', () => {
     expect(none.overrides).toEqual({ rows: [] });
     expect(resolveHeaderSets(twoTables, none.overrides).headerRows).toEqual([]);
     // Dropdowns ride along.
-    const withDropdowns = toggleHeaderAssignment({ dropdowns: { '1:1': ['Open'] } }, 'column', 1, [0]);
+    const withDropdowns = toggleHeaderAssignment({ dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } } }, 'column', 1, [0]);
     expect(withDropdowns.overrides).toEqual({
       columns: [0, 1],
       column: 0,
-      dropdowns: { '1:1': ['Open'] },
+      dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } },
     });
   });
 

@@ -6,7 +6,7 @@
 // The selection is an anchor (where a range started) plus the active
 // cell (where it ends); a plain move collapses both to the new cell.
 import { columnLabel, parseCellReference, type SpreadsheetCell } from './spreadsheet';
-import type { SpreadsheetDropdowns } from './spreadsheet-dropdowns';
+import { cloneSpreadsheetDropdowns, type SpreadsheetDropdowns } from './spreadsheet-dropdowns';
 
 export interface GridPosition {
   row: number;
@@ -306,11 +306,7 @@ export function cloneHeaderOverrides(overrides: HeaderOverrides): HeaderOverride
   const next = canonicalHeaderOverrides(overrides);
   if (next.rows) next.rows = [...next.rows];
   if (next.columns) next.columns = [...next.columns];
-  if (next.dropdowns) {
-    next.dropdowns = Object.fromEntries(
-      Object.entries(next.dropdowns).map(([key, options]) => [key, [...options]]),
-    );
-  }
+  next.dropdowns = cloneSpreadsheetDropdowns(next.dropdowns);
   return next;
 }
 

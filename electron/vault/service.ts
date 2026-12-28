@@ -41,6 +41,7 @@ import {
   SPREADSHEET_MAX_COLUMNS,
   SPREADSHEET_MAX_ROWS,
 } from '../../src/shared/spreadsheet';
+import { normalizeSpreadsheetDropdowns } from '../../src/shared/spreadsheet-dropdowns';
 import { parseXlsxWorkbook } from './xlsx-parser';
 import { writeXlsxWorkbook, writeXlsxWorkbookFresh } from './xlsx-writer';
 import { parseOdsWorkbook } from './ods-parser';
@@ -618,15 +619,40 @@ export function createVaultService(
     if (!Array.isArray(workbook.sheets) || !workbook.sheets.length || workbook.sheets.length > 100) {
       throw new Error('Spreadsheet data is invalid.');
     }
+    if (workbook.dropdownsInFile !== undefined && typeof workbook.dropdownsInFile !== 'boolean') {
+      throw new Error('Spreadsheet data is invalid.');
+    }
     let cells = 0;
     for (const sheet of workbook.sheets) {
       if (typeof sheet.name !== 'string' || !Array.isArray(sheet.rows) || sheet.rows.length > SPREADSHEET_MAX_ROWS) {
         throw new Error('Spreadsheet data is invalid.');
       }
+      // Dropdown definitions are normalized (legacy option arrays
+      // migrate, blanks become Select) rather than trusted as sent;
+      // preserved validation fragments are capped and shape-checked
+      // here, and again by the writers before re-emitting them.
+      sheet.dropdowns = normalizeSpreadsheetDropdowns(sheet.dropdowns);
+      if (sheet.preservedValidations !== undefined) {
+        if (
+          !Array.isArray(sheet.preservedValidations) ||
+          sheet.preservedValidations.length > 1000 ||
+          sheet.preservedValidations.some(
+            (fragment) => typeof fragment !== 'string' || fragment.length > 20000 || fragment.includes('<!'),
+          )
+        ) {
+          throw new Error('Spreadsheet data is invalid.');
+        }
+      }
       for (const row of sheet.rows) {
         if (!Array.isArray(row) || row.length > SPREADSHEET_MAX_COLUMNS) throw new Error('Spreadsheet data is invalid.');
         for (const cell of row) {
           if (typeof cell !== 'object' || cell === null || typeof cell.text !== 'string') {
+            throw new Error('Spreadsheet data is invalid.');
+          }
+          if (
+            cell.validationName !== undefined &&
+            (typeof cell.validationName !== 'string' || cell.validationName.length > 200)
+          ) {
             throw new Error('Spreadsheet data is invalid.');
           }
           cells += 1;

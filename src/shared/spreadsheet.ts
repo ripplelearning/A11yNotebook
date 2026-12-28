@@ -3,6 +3,8 @@
 // The model carries just enough of the original file (per-cell style
 // indexes, merged ranges, column widths) for the writers to save back
 // without dropping the spreadsheet's structure.
+import type { SpreadsheetDropdowns } from './spreadsheet-dropdowns';
+
 export interface SpreadsheetCell {
   /** Display text: the formula's cached value, the formatted number or date, or the raw text. */
   text: string;
@@ -14,6 +16,14 @@ export interface SpreadsheetCell {
   styleIndex?: number;
   /** Original ODS cell style name, preserved on save. */
   styleName?: string;
+  /**
+   * ODS content-validation name for validation this app does not model
+   * as a dropdown (a whole-number rule, say), preserved on save so
+   * saving never silently destroys it. Modeled dropdowns do not use
+   * this: they ride in the sheet's dropdowns and are re-emitted from
+   * there.
+   */
+  validationName?: string;
 }
 
 export interface SpreadsheetSheet {
@@ -23,6 +33,24 @@ export interface SpreadsheetSheet {
   /** Merged ranges as A1 references, e.g. 'A1:B2'. */
   mergedCells: string[];
   columnWidths: Array<{ index: number; width: number }>;
+  /**
+   * The sheet's cell dropdowns, keyed by "row:column". The parsers
+   * fill this from the file's native list validation; the view fills
+   * it from its working definitions when saving, and the writers emit
+   * it back as native validation (XLSX/ODS) so the lists work in
+   * other spreadsheet programs. CSV ignores it (sidecar only).
+   */
+  dropdowns?: SpreadsheetDropdowns;
+  /**
+   * Raw XML for native validation this app does not model as a
+   * dropdown — XLSX `<dataValidation>` elements, ODS
+   * `<table:content-validation>` definitions — captured on read and
+   * re-emitted verbatim on save, so saving a file never destroys
+   * validation the app does not understand. The references inside are
+   * not adjusted when rows or columns move; that is the honest limit
+   * of preserving what is not modeled.
+   */
+  preservedValidations?: string[];
 }
 
 export type SpreadsheetSourceFormat = 'xlsx' | 'ods' | 'csv' | 'xls';
@@ -55,6 +83,16 @@ export interface SpreadsheetWorkbook {
   unsupportedFeatures: string[];
   truncated: boolean;
   truncationReason?: string;
+  /**
+   * True when the file itself carries native dropdown storage (the
+   * hidden lists sheet/table the writers emit once a file has held
+   * dropdowns). The file is then authoritative for which dropdowns
+   * exist — one removed in another program must not return from the
+   * sidecar — and the writers keep the marker even when the last
+   * dropdown is removed, so that removal also sticks. See
+   * mergeDropdownDefinitions in spreadsheet-dropdowns.ts.
+   */
+  dropdownsInFile?: boolean;
 }
 
 export function emptyCell(): SpreadsheetCell {
@@ -155,8 +193,7 @@ function dateTextToSerial(text: string): number | undefined {
   const date = new Date(Date.UTC(year, month - 1, day, hour, minute));
   // Date.UTC silently rolls impossible dates over (February 30 becomes
   // March 2); only accept it when the parts round-trip.
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day)
-    return undefined;
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
   const serial = date.getTime() / 86400000 + 25569;
   return Number.isFinite(serial) && serial >= 0 ? serial : undefined;
 }

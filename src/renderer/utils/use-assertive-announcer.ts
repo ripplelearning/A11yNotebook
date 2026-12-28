@@ -59,17 +59,37 @@ export function useConfirmationAnnouncer(): {
 }
 
 /**
- * Compatibility names for call sites written against the 1.9.41
- * assertive region. The mechanism is the polite confirmation above;
- * new code uses useConfirmationAnnouncer and renders a polite
- * role="status" region.
+ * The assertive announcer, kept for the one confirmation that must
+ * interrupt: the chosen dropdown value. Clear immediately, set after
+ * ~300 ms so the assertive text change is its own utterance. Render
+ * the message in a visually hidden element with
+ * aria-live="assertive" and aria-atomic="true". Everything else
+ * uses the polite confirmation announcer above.
  */
-export const ASSERTIVE_ANNOUNCE_DELAY_MS = CONFIRMATION_ANNOUNCE_DELAY_MS;
+export const ASSERTIVE_ANNOUNCE_DELAY_MS = 300;
 
 export function useAssertiveAnnouncer(): {
   assertiveMessage: string;
   announceAssertive: (message: string) => void;
 } {
-  const { confirmationMessage, announceConfirmation } = useConfirmationAnnouncer();
-  return { assertiveMessage: confirmationMessage, announceAssertive: announceConfirmation };
+  const [assertiveMessage, setAssertiveMessage] = useState('');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const announceAssertive = useCallback((message: string) => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    setAssertiveMessage('');
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setAssertiveMessage(message);
+    }, ASSERTIVE_ANNOUNCE_DELAY_MS);
+  }, []);
+
+  return { assertiveMessage, announceAssertive };
 }
