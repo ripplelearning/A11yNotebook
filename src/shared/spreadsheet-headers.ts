@@ -134,3 +134,40 @@ export function gridHeaderSheetName(relativePath: string): string {
   const name = base.replace(/\.grid\.md$/i, '').replace(/\.(csv|md)$/i, '');
   return name.trim() === '' ? 'Sheet' : name;
 }
+
+/**
+ * The sidecar with the source entry's assignments duplicated onto
+ * the destination, for a file copy: a duplicated spreadsheet keeps
+ * its header assignments and dropdowns instead of silently losing
+ * them. Copying a folder duplicates every entry under it. The copy
+ * is deep, so later edits to one file's assignments never leak into
+ * the other's. A `.csv` or `.grid.md` file's single sheet is keyed
+ * by the file's base name, so a renamed copy's entry is re-keyed to
+ * the new name; other formats key by the sheet names inside the
+ * file, which a copy does not change. Returns null when the source
+ * has no entry, so the caller can skip the sidecar write.
+ */
+export function copySpreadsheetHeadersStore(
+  store: SpreadsheetHeadersStore,
+  sourceRelative: string,
+  destinationRelative: string,
+): SpreadsheetHeadersStore | null {
+  const next: SpreadsheetHeadersStore = { ...store };
+  let copied = false;
+  for (const [path, bySheet] of Object.entries(store)) {
+    if (path !== sourceRelative && !path.startsWith(`${sourceRelative}/`)) continue;
+    const destinationPath = destinationRelative + path.slice(sourceRelative.length);
+    const duplicate = JSON.parse(JSON.stringify(bySheet)) as SpreadsheetHeadersBySheet;
+    if (/\.(csv|grid\.md)$/i.test(path)) {
+      const sourceSheet = gridHeaderSheetName(path);
+      const destinationSheet = gridHeaderSheetName(destinationPath);
+      if (sourceSheet !== destinationSheet && duplicate[sourceSheet]) {
+        duplicate[destinationSheet] = duplicate[sourceSheet];
+        delete duplicate[sourceSheet];
+      }
+    }
+    next[destinationPath] = duplicate;
+    copied = true;
+  }
+  return copied ? next : null;
+}

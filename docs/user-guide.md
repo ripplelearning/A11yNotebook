@@ -1319,10 +1319,12 @@ real content. Mind maps export to a new Markdown outline without
 overwriting an export that already exists. Opening a Grid moves focus
 into its first cell. Grids work like spreadsheets: arrow keys, Home and
 End, and Ctrl+Home/End move; Shift+Arrow selects more cells; typing or
-F2 edits a cell, Enter saves the edit and moves down, Shift+Enter adds
-a line break inside a cell, and Escape cancels. Tab moves to the next
-cell, Delete or Backspace clears the selected cells, Ctrl+C copies,
-Ctrl+X cuts, Ctrl+V pastes, and Ctrl+Z undoes. Space pressed in a
+F2 edits a cell, Enter saves the edit and moves to the first column of
+the next row, Shift+Enter adds a line break inside a cell, and Escape
+cancels. Ctrl+S saves the grid, including an edit still open in a
+cell. Tab moves to the next cell, Delete or Backspace clears the
+selected cells, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, and
+Ctrl+Z undoes. Space pressed in a
 header cell sorts by that header column or row; Space elsewhere types,
 and the Sort button still sorts its column. Alt+Shift+C makes the
 current row the header row and Alt+Shift+R makes the current column
@@ -1559,10 +1561,11 @@ typing — typing replaces the cell with what you type, including
 capital letters. NVDA's own header commands (Shift+Insert+C and
 Shift+Insert+R) belong to Word and Excel and do not assign headers
 here; use Alt+Shift+C and Alt+Shift+R instead. Double-clicking a cell
-edits it too. **Enter** saves the new value and moves down,
-**Shift+Enter** saves and moves up, **Tab** saves and moves to the next
-cell, and **Escape** cancels and restores the old value. To undo a
-change you already saved in the cell, press **Ctrl+Z** while the grid
+edits it too. **Enter** saves the new value and moves to the first
+column of the next row, **Shift+Enter** saves and moves up, **Tab**
+saves and moves to the next cell, and **Escape** cancels and
+restores the old value. To undo a change you already saved in the
+cell, press **Ctrl+Z** while the grid
 has focus; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. Undo covers cell
 edits and adding or deleting rows and columns, one step at a time.
 Numbers stay numbers, TRUE and FALSE stay true and false, and a date
@@ -1574,7 +1577,8 @@ Use **Add row** and **Add column** to grow the sheet at the end, and
 active cell is in.
 
 **Save a spreadsheet.** Press **Ctrl+S**, or the **Save spreadsheet**
-button, to save back into the same file, like a note. Old binary `.xls`
+button, to save back into the same file, like a note, including an
+edit still open in a cell. Old binary `.xls`
 files are read-only where they are: saving one creates a new `.xlsx`
 file next to it and leaves the original unchanged.
 

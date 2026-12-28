@@ -885,7 +885,7 @@ export const COMMANDS: CommandDefinition[] = [
   {
     id: 'save-current-note',
     label: 'Save note',
-    description: 'Save changes to the active Markdown note or spreadsheet.',
+    description: 'Save changes to the active Markdown note, spreadsheet, or cognitive tool.',
     shortcut: 'Ctrl+S',
   },
   {

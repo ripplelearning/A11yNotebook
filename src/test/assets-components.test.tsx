@@ -142,7 +142,7 @@ describe('GridEditor', () => {
     let input = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: 'Gamma' } });
-    // Enter commits and moves down, like a spreadsheet.
+    // Enter commits and moves to the first column of the next row.
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByRole('gridcell', { name: 'Alpha' })).toHaveFocus();
     const gamma = screen.getByRole('gridcell', { name: 'Gamma' });

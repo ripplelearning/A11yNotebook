@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import {
   assetTypes,
   cognitiveAssetInfoForPath,
@@ -48,6 +48,12 @@ interface Props {
   defaultSaveLocation?: string;
   /** Reports the asset currently open in the workspace, so the app can favorite it (with its type). */
   onCurrentAsset?: (asset: { path: string; type: string } | null) => void;
+  /**
+   * The app's Ctrl+S (save-current-note) calls the save-current
+   * function registered here while the Cognitive Tools tab is
+   * active, mirroring the spreadsheet save ref.
+   */
+  assetSaveRef?: MutableRefObject<(() => Promise<void>) | null>;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -85,6 +91,7 @@ export default function AssetsWorkspace({
   saveLocations = [{ path: '', label: 'Library root' }],
   defaultSaveLocation = '',
   onCurrentAsset,
+  assetSaveRef,
 }: Props) {
   const [path, setPath] = useState(initialPath ?? '');
   const [asset, setAsset] = useState<VaultAsset | null>(null);
@@ -113,6 +120,11 @@ export default function AssetsWorkspace({
   const returnToEditor = useRef(false);
   const newTypeRef = useRef<HTMLSelectElement>(null);
   const assetFileRef = useRef<HTMLSelectElement>(null);
+  // The open grid's commit function, registered by GridEditor: a
+  // save commits the open cell edit through here first, because the
+  // editor text is local to the grid until it commits and the grid
+  // state here still holds the cell's old text.
+  const gridCommitRef = useRef<(() => { value: GridData; changed: boolean }) | null>(null);
   const pendingAssetFileFocus = useRef('');
   // After creating an asset, focus lands on the Asset file select
   // naming the new file — but only once that file has loaded, since
@@ -330,46 +342,95 @@ export default function AssetsWorkspace({
     }
   };
 
-  const save = (content: string) => {
+  const save = async (content: string): Promise<void> => {
     if (!asset || busy || recovery?.draft) return;
     session.current += 1;
     const saveGeneration = session.current;
     setBusy(true);
     if (asset.type === 'flashcards') setReviewReady(false);
-    void window
-      .a11yNotebook!.vault.saveAsset(asset.path, content, asset.content)
-      .then(async () => {
-        if (session.current !== saveGeneration) return;
-        setAsset({ ...asset, content });
-        setDirty(false);
-        setRestoredConflict(false);
-        if (asset.type === 'flashcards') {
-          setDeckSource(content);
-          setSchedules(await window.a11yNotebook!.vault.getFlashcardSchedules(asset.path));
-          setReviewReady(true);
-        }
-        await refresh();
+    try {
+      await window.a11yNotebook!.vault.saveAsset(asset.path, content, asset.content);
+      if (session.current !== saveGeneration) return;
+      setAsset({ ...asset, content });
+      setDirty(false);
+      setRestoredConflict(false);
+      if (asset.type === 'flashcards') {
+        setDeckSource(content);
+        setSchedules(await window.a11yNotebook!.vault.getFlashcardSchedules(asset.path));
+        setReviewReady(true);
+      }
+      await refresh();
+      const nextRecovery = await window.a11yNotebook!.vault.readAssetDraft?.(asset.path);
+      if (session.current !== saveGeneration) return;
+      if (nextRecovery) setRecovery(nextRecovery);
+      setCheckpointStatus('');
+      const info = cognitiveAssetInfoForPath(asset.path);
+      announce(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
+    } catch (failure) {
+      if (session.current !== saveGeneration) return;
+      setError((failure as Error).message);
+      try {
         const nextRecovery = await window.a11yNotebook!.vault.readAssetDraft?.(asset.path);
-        if (session.current !== saveGeneration) return;
-        if (nextRecovery) setRecovery(nextRecovery);
-        setCheckpointStatus('');
-        const info = cognitiveAssetInfoForPath(asset.path);
-        announce(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
-      })
-      .catch(async (failure: Error) => {
-        if (session.current !== saveGeneration) return;
-        setError(failure.message);
-        try {
-          const nextRecovery = await window.a11yNotebook!.vault.readAssetDraft?.(asset.path);
-          if (nextRecovery && session.current === saveGeneration) setRecovery({ ...nextRecovery, draft: null });
-        } catch {
-          // A failed protected-store read must not turn into plaintext draft persistence.
-        }
-      })
-      .finally(() => {
-        if (session.current === saveGeneration) setBusy(false);
-      });
+        if (nextRecovery && session.current === saveGeneration) setRecovery({ ...nextRecovery, draft: null });
+      } catch {
+        // A failed protected-store read must not turn into plaintext draft persistence.
+      }
+    } finally {
+      if (session.current === saveGeneration) setBusy(false);
+    }
   };
+
+  /**
+   * Ctrl+S in Cognitive Tools. Every outcome is announced through
+   * the polite status announcer — never silence: the existing saved
+   * message after a write, an explicit already-saved when there is
+   * nothing to write, and an explicit cannot-save while busy or
+   * while a recovered draft is waiting. The announcer delays its
+   * message past any focus move, and committing an open grid edit
+   * returns focus to the cell first, so the confirmation follows
+   * the cell readout instead of racing it.
+   */
+  const saveCurrent = async (): Promise<void> => {
+    if (!asset) {
+      announce(busy ? 'Cannot save yet: it is busy.' : 'Cannot save: choose a cognitive tool first.');
+      return;
+    }
+    const info = cognitiveAssetInfoForPath(asset.path);
+    const name = info ? `${info.typeLabel} "${info.name}"` : 'This cognitive asset';
+    if (recovery?.draft) {
+      announce(`Cannot save ${name} yet: restore or discard the recovered draft first.`);
+      return;
+    }
+    if (busy) {
+      announce(`Cannot save ${name} yet: it is busy.`);
+      return;
+    }
+    // Commit an open grid cell edit before saving, and save the
+    // committed grid: the workspace grid state still holds the
+    // cell's old text until the commit lands.
+    let content = source;
+    let commitChanged = false;
+    if (!sourceRecovery && asset.type === 'markdown-grid' && gridCommitRef.current) {
+      const committed = gridCommitRef.current();
+      commitChanged = committed.changed;
+      content = serializeGridMarkdown(committed.value);
+    }
+    if (!dirty && !commitChanged) {
+      announce(`${name} is already saved.`);
+      return;
+    }
+    await save(content);
+  };
+
+  // Register save-current for the app's Ctrl+S; re-registered every
+  // render so the closure always sees the current asset and edits.
+  useEffect(() => {
+    if (!assetSaveRef) return;
+    assetSaveRef.current = saveCurrent;
+    return () => {
+      assetSaveRef.current = null;
+    };
+  });
   const recoveryError = sourceRecovery && asset ? structuredParseError(asset.type, sourceRecovery.text) : null;
 
   return (
@@ -647,6 +708,7 @@ export default function AssetsWorkspace({
             path={asset.path}
             openRequestVersion={selectionVersion}
             announce={announce}
+            commitEditRef={gridCommitRef}
             format="markdown"
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {
