@@ -5,7 +5,7 @@ import GridEditor from '../renderer/features/assets/GridEditor';
 import type { GridData } from '../shared/assets';
 
 // 1.9.41: the Cognitive Tools Grid gets full spreadsheet keyboard
-// parity — type-to-edit, Enter moves down, Space-first-in-a-header
+// parity — type-to-edit, Enter to the next row's first column, Space-first-in-a-header
 // sorts, Delete clears, Tab moves, copy/paste, undo, the cell context
 // menu with insert row/column, and focus into the grid on open.
 
@@ -60,7 +60,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     expect(editor).toHaveFocus();
     expect(editor).toHaveValue('Z');
     fireEvent.change(editor, { target: { value: 'Zulu' } });
-    // Enter commits and moves down to the cell below.
+    // Enter commits and moves to the first column of the next row.
     fireEvent.keyDown(editor, { key: 'Enter' });
     expect(cell('Zulu')).toBeInTheDocument();
     expect(cell('Alpha')).toHaveFocus();
@@ -95,7 +95,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     expect(document.activeElement).toHaveAttribute('data-column', '0');
   });
 
-  it('F2 edit Enter moves down; typing edit arrow commits and leaves; F2 arrows stay', () => {
+  it('F2 edit Enter moves to the next row; typing edit arrow commits and leaves; F2 arrows stay', () => {
     render(<Harness />);
     const beta = cell('Beta');
     act(() => beta.focus());

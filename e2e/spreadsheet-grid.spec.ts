@@ -160,7 +160,7 @@ test('Shift+arrows extend the selection and announce its size', async () => {
   }
 });
 
-test('F2 edits, Enter commits and moves down, Escape cancels, typing starts editing', async () => {
+test('F2 edits, Enter commits to the first column of the next row, Escape cancels, typing starts editing', async () => {
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
     const b1 = cell(page, '1200, B1');
@@ -172,15 +172,15 @@ test('F2 edits, Enter commits and moves down, Escape cancels, typing starts edit
     await editor.fill('1300');
     await page.keyboard.press('Enter');
     await expect(cell(page, '1300, B1')).toBeVisible();
-    await expect(cell(page, '300, B2')).toBeFocused();
+    await expect(cell(page, 'Food, A2')).toBeFocused();
     // Escape restores the prior value.
     await page.keyboard.press('F2');
-    const second = page.getByRole('textbox', { name: '300, B2' });
+    const second = page.getByRole('textbox', { name: 'Food, A2' });
     await second.fill('9999');
     await page.keyboard.press('Escape');
-    await expect(cell(page, '300, B2')).toBeVisible();
-    await expect(cell(page, '9999, B2')).toHaveCount(0);
-    await expect(cell(page, '300, B2')).toBeFocused();
+    await expect(cell(page, 'Food, A2')).toBeVisible();
+    await expect(cell(page, '9999, A2')).toHaveCount(0);
+    await expect(cell(page, 'Food, A2')).toBeFocused();
     // Typing a character starts editing with that character.
     await cell(page, 'Rent, A1').click();
     await page.keyboard.press('x');

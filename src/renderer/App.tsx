@@ -484,6 +484,11 @@ export default function App() {
   // The spreadsheet preview's save function, when one is open: Ctrl+S
   // (save-current-note) calls it when the attachment tab is active.
   const spreadsheetSaveRef = useRef<(() => Promise<void>) | null>(null);
+  // The Cognitive Tools workspace's save-current function, when it is
+  // mounted: Ctrl+S (save-current-note) calls it when the assets tab
+  // is active, so a Grid (or outline, mind map, or deck) saves from
+  // the keyboard like a note or spreadsheet does.
+  const assetSaveRef = useRef<(() => Promise<void>) | null>(null);
   // The open spreadsheet's sheet-switching API, when one is open: the
   // spreadsheet-next-sheet and spreadsheet-previous-sheet commands call
   // it. Kept beside the save ref it mirrors.
@@ -7744,7 +7749,9 @@ export default function App() {
   ): Promise<void> => {
     const note = openNotes.find((item) => item.id === selectedTab);
     if (!note) {
-      if (selectedTab === 'attachment' && window.a11yNotebook && spreadsheetSaveRef.current) {
+      if (selectedTab === 'assets' && window.a11yNotebook && assetSaveRef.current) {
+        await assetSaveRef.current();
+      } else if (selectedTab === 'attachment' && window.a11yNotebook && spreadsheetSaveRef.current) {
         await spreadsheetSaveRef.current();
       } else if (selectedTab === 'attachment' && window.a11yNotebook && ocrSaveRef.current) {
         await ocrSaveRef.current();
@@ -10257,8 +10264,15 @@ export default function App() {
     if (id === 'toggle-focus-mode') return !currentNote;
     if (id === 'edit-note-metadata')
       return !currentNote && !(selectedTab === 'attachment' && attachment);
-    if (id === 'save-current-note')
+    if (id === 'save-current-note') {
+      // In Cognitive Tools the command saves the open asset, so it is
+      // enabled while the asset has unsaved changes. Ctrl+S still
+      // reaches the workspace when it is clean (the keyboard path
+      // does not check this), which is how the already-saved
+      // announcement is heard.
+      if (selectedTab === 'assets') return !assetDirty;
       return !currentNote || (currentNote.content === currentNote.saved && !currentNoteEditLocked);
+    }
     if (id === 'close-current-tab')
       return (
         !tabs.some(
@@ -10980,6 +10994,7 @@ export default function App() {
                     // focus move back to the cell, and a plain write
                     // then is spoken over by the focused cell.
                     announce={announceStatus}
+                    assetSaveRef={assetSaveRef}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
                     onCurrentAsset={(current) => {
