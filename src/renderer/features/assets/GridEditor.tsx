@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   insertGridColumnLeft,
   insertGridRowAbove,
@@ -75,6 +75,15 @@ export interface GridEditorProps {
   openRequestVersion?: number;
   /** Announces grid actions, in the spreadsheet's own wording where one exists. */
   announce?: (message: string) => void;
+  /**
+   * The host's save (Ctrl+S) registers through here: calling the
+   * function commits any open cell edit in place and returns the
+   * grid as it stands after the commit, with whether the commit
+   * changed anything. The editor text is local until it commits, so
+   * a save that read the host's grid state directly would write the
+   * cell's old text and lose the edit.
+   */
+  commitEditRef?: MutableRefObject<(() => { value: GridData; changed: boolean }) | null>;
 }
 
 interface SortState {
@@ -121,6 +130,7 @@ export default function GridEditor({
   path,
   openRequestVersion,
   announce,
+  commitEditRef,
 }: GridEditorProps) {
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
   const [editing, setEditing] = useState<{
@@ -508,25 +518,28 @@ export default function GridEditor({
   };
 
   /**
-   * Commit the open edit and move: Enter moves down (growing a row at
-   * the bottom), Tab moves sideways (growing a column at the right
-   * edge), an arrow from a typing edit moves that way. Growth and
-   * the edit are one undo step.
+   * Commit the open edit and move: Enter moves to the first column
+   * of the next row (growing a row at the bottom), Tab moves
+   * sideways (growing a column at the right edge), an arrow from a
+   * typing edit moves that way. Growth and the edit are one undo
+   * step. Returns the grid after the commit and whether it changed,
+   * so a save can write the committed text instead of the stale
+   * pre-commit value; with no edit open it returns the grid as-is.
    */
-  const commitEdit = (move: 'stay' | 'down' | GridPosition) => {
-    if (!editing || readOnly) return;
+  const commitEdit = (move: 'stay' | 'next-row' | GridPosition): { value: GridData; changed: boolean } => {
+    if (!editing || readOnly) return { value, changed: false };
     const { row, column, text } = editing;
     const next = copyGrid(value);
     if (row === 0) next.columns[column] = text;
     else if (next.rows[row - 1]) next.rows[row - 1][column] = text;
     let target: GridPosition = { row, column };
     let grew: string | undefined;
-    if (move === 'down') {
+    if (move === 'next-row') {
       if (row === rowCount - 1) {
         next.rows.push(next.columns.map(() => ''));
         grew = `Row ${rowCount + 1} added.`;
       }
-      target = { row: row + 1, column };
+      target = { row: row + 1, column: 0 };
     } else if (move !== 'stay') {
       target = move;
       if (target.column >= columnCount) {
@@ -539,13 +552,25 @@ export default function GridEditor({
     pendingFocus.current = true;
     gridHasFocus.current = true;
     setEditing(undefined);
-    if (text !== cellText(row, column) || grew) {
+    const changed = text !== cellText(row, column) || grew !== undefined;
+    if (changed) {
       applyChange(next, { selection: { anchor: target, active: target } });
     } else {
       setSelection({ anchor: target, active: target });
     }
     if (grew) announceGrid(grew);
+    return { value: changed ? next : value, changed };
   };
+
+  // The host's save commits through here; re-registered every render
+  // so the closure always sees the current edit and grid.
+  useEffect(() => {
+    if (!commitEditRef) return;
+    commitEditRef.current = () => commitEdit('stay');
+    return () => {
+      commitEditRef.current = null;
+    };
+  });
 
   const cancelEdit = () => {
     if (!editing) return;
@@ -757,6 +782,11 @@ export default function GridEditor({
   };
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // Ctrl+S (and Shift+Ctrl+S, save as template) still reach the
+    // app's save command with the menu open; every other key stays
+    // here so the app's global handler does not open its own menu
+    // underneath.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') return;
     // While the cell menu is open, its keys stay here: the app's
     // global handler must not open its own menu underneath.
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
@@ -921,8 +951,8 @@ export default function GridEditor({
       case 'Enter': {
         // Enter moves to the first column of the next row, like a
         // spreadsheet; Enter in the last row adds a row and moves
-        // into it. (Enter from the cell editor commits and moves
-        // straight down instead — see the editor key handler.)
+        // into it. Enter from the cell editor commits and lands in
+        // the same place — see the editor key handler.
         event.preventDefault();
         if (row === rowCount - 1) {
           if (!readOnly) {
@@ -1031,13 +1061,19 @@ export default function GridEditor({
 
   const onEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!editing) return;
+    // Ctrl+S (and Shift+Ctrl+S, save as template) reach the app's
+    // save command instead of stopping here: the save commits this
+    // open edit first, so the typed text is what gets written.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') return;
     if (event.key === 'Enter' && !event.shiftKey) {
-      // Enter commits and moves down, from a typing edit and an F2
-      // edit alike. Shift+Enter keeps the grid's multiline cells: it
-      // adds a line instead of the spreadsheet's commit-and-move-up,
-      // because a grid cell can hold more than one line.
+      // Enter commits and moves to the first column of the next
+      // row, from a typing edit and an F2 edit alike — the same
+      // place navigation Enter lands. Shift+Enter keeps the grid's
+      // multiline cells: it adds a line instead of the
+      // spreadsheet's commit-and-move-up, because a grid cell can
+      // hold more than one line.
       event.preventDefault();
-      commitEdit('down');
+      commitEdit('next-row');
     } else if (
       (event.key === 'ArrowUp' ||
         event.key === 'ArrowDown' ||
@@ -1220,10 +1256,11 @@ export default function GridEditor({
       </span>
       <p>
         Arrow keys move between cells; Shift+Arrow selects more cells. Typing or F2 edits a cell; Enter saves an edit
-        and moves down, Shift+Enter adds a line, Escape cancels. Tab moves to the next cell. Delete clears the selected
-        cells. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Z undoes. Space in a header cell sorts by that header.
-        Alt+Shift+C adds or removes the current row as a header row; Alt+Shift+R adds or removes the current column as a
-        header column. Shift+F10 opens the cell menu, which sets headers and inserts rows and columns.
+        and moves to the first column of the next row, Shift+Enter adds a line, Escape cancels. Tab moves to the next
+        cell. Delete clears the selected cells. Ctrl+S saves the grid. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Z
+        undoes. Space in a header cell sorts by that header. Alt+Shift+C adds or removes the current row as a header row;
+        Alt+Shift+R adds or removes the current column as a header column. Shift+F10 opens the cell menu, which sets headers and
+        inserts rows and columns.
       </p>
       <div
         onFocusCapture={() => {
@@ -1420,7 +1457,12 @@ export default function GridEditor({
               ) : null}
               <button
                 type="button"
-                onClick={() => onSave(format === 'csv' ? serializeCsv(value) : serializeGridMarkdown(value), format)}
+                onClick={() => {
+                  // Commit an open edit first, so the save writes
+                  // the typed text, not the cell's old value.
+                  const committed = commitEdit('stay').value;
+                  onSave(format === 'csv' ? serializeCsv(committed) : serializeGridMarkdown(committed), format);
+                }}
               >
                 Save grid
               </button>

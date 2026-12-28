@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
 import { createStatusAnnouncer, type StatusAnnouncer } from '../renderer/status-announcer';
@@ -47,6 +47,7 @@ function stubVault(overrides: Record<string, unknown> = {}) {
 function renderSheet() {
   const announce = vi.fn();
   const sheetRef = { current: null as { nextSheet: () => boolean; previousSheet: () => boolean } | null };
+  const saveRef = { current: null as (() => Promise<void>) | null };
   const { unmount } = render(
     <AttachmentView
       preview={{ path: 'Sheets/Budget.xlsx', kind: '.xlsx', text: '' }}
@@ -54,11 +55,12 @@ function renderSheet() {
       onSaveAlt={vi.fn()}
       onExternal={vi.fn()}
       announce={announce}
+      spreadsheetSaveRef={saveRef}
       spreadsheetSheetRef={sheetRef}
       onSpreadsheetFileCreated={vi.fn()}
     />,
   );
-  return { announce, sheetRef, unmount };
+  return { announce, sheetRef, saveRef, unmount };
 }
 
 /**
@@ -430,7 +432,7 @@ describe('spreadsheet grid', () => {
     expect(screen.getByLabelText('empty, C3')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('edits with F2, commits with Enter and moves down, cancels with Escape', async () => {
+  it('edits with F2, commits with Enter to the first column of the next row, cancels with Escape', async () => {
     stubVault();
     renderSheet();
     const b1 = await screen.findByLabelText('1200, B1');
@@ -441,15 +443,72 @@ describe('spreadsheet grid', () => {
     fireEvent.change(input, { target: { value: '1300' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByLabelText('1300, B1')).toBeInTheDocument();
-    expect(activeCell()).toHaveAttribute('aria-label', '300, B2');
+    // Enter from the editor lands where navigation Enter lands:
+    // the first column of the next row, not the cell below.
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
     // Escape restores the prior value.
     fireEvent.keyDown(activeCell(), { key: 'F2' });
     const second = screen.getByRole('textbox');
     fireEvent.change(second, { target: { value: '9999' } });
     fireEvent.keyDown(second, { key: 'Escape' });
-    expect(screen.getByLabelText('300, B2')).toBeInTheDocument();
-    expect(screen.queryByLabelText('9999, B2')).not.toBeInTheDocument();
-    expect(activeCell()).toHaveAttribute('aria-label', '300, B2');
+    expect(screen.getByLabelText('Food, A2')).toBeInTheDocument();
+    expect(screen.queryByLabelText('9999, A2')).not.toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+  });
+
+  it('Enter from the editor in the last row grows a row and lands in its first cell', async () => {
+    stubVault();
+    const { announce } = renderSheet();
+    const b3 = await screen.findByLabelText('1500, B3, formula');
+    fireEvent.click(b3);
+    fireEvent.keyDown(b3, { key: 'F2' });
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '1600' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByLabelText('1600, B3')).toBeInTheDocument();
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A4');
+    expect(announce).toHaveBeenCalledWith('Row 4 added.');
+    // One undo step removes the edit and the grown row's content.
+    fireEvent.keyDown(activeCell(), { key: 'z', ctrlKey: true });
+    expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
+    expect(screen.queryByLabelText('1600, B3')).not.toBeInTheDocument();
+  });
+
+  it('Ctrl+S mid-edit commits the edit first and saves the committed text', async () => {
+    stubVault();
+    const { announce, saveRef } = renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    fireEvent.click(b1);
+    fireEvent.keyDown(b1, { key: 'F2' });
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '1300' } });
+    // The edit is still open and nothing else has dirtied the sheet:
+    // the save must commit it and write 1300, not the old 1200.
+    await act(async () => {
+      await saveRef.current!();
+    });
+    const saveSpreadsheet = window.a11yNotebook!.vault.saveSpreadsheet as ReturnType<typeof vi.fn>;
+    expect(saveSpreadsheet).toHaveBeenCalledTimes(1);
+    const saved = saveSpreadsheet.mock.calls[0][1] as SpreadsheetWorkbook;
+    expect(saved.sheets[0].rows[0][1].text).toBe('1300');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('1300, B1')).toHaveFocus();
+    expect(announce).toHaveBeenCalledWith('Saved Budget.xlsx.');
+  });
+
+  it('Ctrl+S with an unchanged open edit on a clean sheet writes nothing', async () => {
+    stubVault();
+    const { saveRef } = renderSheet();
+    const b1 = await screen.findByLabelText('1200, B1');
+    fireEvent.click(b1);
+    fireEvent.keyDown(b1, { key: 'F2' });
+    expect(screen.getByRole('textbox')).toHaveValue('1200');
+    await act(async () => {
+      await saveRef.current!();
+    });
+    expect(window.a11yNotebook!.vault.saveSpreadsheet).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('1200, B1')).toHaveFocus();
   });
 
   it('typing starts editing with that character, and blur commits', async () => {
@@ -514,7 +573,7 @@ describe('spreadsheet grid', () => {
     expect(screen.getByRole('textbox')).toHaveValue('$');
   });
 
-  it('double-click edits, and Enter moves down while Shift+Enter moves up', async () => {
+  it('double-click edits, and Shift+Enter commits and moves up', async () => {
     stubVault();
     renderSheet();
     const a2 = await screen.findByLabelText('Food, A2');
@@ -1065,7 +1124,8 @@ describe('blank spreadsheet note', () => {
     const secondEditor = screen.getByRole('textbox', { name: 'empty, AY50' });
     fireEvent.change(secondEditor, { target: { value: '7' } });
     fireEvent.keyDown(secondEditor, { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, AY51');
+    // Enter grows the row and lands in its first column.
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A51');
     expect(screen.getByLabelText('7, AY50')).toBeInTheDocument();
   });
 

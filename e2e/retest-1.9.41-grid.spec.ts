@@ -93,7 +93,7 @@ function confirmationRegion(page: Page) {
   return page.getByRole('region', { name: 'Grid editor' }).locator('span[aria-live="polite"][aria-atomic="true"]');
 }
 
-test('G1-G3: opening from Notes and Files focuses the first cell; typing (capitals included) and F2 edit; Enter moves down', async () => {
+test('G1-G3: opening from Notes and Files focuses the first cell; typing (capitals included) and F2 edit; Enter moves to the next row', async () => {
   const { app, page, paths, pageErrors } = await launchGrid();
   try {
     // G1, reopening: move off the first cell, go back to Notes and
@@ -127,7 +127,7 @@ test('G1-G3: opening from Notes and Files focuses the first cell; typing (capita
     await page.keyboard.press('End');
     await page.keyboard.type('ulu');
     await expect(editor).toHaveValue('Zulu');
-    // G3: Enter commits the edit and moves down to the cell below.
+    // G3: Enter commits the edit and moves to the first column of the next row.
     await page.keyboard.press('Enter');
     await expect(cell(page, 'Zulu')).toBeVisible();
     await expect(cell(page, 'Alpha')).toBeFocused();
@@ -139,7 +139,7 @@ test('G1-G3: opening from Notes and Files focuses the first cell; typing (capita
     await expect(cell(page, 'Alpha')).toBeFocused();
 
     // G3: F2 edits the current cell with its full text; Enter commits
-    // and moves down.
+    // and moves to the first column of the next row.
     await page.keyboard.press('ArrowUp');
     await expect(cell(page, 'Zulu')).toBeFocused();
     await page.keyboard.press('F2');

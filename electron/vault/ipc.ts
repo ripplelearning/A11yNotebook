@@ -60,6 +60,7 @@ import {
 } from '../../src/shared/file-metadata';
 import {
   SPREADSHEET_HEADERS_FILENAME,
+  copySpreadsheetHeadersStore,
   isEmptySpreadsheetHeadersBySheet,
   normalizeSpreadsheetHeaders,
   normalizeSpreadsheetHeadersBySheet,
@@ -3586,7 +3587,26 @@ export function setupVaultIpc(
     if (typeof relative !== 'string' || typeof destination !== 'string') throw new Error('Invalid copy request.');
     const access = captureVaultAccess(event, isTrustedSender);
     assetDraftGeneration += 1;
-    return serializeVaultOperation(() => requireService().copyEntry(relative, destination, access.assertCurrent));
+    return serializeVaultOperation(async () => {
+      const vault = requireService();
+      // Read the header/dropdown sidecar before the copy so the
+      // duplicated entries come from the state the copy was made
+      // from; write them after, so a failed copy never leaves an
+      // entry pointing at a file that does not exist.
+      const store = routedMetadataFor(vault);
+      const saved = normalizeSpreadsheetHeaders(await store.read(SPREADSHEET_HEADERS_FILENAME));
+      const copiedStore = copySpreadsheetHeadersStore(saved, relative, destination);
+      const info = await vault.copyEntry(relative, destination, access.assertCurrent);
+      if (copiedStore) {
+        access.assertCurrent();
+        try {
+          await store.write(SPREADSHEET_HEADERS_FILENAME, copiedStore);
+        } catch {
+          throw new Error('The copy was made, but its header assignments and dropdowns could not be copied.');
+        }
+      }
+      return info;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.vaultCopyEntryToSystemClipboard, async (event, relativePath: unknown) => {
     assertTrusted(event, isTrustedSender);

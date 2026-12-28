@@ -182,6 +182,11 @@ export default function SpreadsheetView({
   // itself; the sheet-switch reset to A1 must not override it.
   const skipSheetSelectionResetRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
+  // The latest commitEdit, for save: save is defined before
+  // commitEdit, and a save must commit an open cell edit first or it
+  // writes the cell's old text. Assigned on every render below,
+  // like apiRef.
+  const commitEditForSaveRef = useRef<(() => boolean) | null>(null);
   // In-app copy when the system clipboard is unavailable (the bridge
   // and the renderer API can both be denied): copy stores the
   // tab-separated text here too, and paste falls back to it when
@@ -327,8 +332,15 @@ export default function SpreadsheetView({
   }, [workbook, path, minDisplay]);
 
   const save = useCallback(async () => {
+    if (saving) return;
+    // Commit an open cell edit before saving, and save the committed
+    // workbook: the editor text is local until it commits, so saving
+    // first would write the cell's old text and lose the edit. The
+    // commit reports whether it changed anything, because the dirty
+    // flag in this closure predates it.
+    const commitChanged = editingRef.current ? (commitEditForSaveRef.current?.() ?? false) : false;
     const current = workbookRef.current;
-    if (!current || !dirty || saving) return;
+    if (!current || (!dirty && !commitChanged)) return;
     setSaving(true);
     try {
       if (current.sourceFormat === 'xls') {
@@ -650,6 +662,11 @@ export default function SpreadsheetView({
     const next = copyWorkbook(current);
     if (!mutate(next)) return false;
     pushUndoStep();
+    // Keep the ref in step synchronously: a save in the same tick
+    // (Ctrl+S committing an open edit, then writing) must read the
+    // committed workbook, not the pre-commit one the ref held until
+    // the next render.
+    workbookRef.current = next;
     setWorkbook(next);
     setDirty(true);
     return true;
@@ -971,9 +988,20 @@ export default function SpreadsheetView({
     setDirty(true);
   };
 
-  const commitEdit = (move: 'stay' | 'down' | 'up' | GridPosition) => {
+  /**
+   * Commit the open edit and move. Enter ('next-row') lands in the
+   * first column of the next row — the same place navigation Enter
+   * lands — growing a row at the bottom; Shift+Enter ('up') keeps
+   * its commit-and-move-up. Returns whether the commit changed the
+   * workbook (the edit, or a grown row or column), so a save that
+   * commits first knows there is something to write. The edit and
+   * any growth are one undo step: a changed edit records the
+   * pre-edit workbook, and growth after an unchanged edit records
+   * the pre-growth workbook.
+   */
+  const commitEdit = (move: 'stay' | 'next-row' | 'up' | GridPosition): boolean => {
     const target = editingRef.current;
-    if (!target || !sheet) return;
+    if (!target || !sheet) return false;
     editingRef.current = null;
     setEditing(null);
     setEditOrigin(null);
@@ -981,8 +1009,9 @@ export default function SpreadsheetView({
     const text = editText;
     const previous = sheet.rows[row]?.[column];
     const edited = applyCellEdit(previous ?? { text: '' }, text);
+    let changed = false;
     if (edited.text !== previous?.text || edited.formula !== previous?.formula || edited.value !== previous?.value) {
-      updateWorkbook((next) => {
+      changed = updateWorkbook((next) => {
         const targetSheet = next.sheets[sheetIndex];
         if (!targetSheet) return false;
         while (targetSheet.rows.length <= row) targetSheet.rows.push([]);
@@ -994,27 +1023,29 @@ export default function SpreadsheetView({
       });
     }
     pendingFocusRef.current = true;
-    if (move === 'stay') return;
+    if (move === 'stay') return changed;
     // Tab past the last column, or Enter past the last row, grows the
     // sheet instead of stopping; at the size cap the move stays put.
     // A grown move sets the selection directly: the normal path would
     // clamp it back to the old edge, since the grown bounds only exist
     // after the next render.
-    if (move === 'down' && row === rowCount - 1) {
+    if (move === 'next-row' && row === rowCount - 1) {
       if (!canGrowRow) {
         announce('The sheet has reached its size limit.');
-        return;
+        return changed;
       }
+      if (!changed) pushUndoStep();
       growRow();
       announce(`Row ${rowCount + 1} added.`);
-      setSelection({ anchor: { row: rowCount, column }, active: { row: rowCount, column } });
-      return;
+      setSelection({ anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } });
+      return true;
     }
-    if (move !== 'down' && move !== 'up' && (move.column >= columnCount || move.row >= rowCount)) {
+    if (move !== 'next-row' && move !== 'up' && (move.column >= columnCount || move.row >= rowCount)) {
       if ((move.column >= columnCount && !canGrowColumn) || (move.row >= rowCount && !canGrowRow)) {
         announce('The sheet has reached its size limit.');
-        return;
+        return changed;
       }
+      if (!changed) pushUndoStep();
       if (move.column >= columnCount) {
         growColumn();
         announce(`Column ${columnLabel(move.column)} added.`);
@@ -1024,20 +1055,24 @@ export default function SpreadsheetView({
         announce(`Row ${move.row + 1} added.`);
       }
       setSelection({ anchor: move, active: move });
-      return;
+      return true;
     }
     const next =
-      move === 'down' || move === 'up'
-        ? moveActive(
-            { anchor: { row, column }, active: { row, column } },
-            move,
-            { rowCount, columnCount },
-            merged,
-            false,
-          ).active
-        : move;
+      move === 'next-row'
+        ? { row: row + 1, column: 0 }
+        : move === 'up'
+          ? moveActive(
+              { anchor: { row, column }, active: { row, column } },
+              'up',
+              { rowCount, columnCount },
+              merged,
+              false,
+            ).active
+          : move;
     applySelection({ anchor: next, active: next }, false);
+    return changed;
   };
+  commitEditForSaveRef.current = () => commitEdit('stay');
 
   // Tab moves to the next cell in the row (or the previous one going
   // backward, wrapping to the previous row's last cell); Tab in the
@@ -1281,8 +1316,8 @@ export default function SpreadsheetView({
       case 'Enter': {
         // Enter moves to the first column of the next row. Enter in
         // the last row adds a row and moves down into its first cell.
-        // (Enter from the cell editor is different: it saves and moves
-        // to the cell directly beneath — see onEditorKeyDown.)
+        // Enter from the cell editor commits and lands in the same
+        // place — see onEditorKeyDown.
         event.preventDefault();
         if (selection.active.row === rowCount - 1) {
           if (!canGrowRow) {
@@ -1387,7 +1422,12 @@ export default function SpreadsheetView({
     if (!editing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      commitEdit(event.shiftKey ? 'up' : 'down');
+      // Enter commits and moves to the first column of the next
+      // row, like navigation Enter. Shift+Enter keeps its existing
+      // commit-and-move-up: it does not conflict with the new Enter,
+      // and removing it would take away the only keyboard path that
+      // commits and moves up.
+      commitEdit(event.shiftKey ? 'up' : 'next-row');
     } else if (
       (event.key === 'ArrowUp' ||
         event.key === 'ArrowDown' ||
@@ -1757,7 +1797,7 @@ export default function SpreadsheetView({
         </p>
       ) : null}
       <p>
-        <button type="button" onClick={() => void save()} disabled={!dirty || saving}>
+        <button type="button" onClick={() => void save()} disabled={(!dirty && !editing) || saving}>
           {saving
             ? 'Saving…'
             : workbook.sourceFormat === 'xls'

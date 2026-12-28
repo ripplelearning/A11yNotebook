@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  copySpreadsheetHeadersStore,
   gridHeaderSheetName,
   isEmptyHeaderOverrides,
   isEmptySpreadsheetHeadersBySheet,
@@ -89,6 +90,49 @@ describe('spreadsheet header persistence', () => {
     expect(isEmptySpreadsheetHeadersBySheet({})).toBe(true);
     expect(isEmptySpreadsheetHeadersBySheet({ Budget: { row: 1 } })).toBe(false);
   });
+  it('duplicates header assignments and dropdowns onto a copied spreadsheet, deep-copied', () => {
+    const store = {
+      'Data/Budget.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': ['Open', 'Done'] } } },
+      'Data/Other.xlsx': { Only: { column: 2 } },
+    };
+    const next = copySpreadsheetHeadersStore(store, 'Data/Budget.xlsx', 'Data/Budget copy.xlsx');
+    expect(next).toEqual({
+      ...store,
+      'Data/Budget copy.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': ['Open', 'Done'] } } },
+    });
+    // The duplicate is deep: editing it must not leak into the source.
+    next!['Data/Budget copy.xlsx'].Budget.dropdowns!['1:1'].push('Later');
+    expect(store['Data/Budget.xlsx'].Budget.dropdowns['1:1']).toEqual(['Open', 'Done']);
+  });
+
+  it('re-keys a renamed CSV or grid copy to its new sheet name', () => {
+    const store = { 'Data/Budget.csv': { Budget: { row: 2, dropdowns: { '2:0': ['Yes', 'No'] } } } };
+    expect(copySpreadsheetHeadersStore(store, 'Data/Budget.csv', 'Archive/Budget copy.csv')).toEqual({
+      ...store,
+      'Archive/Budget copy.csv': { 'Budget copy': { row: 2, dropdowns: { '2:0': ['Yes', 'No'] } } },
+    });
+    const gridStore = { 'Plan.grid.md': { Plan: { column: 0 } } };
+    expect(copySpreadsheetHeadersStore(gridStore, 'Plan.grid.md', 'Plan copy.grid.md')).toEqual({
+      ...gridStore,
+      'Plan copy.grid.md': { 'Plan copy': { column: 0 } },
+    });
+  });
+
+  it('duplicates every entry under a copied folder, and reports no entry as null', () => {
+    const store = {
+      'Data/Budget.csv': { Budget: { row: 1 } },
+      'Data/Nested/Notes.xlsx': { Notes: { column: 1 } },
+      'Elsewhere.xlsx': { Sheet: { row: 0 } },
+    };
+    expect(copySpreadsheetHeadersStore(store, 'Data', 'Data copy')).toEqual({
+      ...store,
+      'Data copy/Budget.csv': { Budget: { row: 1 } },
+      'Data copy/Nested/Notes.xlsx': { Notes: { column: 1 } },
+    });
+    expect(copySpreadsheetHeadersStore(store, 'Missing.xlsx', 'Copy.xlsx')).toBeNull();
+    expect(copySpreadsheetHeadersStore({}, 'Data/Budget.csv', 'Copy.csv')).toBeNull();
+  });
+
   it('keys a Cognitive Tools grid assignment by base name, matching the CSV sheet name', () => {
     expect(gridHeaderSheetName('Data/Budget.csv')).toBe('Budget');
     expect(gridHeaderSheetName('Data/Budget.grid.md')).toBe('Budget');
