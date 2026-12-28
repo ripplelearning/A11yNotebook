@@ -10,14 +10,20 @@ import {
   type SpreadsheetWorkbook,
 } from '../../../shared/spreadsheet';
 import {
+  buildHeaderContext,
   buildMergedCellMap,
   cellReference,
   clampPosition,
+  cloneHeaderOverrides,
   describeCell,
   describeSelection,
-  headerCellIdentity,
-  headerFlags,
-  headersForCell,
+  hasExplicitHeaders,
+  headerAssignmentAnnouncement,
+  headerCellIdentityIn,
+  headerDescriptionIdsIn,
+  headerDescriptionSpans,
+  headerFlagsIn,
+  headersForCellIn,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -25,17 +31,19 @@ import {
   moveToEdge,
   normalizeSelection,
   parseTabSeparated,
-  resolveHeaders,
+  resetHeaderOverrides,
   resolvePosition,
   selectionCellCount,
   serializeRange,
+  shiftHeaderOverrides,
+  toggleHeaderAssignment,
   type GridPosition,
   type GridSelection,
   type HeaderOverrides,
 } from '../../../shared/spreadsheet-grid';
 import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
-import { useAssertiveAnnouncer } from '../../utils/use-assertive-announcer';
+import { useAssertiveAnnouncer, useConfirmationAnnouncer } from '../../utils/use-assertive-announcer';
 import {
   cloneDropdownDefinition,
   cloneSpreadsheetDropdowns,
@@ -69,6 +77,9 @@ interface SpreadsheetUndoStep {
   workbook: SpreadsheetWorkbook;
   sheetIndex: number;
   headerOverridesBySheet: Map<string, HeaderOverrides>;
+  // The selection before the change, so undoing an insert lands back
+  // on the cell the user was on, not one row or column off.
+  selection: GridSelection;
 }
 
 interface Props {
@@ -94,45 +105,6 @@ function copyWorkbook(workbook: SpreadsheetWorkbook): SpreadsheetWorkbook {
       preservedValidations: sheet.preservedValidations ? [...sheet.preservedValidations] : undefined,
     })),
   };
-}
-
-/**
- * A polite confirmation delayed past the focused cell's own
- * re-announcement: clear immediately, set the text after about
- * 450 ms, and let the caller return focus to the cell before calling
- * this (the recipe the tag and view announcements already pass
- * speech retest with). Dropdown created/removed and Delete-key
- * removal confirmations go through here instead of the assertive
- * region, which the December 28, 2026 retest did not hear for
- * exactly those actions. This is deliberately local to the
- * spreadsheet view while the shared announcer is being reworked, so
- * the two changes merge without either depending on the other's
- * shape; consolidating onto the shared region can follow once this
- * passes speech retest.
- */
-const POLITE_ANNOUNCE_DELAY_MS = 450;
-
-function usePoliteDelayedAnnouncer(): {
-  politeMessage: string;
-  announcePoliteDelayed: (message: string) => void;
-} {
-  const [politeMessage, setPoliteMessage] = useState('');
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-  const announcePoliteDelayed = useCallback((message: string) => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    setPoliteMessage('');
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      setPoliteMessage(message);
-    }, POLITE_ANNOUNCE_DELAY_MS);
-  }, []);
-  return { politeMessage, announcePoliteDelayed };
 }
 
 const FIRST_CELL: GridSelection = {
@@ -172,13 +144,17 @@ export default function SpreadsheetView({
   const [cellMenu, setCellMenu] = useState<{ row: number; column: number; x: number; y: number } | null>(null);
   const [cellMenuPosition, setCellMenuPosition] = useState({ x: 0, y: 0 });
   const cellMenuRef = useRef<HTMLDivElement | null>(null);
-  // Confirmations that must be heard over the focused cell's own
-  // re-announcement (header assignment, insert, dropdown choice) go
-  // through an assertive region, not the polite status announcer:
-  // the polite message was spoken over and never heard (December 22,
-  // 2026 retest). See utils/use-assertive-announcer.
+  // Confirmations for actions that also move focus (header
+  // assignment and removal, insert, dropdown created/updated/
+  // removed) go through one polite role="status" region, cleared
+  // immediately and set after ~450 ms with focus returned first, so
+  // the message queues behind the focused cell's re-announcement
+  // instead of racing it: the assertive region was cancelled by that
+  // utterance and most confirmations were never heard (December 28,
+  // 2026 retest). The chosen dropdown value is the exception and
+  // stays assertive. See utils/use-assertive-announcer.
+  const { confirmationMessage, announceConfirmation } = useConfirmationAnnouncer();
   const { assertiveMessage, announceAssertive } = useAssertiveAnnouncer();
-  const { politeMessage, announcePoliteDelayed } = usePoliteDelayedAnnouncer();
   // The cell whose dropdown is being created/edited in the dialog, and
   // the cell whose dropdown list is open (Alt+Down Arrow).
   const [dropdownDialog, setDropdownDialog] = useState<{ row: number; column: number } | null>(null);
@@ -211,6 +187,9 @@ export default function SpreadsheetView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const gridHasFocusRef = useRef(false);
   const pendingFocusRef = useRef(false);
+  // Undo/redo restoring a step from another sheet sets the selection
+  // itself; the sheet-switch reset to A1 must not override it.
+  const skipSheetSelectionResetRef = useRef(false);
   const editingRef = useRef<GridPosition | null>(null);
   // The latest commitEdit, for save: save is defined before
   // commitEdit, and a save must commit an open cell edit first or it
@@ -458,12 +437,15 @@ export default function SpreadsheetView({
 
   const sheet = workbook?.sheets[sheetIndex];
   const merged = useMemo(() => buildMergedCellMap(sheet?.mergedCells ?? []), [sheet?.mergedCells]);
-  // The header row and column in force: the first row and column with
-  // text, unless the context menu re-assigned one for this sheet.
-  const { headerRow, headerColumn } = useMemo(
-    () => resolveHeaders(sheet?.rows ?? [], headerOverrides),
-    [sheet, headerOverrides],
-  );
+  // The header rows and columns in force: the first row and column
+  // with text, unless assignments added more header rows or columns
+  // for further tables on this sheet (separated by a blank row or
+  // column), or removed them. See buildHeaderContext.
+  const headerContext = useMemo(() => buildHeaderContext(sheet?.rows ?? [], headerOverrides), [sheet, headerOverrides]);
+  // Header identity of the grid as a whole: when it changes, header
+  // cells remount between td and th, and the focus effect below
+  // restores focus to the active cell after the commit.
+  const headerIdentityKey = `${headerContext.headerRows.join(',')}|${headerContext.headerColumns.join(',')}|${headerContext.scopeSafe}`;
   const modelColumnCount = sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0;
   const modelRowCount = sheet ? sheet.rows.length : 0;
   // The displayed grid is the sheet's own size, raised to the
@@ -507,8 +489,13 @@ export default function SpreadsheetView({
     });
   }, [rowCount, columnCount, normalizeSelectionValue]);
 
-  // A new sheet always starts at A1.
+  // A new sheet always starts at A1, unless undo/redo is restoring
+  // the selection it recorded for that sheet.
   useEffect(() => {
+    if (skipSheetSelectionResetRef.current) {
+      skipSheetSelectionResetRef.current = false;
+      return;
+    }
     setSelection(FIRST_CELL);
     setEditing(null);
     editingRef.current = null;
@@ -529,11 +516,16 @@ export default function SpreadsheetView({
   // moves, commits, and sheet switches all land there. The editor input
   // manages its own focus while it is open.
   useEffect(() => {
-    if (editing) return;
+    if (editing || cellMenu) return;
     if (!gridHasFocusRef.current && !pendingFocusRef.current) return;
     pendingFocusRef.current = false;
     cellRefs.current.get(`${selection.active.row}:${selection.active.column}`)?.focus();
-  }, [selection, editing]);
+    // headerIdentityKey: assigning or removing headers remounts the
+    // focused cell between td and th, dropping focus; restoring it
+    // here, after the commit, lands on the new element. The editing
+    // cell renders as a td until commit, so an open editor and its
+    // caret never remount.
+  }, [selection, editing, cellMenu, headerIdentityKey]);
 
   // The editor input takes focus when it opens, caret at the end.
   useEffect(() => {
@@ -599,53 +591,68 @@ export default function SpreadsheetView({
     setSelection({ anchor: { row, column }, active: { row, column } });
   };
 
-  const closeCellMenu = () => {
+  /**
+   * Close the cell menu and return focus before any confirmation is
+   * queued, so the polite confirmation lands after the cell readout.
+   * The default returns focus to the menu's cell; pass a position to
+   * focus that cell instead, or null to leave focus to the focus
+   * effect — inserting a row or column uses null, so the new empty
+   * cell is never transiently focused and announced on the way to
+   * the original content.
+   */
+  const closeCellMenu = (focusTarget?: GridPosition | null) => {
     const menu = cellMenu;
     setCellMenu(null);
-    if (menu) cellRefs.current.get(`${menu.row}:${menu.column}`)?.focus();
+    const target = focusTarget === undefined ? menu : focusTarget;
+    if (target) cellRefs.current.get(`${target.row}:${target.column}`)?.focus();
   };
 
-  // Header assignment confirmations are assertive: returning focus to
-  // the cell makes the screen reader re-announce the cell, and the
-  // polite status message was spoken over by that readout and never
-  // heard. The assignment is also guarded honestly: the displayed
-  // grid can be larger than the sheet's data (a blank sheet shows
-  // 50 by 50), and an override pointing past the data is discarded by
-  // resolveHeaders — so assigning such a row or column says it cannot
-  // apply instead of claiming success.
+  // Alt+Shift+C / Alt+Shift+R and the cell menu toggle a header row
+  // or column: assigning adds it to the header set, keeping the
+  // existing headers (several tables per sheet, separated by a blank
+  // row or column), and pressing again on a header row or column
+  // removes just that one. Both directions announce what changed
+  // and which header rows or columns remain. The assignment is
+  // guarded honestly: the displayed grid can be larger than the
+  // sheet's data (a blank sheet shows 50 by 50), and a header past
+  // the data could not survive a reload — so assigning such a row or
+  // column says it cannot apply instead of claiming success. An
+  // empty row or column inside the data is assignable.
   const setHeaderRow = (row: number) => {
-    if (row >= modelRowCount) {
-      announceAssertive(
-        `Row ${row + 1} cannot be the header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.`,
-      );
+    if (row >= modelRowCount && !headerContext.headerRows.includes(row)) {
       closeCellMenu();
+      announceConfirmation(
+        `Row ${row + 1} cannot be a header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.`,
+      );
       return;
     }
-    storeHeaderOverrides({ ...headerOverrides, row });
-    announceAssertive(`Row ${row + 1} is now the header row.`);
+    const toggled = toggleHeaderAssignment(headerOverrides, 'row', row, headerContext.headerRows);
+    storeHeaderOverrides(toggled.overrides);
     closeCellMenu();
+    announceConfirmation(headerAssignmentAnnouncement('row', row, toggled.added, toggled.result));
   };
 
   const setHeaderColumn = (column: number) => {
-    if (column >= modelColumnCount) {
-      announceAssertive(
-        `Column ${columnLabel(column)} cannot be the header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.`,
-      );
+    if (column >= modelColumnCount && !headerContext.headerColumns.includes(column)) {
       closeCellMenu();
+      announceConfirmation(
+        `Column ${columnLabel(column)} cannot be a header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.`,
+      );
       return;
     }
-    storeHeaderOverrides({ ...headerOverrides, column });
-    announceAssertive(`Column ${columnLabel(column)} is now the header column.`);
+    const toggled = toggleHeaderAssignment(headerOverrides, 'column', column, headerContext.headerColumns);
+    storeHeaderOverrides(toggled.overrides);
     closeCellMenu();
+    announceConfirmation(headerAssignmentAnnouncement('column', column, toggled.added, toggled.result));
   };
 
   const resetHeaders = () => {
-    // Resetting the headers keeps the sheet's dropdowns: they share
-    // the per-sheet record, but they are not headers.
-    const { dropdowns } = headerOverrides;
-    storeHeaderOverrides(dropdowns ? { dropdowns } : {});
-    announceAssertive('Automatic headers restored.');
+    // Resetting clears every table's headers back to the automatic
+    // single header row and column. It keeps the sheet's dropdowns:
+    // they share the per-sheet record, but they are not headers.
+    storeHeaderOverrides(resetHeaderOverrides(headerOverrides));
     closeCellMenu();
+    announceConfirmation('Automatic headers restored.');
   };
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -703,15 +710,7 @@ export default function SpreadsheetView({
    * once an edit commits, so the view keeps its own stack instead.
    */
   const cloneHeaderOverridesBySheet = (): Map<string, HeaderOverrides> =>
-    new Map(
-      Array.from(headerOverridesRef.current, ([name, overrides]) => [
-        name,
-        {
-          ...overrides,
-          dropdowns: cloneSpreadsheetDropdowns(overrides.dropdowns),
-        },
-      ]),
-    );
+    new Map(Array.from(headerOverridesRef.current, ([name, overrides]) => [name, cloneHeaderOverrides(overrides)]));
 
   /** Record the current state as an undo step. Call before mutating. */
   const pushUndoStep = () => {
@@ -721,6 +720,7 @@ export default function SpreadsheetView({
       workbook: current,
       sheetIndex,
       headerOverridesBySheet: cloneHeaderOverridesBySheet(),
+      selection,
     });
     if (undoStackRef.current.length > UNDO_STACK_LIMIT) undoStackRef.current.shift();
     redoStackRef.current = [];
@@ -758,10 +758,13 @@ export default function SpreadsheetView({
       workbook: workbookRef.current,
       sheetIndex,
       headerOverridesBySheet: cloneHeaderOverridesBySheet(),
+      selection,
     });
     setWorkbook(step.workbook);
+    if (step.sheetIndex !== sheetIndex) skipSheetSelectionResetRef.current = true;
     setSheetIndex(step.sheetIndex);
     restoreHeaderOverrides(step.headerOverridesBySheet);
+    setSelection(step.selection);
     setDirty(true);
     pendingFocusRef.current = true;
     announce('Undid the last spreadsheet change.');
@@ -777,11 +780,14 @@ export default function SpreadsheetView({
       workbook: workbookRef.current,
       sheetIndex,
       headerOverridesBySheet: cloneHeaderOverridesBySheet(),
+      selection,
     });
     if (undoStackRef.current.length > UNDO_STACK_LIMIT) undoStackRef.current.shift();
     setWorkbook(step.workbook);
+    if (step.sheetIndex !== sheetIndex) skipSheetSelectionResetRef.current = true;
     setSheetIndex(step.sheetIndex);
     restoreHeaderOverrides(step.headerOverridesBySheet);
+    setSelection(step.selection);
     setDirty(true);
     pendingFocusRef.current = true;
     announce('Redid the spreadsheet change.');
@@ -1051,9 +1057,9 @@ export default function SpreadsheetView({
       // Focus stays on the cell; the confirmation is polite and
       // delayed past the cell's own re-announcement.
       if (range.startRow === range.endRow && range.startColumn === range.endColumn) {
-        announcePoliteDelayed(`Dropdown removed from cell ${cellReference(range.startRow, range.startColumn)}.`);
+        announceConfirmation(`Dropdown removed from cell ${cellReference(range.startRow, range.startColumn)}.`);
       } else {
-        announcePoliteDelayed(
+        announceConfirmation(
           `Cleared ${describeRange(range)} and removed ${dropdownCount} ${dropdownCount === 1 ? 'dropdown' : 'dropdowns'}.`,
         );
       }
@@ -1079,7 +1085,7 @@ export default function SpreadsheetView({
     // Clearing a dropdown cell's value re-announces the cell with its
     // Default Value label; the confirmation queues politely behind
     // that readout instead of racing it.
-    if (dropdownCount > 0) announcePoliteDelayed(message);
+    if (dropdownCount > 0) announceConfirmation(message);
     else announce(message);
   };
 
@@ -1286,9 +1292,9 @@ export default function SpreadsheetView({
     // only runs while the grid itself has focus, so they never fire
     // from another view, a text field, or a dialog either.
     if (editing || !sheet) return;
-    // Alt+Shift+C makes the current row the header row and
-    // Alt+Shift+R makes the current column the header column — the
-    // same assignment (and announcement) as the cell context menu,
+    // Alt+Shift+C toggles the current row as a header row and
+    // Alt+Shift+R toggles the current column as a header column —
+    // the same assignment (and announcement) as the cell context menu,
     // on the same keys on Windows and Mac. Matching is by physical
     // key, so Mac Option+Shift, which types a different character,
     // still assigns. See utils/grid-header-shortcut.
@@ -1298,7 +1304,7 @@ export default function SpreadsheetView({
       event.stopPropagation();
       // The cell focus is on, like the cell menu: focus and selection
       // travel together, but the focused cell is the current one.
-      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
       const row = target ? Number(target.dataset.row) : selection.active.row;
       const column = target ? Number(target.dataset.column) : selection.active.column;
       if (headerAssignment === 'row') setHeaderRow(row);
@@ -1311,14 +1317,14 @@ export default function SpreadsheetView({
     if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === 'ArrowDown') {
       event.preventDefault();
       event.stopPropagation();
-      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
       const row = target ? Number(target.dataset.row) : selection.active.row;
       const column = target ? Number(target.dataset.column) : selection.active.column;
       if (dropdownOptionsAt(headerOverrides.dropdowns, row, column)) {
         setDropdownFilterSeed('');
         setDropdownList({ row, column });
       } else {
-        announcePoliteDelayed(
+        announceConfirmation(
           `Cell ${cellReference(row, column)} has no dropdown. Use the cell context menu to create one.`,
         );
       }
@@ -1333,7 +1339,7 @@ export default function SpreadsheetView({
       // The menu acts on the cell focus is on, not just the selection:
       // focus and selection travel together, but the focused cell is
       // the one the user is looking at.
-      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+      const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
       const row = target ? Number(target.dataset.row) : selection.active.row;
       const column = target ? Number(target.dataset.column) : selection.active.column;
       const activeEl = cellRefs.current.get(`${row}:${column}`);
@@ -1737,42 +1743,32 @@ export default function SpreadsheetView({
   };
 
   /**
-   * Move the current sheet's header assignment and dropdowns with
-   * their cells when a row or column is inserted or deleted. A header
-   * on the deleted line is removed (automatic headers stand again);
-   * a header past the change shifts with its content.
+   * Move the current sheet's header sets and dropdowns with their
+   * cells when a row or column is inserted or deleted. A header on
+   * the deleted line is removed from its set; a header past the
+   * change shifts with its content. See shiftHeaderOverrides.
    */
   const shiftAssignments = (axis: 'row' | 'column', index: number, kind: 'insert' | 'delete') => {
-    const next: HeaderOverrides = { ...headerOverrides };
-    const shiftIndex = (value: number | undefined): number | undefined => {
-      if (value === undefined) return undefined;
-      if (kind === 'insert') return value >= index ? value + 1 : value;
-      if (value === index) return undefined;
-      return value > index ? value - 1 : value;
-    };
-    if (axis === 'row') next.row = shiftIndex(next.row);
-    else next.column = shiftIndex(next.column);
+    const next = shiftHeaderOverrides(headerOverrides, axis, index, kind);
     next.dropdowns =
       kind === 'insert'
         ? shiftDropdownsForInsert(next.dropdowns, axis, index)
         : shiftDropdownsForDelete(next.dropdowns, axis, index);
-    if (next.row === undefined) delete next.row;
-    if (next.column === undefined) delete next.column;
     if (!next.dropdowns) delete next.dropdowns;
     storeHeaderOverrides(next);
   };
 
   /**
-   * Insert a blank row above the given row. Focus stays on the same
-   * cell reference, which is now the new empty row, and the
-   * confirmation is assertive so it is heard over the cell readout.
-   * Headers, dropdowns, merges, and the undo stack all move with the
-   * content.
+   * Insert a blank row above the given row. Focus and selection
+   * follow the original content one row down, so the user stays on
+   * the cell they were looking at; the new empty row is never
+   * transiently focused. Headers, dropdowns, merges, and the undo
+   * stack (which records the selection) all move with the content.
    */
   const insertRowAbove = (row: number) => {
     if (!canGrowRow && rowCount >= SPREADSHEET_MAX_ROWS) {
-      announceAssertive('The sheet has reached its size limit.');
       closeCellMenu();
+      announceConfirmation('The sheet has reached its size limit.');
       return;
     }
     const inserted = updateWorkbook((next) => {
@@ -1794,19 +1790,19 @@ export default function SpreadsheetView({
     if (!inserted) return;
     shiftAssignments('row', row, 'insert');
     setSelection({
-      anchor: { row, column: selection.active.column },
-      active: { row, column: selection.active.column },
+      anchor: { row: row + 1, column: selection.active.column },
+      active: { row: row + 1, column: selection.active.column },
     });
     pendingFocusRef.current = true;
-    announceAssertive(`Inserted a new row above row ${row + 1}. Focus is on the new empty row ${row + 1}.`);
-    closeCellMenu();
+    closeCellMenu(null);
+    announceConfirmation('Inserted row above');
   };
 
   /** Insert a blank column to the left of the given column; see insertRowAbove. */
   const insertColumnLeft = (column: number) => {
     if (!canGrowColumn && columnCount >= SPREADSHEET_MAX_COLUMNS) {
-      announceAssertive('The sheet has reached its size limit.');
       closeCellMenu();
+      announceConfirmation('The sheet has reached its size limit.');
       return;
     }
     const inserted = updateWorkbook((next) => {
@@ -1825,12 +1821,13 @@ export default function SpreadsheetView({
     });
     if (!inserted) return;
     shiftAssignments('column', column, 'insert');
-    setSelection({ anchor: { row: selection.active.row, column }, active: { row: selection.active.row, column } });
+    setSelection({
+      anchor: { row: selection.active.row, column: column + 1 },
+      active: { row: selection.active.row, column: column + 1 },
+    });
     pendingFocusRef.current = true;
-    announceAssertive(
-      `Inserted a new column to the left of column ${columnLabel(column + 1)}. Focus is on the new empty column ${columnLabel(column)}.`,
-    );
-    closeCellMenu();
+    closeCellMenu(null);
+    announceConfirmation('Inserted column to the left');
   };
 
   const focusCell = (row: number, column: number) => {
@@ -1856,7 +1853,7 @@ export default function SpreadsheetView({
     markDropdownChange();
     setDropdownDialog(null);
     focusCell(row, column);
-    announcePoliteDelayed(
+    announceConfirmation(
       `${existed ? 'Dropdown updated' : 'Dropdown created'} for cell ${cellReference(row, column)} with ${definition.options.length} ${definition.options.length === 1 ? 'option' : 'options'}. Press Alt+Down Arrow to choose a value.`,
     );
   };
@@ -1872,7 +1869,7 @@ export default function SpreadsheetView({
     // Focus first, then the polite confirmation queues behind the
     // cell readout.
     closeCellMenu();
-    announcePoliteDelayed(`Dropdown removed from cell ${cellReference(row, column)}.`);
+    announceConfirmation(`Dropdown removed from cell ${cellReference(row, column)}.`);
   };
 
   /** Put a chosen dropdown value in the cell, undoable like any edit. */
@@ -1895,35 +1892,43 @@ export default function SpreadsheetView({
   if (error) return <p>{error}</p>;
   if (!workbook || !sheet) return <p>Loading spreadsheet…</p>;
 
+  const getCellText = (row: number, column: number): string => sheet.rows[row]?.[column]?.text ?? '';
+  // Multi-table sheets describe each cell's computed headers instead
+  // of relying on scope, which would over-associate across the blank
+  // separator; single-table sheets render none of these spans. See
+  // buildHeaderContext.
+  const headerSpans = headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, getCellText);
+
   return (
     <div>
-      <span id={columnHeaderId} className="visually-hidden">
+      <span id={columnHeaderId} className="sr-only">
         Column header
       </span>
-      <span id={rowHeaderId} className="visually-hidden">
+      <span id={rowHeaderId} className="sr-only">
         Row header
       </span>
-      <span id={dropdownDescriptionId} className="visually-hidden">
+      <span id={dropdownDescriptionId} className="sr-only">
         Has a dropdown. Press Alt+Down Arrow to choose a value.
       </span>
+      {headerSpans.map((span) => (
+        <span key={span.id} id={span.id} className="sr-only">
+          {span.text}
+        </span>
+      ))}
       {/*
-        Assertive confirmations (header assignment, insert, dropdown
-        choice): the polite status announcer was spoken over by the
-        focused cell's re-announcement and never heard, so these land
-        here, delayed past the cell readout. See
-        utils/use-assertive-announcer.
-      */}
-      <span aria-live="assertive" aria-atomic="true" className="visually-hidden">
-        {assertiveMessage}
-      </span>
-      {/*
-        Polite delayed confirmations (dropdown created, updated, or
-        removed): focus returns to the cell first, then this text
-        lands about 450 ms later and queues behind the cell readout.
-        See usePoliteDelayedAnnouncer above.
+        Polite confirmations (header assignment and removal, insert,
+        dropdown created/updated/removed): cleared immediately and
+        set after ~450 ms with focus returned first, so the message
+        queues behind the focused cell's re-announcement. The
+        assertive region this replaces was cancelled by that
+        utterance. See utils/use-assertive-announcer.
       */}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {politeMessage}
+        {confirmationMessage}
+      </span>
+      {/* The chosen dropdown value stays assertive. */}
+      <span aria-live="assertive" aria-atomic="true" className="sr-only">
+        {assertiveMessage}
       </span>
       <p>
         {workbook.sourceFormat === 'xls'
@@ -2004,7 +2009,7 @@ export default function SpreadsheetView({
             // pointer. This stops here so the app's global handler does
             // not open its own menu underneath.
             if (editing) return;
-            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row]');
+            const target = (event.target as HTMLElement).closest<HTMLElement>('td[data-row], th[data-row]');
             if (!target) return;
             const row = Number(target.dataset.row);
             const column = Number(target.dataset.column);
@@ -2078,7 +2083,7 @@ export default function SpreadsheetView({
                     // so their letters and numbers never add a second
                     // readout on top of the coordinate the cell's own
                     // label already carries.
-                    const flags = headerFlags(headerRow, headerColumn, rowIndex, columnIndex);
+                    const flags = headerFlagsIn(headerContext, rowIndex, columnIndex);
                     const definition = dropdownAt(headerOverrides.dropdowns, rowIndex, columnIndex);
                     const hasDropdown = definition !== undefined;
                     // An unchosen dropdown cell shows and speaks its
@@ -2095,19 +2100,26 @@ export default function SpreadsheetView({
                       [
                         flags.columnHeader ? columnHeaderId : '',
                         flags.rowHeader ? rowHeaderId : '',
+                        ...headerDescriptionIdsIn(
+                          headerContext,
+                          rowIndex,
+                          columnIndex,
+                          headerCellIdPrefix,
+                          getCellText,
+                        ),
                         hasDropdown ? dropdownDescriptionId : '',
                       ]
                         .filter(Boolean)
                         .join(' ') || undefined;
-                    const identity = headerCellIdentity(
-                      headerRow,
-                      headerColumn,
-                      rowIndex,
-                      columnIndex,
-                      headerCellIdPrefix,
-                    );
-                    const headers = headersForCell(rowIndex, columnIndex, headerRow, headerColumn, headerCellIdPrefix);
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
+                    // The editing cell renders as a td until commit,
+                    // even when it is a header cell, so the editor
+                    // and its caret never remount mid-edit; on commit
+                    // it becomes a th again and focus returns to it.
+                    const identity = isEditing
+                      ? null
+                      : headerCellIdentityIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
+                    const headers = headersForCellIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
                     const contents = isEditing ? (
                       <input
                         ref={editorRef}
@@ -2126,10 +2138,19 @@ export default function SpreadsheetView({
                       else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
                     };
                     if (identity) {
+                      // Native th + scope: the table semantics
+                      // Chromium computes header association from,
+                      // so a screen reader announces the header text
+                      // on entering a cell it heads. Scope is
+                      // withheld in a multi-table sheet, where it
+                      // would over-associate across the separator
+                      // and the computed headers are described
+                      // instead. See buildHeaderContext.
                       return (
-                        <td
+                        <th
                           key={columnIndex}
                           role={identity.role}
+                          scope={identity.scope}
                           id={identity.id}
                           headers={headers}
                           tabIndex={isActive ? 0 : -1}
@@ -2147,7 +2168,7 @@ export default function SpreadsheetView({
                           onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
                         >
                           {contents}
-                        </td>
+                        </th>
                       );
                     }
                     return (
@@ -2234,7 +2255,11 @@ export default function SpreadsheetView({
             aria-keyshortcuts="Alt+Shift+C"
             onClick={() => setHeaderRow(cellMenu.row)}
           >
-            <span>Set row {cellMenu.row + 1} as header row</span>
+            <span>
+              {headerContext.headerRows.includes(cellMenu.row)
+                ? `Remove row ${cellMenu.row + 1} as header row`
+                : `Set row ${cellMenu.row + 1} as header row`}
+            </span>
           </button>
           <button
             type="button"
@@ -2242,14 +2267,18 @@ export default function SpreadsheetView({
             aria-keyshortcuts="Alt+Shift+R"
             onClick={() => setHeaderColumn(cellMenu.column)}
           >
-            <span>Set column {columnLabel(cellMenu.column)} as header column</span>
+            <span>
+              {headerContext.headerColumns.includes(cellMenu.column)
+                ? `Remove column ${columnLabel(cellMenu.column)} as header column`
+                : `Set column ${columnLabel(cellMenu.column)} as header column`}
+            </span>
           </button>
           <button
             type="button"
             role="menuitem"
-            aria-disabled={headerOverrides.row === undefined && headerOverrides.column === undefined}
+            aria-disabled={!hasExplicitHeaders(headerOverrides)}
             onClick={() => {
-              if (headerOverrides.row === undefined && headerOverrides.column === undefined) return;
+              if (!hasExplicitHeaders(headerOverrides)) return;
               resetHeaders();
             }}
           >

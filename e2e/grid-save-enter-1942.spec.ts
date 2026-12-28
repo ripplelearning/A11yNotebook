@@ -205,12 +205,16 @@ test('spreadsheet Ctrl+S mid-edit commits first, editor Enter goes to the next r
     const sidecar = JSON.parse(
       readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json'), 'utf8'),
     ) as Record<string, unknown>;
-    // The seeded legacy option array migrates to a definition
-    // object with the default label on its way through the copy.
+    // The copy carries the header sets (rows/columns) with the
+    // legacy row/column dual-written for older builds, and the
+    // seeded legacy option array migrates to a definition object
+    // with the default label on its way through the copy.
     expect(sidecar['Data/Budget copy.csv']).toEqual({
       'Budget copy': {
         row: 0,
+        rows: [0],
         column: 0,
+        columns: [0],
         dropdowns: { '1:2': { options: ['Open', 'Done'], defaultValue: 'Select' } },
       },
     });

@@ -27,7 +27,7 @@ describe('grid header shortcut note in Settings', () => {
     );
     expect(
       await screen.findByText(
-        /Alt\+Shift\+C makes the current row the header row and Alt\+Shift\+R makes the current column the header column/,
+        /Alt\+Shift\+C adds or removes the current row as a header row and Alt\+Shift\+R adds or removes the current column as a header column/,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/work the same on Windows and Mac/)).toBeInTheDocument();

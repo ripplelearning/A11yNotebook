@@ -215,7 +215,7 @@ describe('Grid header assignment', () => {
     const beta = screen.getByRole('gridcell', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    expect(await screen.findByText('Row 3 is now the header row.')).toBeInTheDocument();
+    expect(await screen.findByText('Row 3 is now a header row. Header rows are rows 1 and 3.')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
 
     const two = screen.getByRole('columnheader', { name: '2' });

@@ -11,12 +11,17 @@ import {
 
 describe('spreadsheet header persistence', () => {
   it('normalizes one sheet’s overrides, dropping unknown keys and bad indexes', () => {
-    expect(normalizeHeaderOverrides({ row: 1, column: 2 })).toEqual({ row: 1, column: 2 });
-    expect(normalizeHeaderOverrides({ row: 1 })).toEqual({ row: 1 });
-    expect(normalizeHeaderOverrides({ column: 0 })).toEqual({ column: 0 });
+    expect(normalizeHeaderOverrides({ row: 1, column: 2 })).toEqual({ rows: [1], row: 1, columns: [2], column: 2 });
+    expect(normalizeHeaderOverrides({ row: 1 })).toEqual({ rows: [1], row: 1 });
+    expect(normalizeHeaderOverrides({ column: 0 })).toEqual({ columns: [0], column: 0 });
     expect(normalizeHeaderOverrides({})).toEqual({});
-    expect(normalizeHeaderOverrides({ row: 1, column: 2, note: 'x' })).toEqual({ row: 1, column: 2 });
-    expect(normalizeHeaderOverrides({ row: -1, column: 2 })).toEqual({ column: 2 });
+    expect(normalizeHeaderOverrides({ row: 1, column: 2, note: 'x' })).toEqual({
+      rows: [1],
+      row: 1,
+      columns: [2],
+      column: 2,
+    });
+    expect(normalizeHeaderOverrides({ row: -1, column: 2 })).toEqual({ columns: [2], column: 2 });
     expect(normalizeHeaderOverrides({ row: 1.5, column: 'B' })).toEqual({});
     expect(normalizeHeaderOverrides(null)).toBeNull();
     expect(normalizeHeaderOverrides('row 2')).toBeNull();
@@ -27,16 +32,39 @@ describe('spreadsheet header persistence', () => {
     expect(isEmptyHeaderOverrides({})).toBe(true);
     expect(isEmptyHeaderOverrides({ row: 1 })).toBe(false);
     expect(isEmptyHeaderOverrides({ column: 0 })).toBe(false);
+    // Explicit none is information: it must survive storage.
+    expect(isEmptyHeaderOverrides({ rows: [] })).toBe(false);
+    expect(isEmptyHeaderOverrides({ columns: [] })).toBe(false);
+  });
+
+  it('migrates a legacy single header to its set and dual-writes the first entry', () => {
+    // Several tables: the set is the record, and the legacy field
+    // carries the first table's header for an older build.
+    expect(normalizeHeaderOverrides({ rows: [4, 0, 4], columns: [2] })).toEqual({
+      rows: [0, 4],
+      row: 0,
+      columns: [2],
+      column: 2,
+    });
+    // The set wins over a stale legacy field.
+    expect(normalizeHeaderOverrides({ rows: [3], row: 0 })).toEqual({ rows: [3], row: 3 });
+    // Explicit none stays explicit none, with no legacy field.
+    expect(normalizeHeaderOverrides({ rows: [], columns: [] })).toEqual({ rows: [], columns: [] });
+    // Bad entries drop out of a set; a non-array set is dropped.
+    expect(normalizeHeaderOverrides({ rows: [1, -1, 'x', 1.5] })).toEqual({ rows: [1], row: 1 });
+    expect(normalizeHeaderOverrides({ rows: 'x' })).toEqual({});
+    // An explicit-none sheet is kept in the per-sheet map.
+    expect(normalizeSpreadsheetHeadersBySheet({ Budget: { rows: [] } })).toEqual({ Budget: { rows: [] } });
   });
 
   it('normalizes one file’s per-sheet map, dropping empty and invalid sheets but keeping the rest', () => {
     expect(normalizeSpreadsheetHeadersBySheet({ Budget: { row: 1 }, Notes: { column: 2 } })).toEqual({
-      Budget: { row: 1 },
-      Notes: { column: 2 },
+      Budget: { rows: [1], row: 1 },
+      Notes: { columns: [2], column: 2 },
     });
     expect(
       normalizeSpreadsheetHeadersBySheet({ Budget: { row: 1 }, Empty: {}, Bad: { row: -1 }, AlsoBad: 'nope' }),
-    ).toEqual({ Budget: { row: 1 } });
+    ).toEqual({ Budget: { rows: [1], row: 1 } });
     expect(normalizeSpreadsheetHeadersBySheet({ '  ': { row: 1 } })).toEqual({});
     expect(normalizeSpreadsheetHeadersBySheet(null)).toBeNull();
     expect(normalizeSpreadsheetHeadersBySheet([])).toBeNull();
@@ -49,8 +77,8 @@ describe('spreadsheet header persistence', () => {
         'Data/Other.xlsx': { Only: { column: 0 } },
       }),
     ).toEqual({
-      'Data/Budget.xlsx': { Budget: { row: 1 } },
-      'Data/Other.xlsx': { Only: { column: 0 } },
+      'Data/Budget.xlsx': { Budget: { rows: [1], row: 1 } },
+      'Data/Other.xlsx': { Only: { columns: [0], column: 0 } },
     });
     expect(normalizeSpreadsheetHeaders({ 'Data/Budget.xlsx': { Budget: {} } })).toEqual({});
     expect(normalizeSpreadsheetHeaders(null)).toEqual({});

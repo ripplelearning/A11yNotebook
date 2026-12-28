@@ -217,9 +217,9 @@ describe('GridEditor', () => {
   });
 
   // Header assignment in a Cognitive Tools grid works exactly as in a
-  // spreadsheet: Alt+Shift+C makes the current row the header row,
-  // Alt+Shift+R makes the current column the header column, with the
-  // same announcements.
+  // spreadsheet: Alt+Shift+C adds or removes the current row as a
+  // header row, Alt+Shift+R the current column as a header column,
+  // with the same announcements.
   describe('header assignment', () => {
     afterEach(() => {
       vi.unstubAllGlobals();
@@ -237,17 +237,29 @@ describe('GridEditor', () => {
     }
     const announce = vi.fn();
 
-    it('Alt+Shift+C makes the current row the header row and announces it', async () => {
+    it('Alt+Shift+C adds the current row as a header row, keeping row 1, and announces it', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
-      // Row 2 cells are the column headers now; the columns row is not.
+      expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
+      // Row 2 cells are column headers now, and row 1 stays a header
+      // row: assigning adds instead of replacing. Focus survived the
+      // td/th remount.
       expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
+      expect(screen.getByRole('columnheader', { name: 'Beta' }).tagName).toBe('TH');
       expect(screen.getByRole('columnheader', { name: '2' })).toBeInTheDocument();
-      expect(screen.queryByRole('columnheader', { name: 'Column 1: Name' })).not.toBeInTheDocument();
+      expect(screen.getByRole('columnheader', { name: 'Column 1: Name' })).toBeInTheDocument();
+      // Pressing again removes row 2 and announces the removal.
+      fireEvent.keyDown(document.activeElement as HTMLElement, {
+        key: 'C',
+        code: 'KeyC',
+        altKey: true,
+        shiftKey: true,
+      });
+      expect(await screen.findByText('Row 2 is no longer a header row. Row 1 is the header row.')).toBeInTheDocument();
+      expect(screen.getByRole('gridcell', { name: 'Beta' })).toHaveFocus();
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     });
 
@@ -271,7 +283,7 @@ describe('GridEditor', () => {
       const beta = screen.getByRole('gridcell', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
+      expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
       fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), {
         key: '‰',
         code: 'KeyR',
@@ -311,12 +323,12 @@ describe('GridEditor', () => {
       const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
       fireEvent.click(alpha);
       fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-      expect(await screen.findByText('Row 3 is now the header row.')).toBeInTheDocument();
+      expect(await screen.findByText('Row 3 is now a header row. Header rows are rows 2 and 3.')).toBeInTheDocument();
       // The save waits for the stored assignment to load first, so it
       // lands a tick after the keypress.
       await waitFor(() =>
         expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.grid.md', {
-          Budget: { row: 2, column: 1 },
+          Budget: { rows: [1, 2], row: 1, columns: [1], column: 1 },
         }),
       );
     });
@@ -336,7 +348,7 @@ describe('GridEditor', () => {
       fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
       await waitFor(() =>
         expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.csv', {
-          Budget: { column: 0 },
+          Budget: { columns: [0], column: 0 },
         }),
       );
     });

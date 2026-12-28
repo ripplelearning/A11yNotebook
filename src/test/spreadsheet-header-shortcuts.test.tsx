@@ -65,10 +65,15 @@ function cellDescription(name: string): string | undefined {
     .join(', ');
 }
 
-/** Header confirmations land in the assertive region, delayed past the cell readout. */
-async function expectAssertive(message: string) {
+/**
+ * Header confirmations land in a polite role="status" region,
+ * cleared immediately and set ~450 ms after focus returns, so they
+ * queue behind the cell readout instead of racing it.
+ */
+async function expectConfirmation(message: string) {
   const region = await screen.findByText(message);
-  expect(region).toHaveAttribute('aria-live', 'assertive');
+  expect(region).toHaveAttribute('role', 'status');
+  expect(region).toHaveAttribute('aria-live', 'polite');
 }
 
 const altShiftC = { key: 'C', code: 'KeyC', altKey: true, shiftKey: true };
@@ -79,7 +84,7 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
     vi.unstubAllGlobals();
   });
 
-  it('Alt+Shift+C makes the current row the header row, announces, and saves it', async () => {
+  it('Alt+Shift+C adds the current row as a header row, keeping row 1, announces, and saves it', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubBridge({ saveSpreadsheetHeaders });
     renderSheet();
@@ -87,34 +92,35 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
     fireEvent.click(b2);
     expect(document.activeElement).toHaveAttribute('aria-label', '300, B2');
     fireEvent.keyDown(b2, altShiftC);
-    await expectAssertive('Row 2 is now the header row.');
+    await expectConfirmation('Row 2 is now a header row. Header rows are rows 1 and 2.');
     expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 1 },
+      Budget: { rows: [0, 1], row: 0 },
     });
-    // Row 2 is the header row now; column A is still the automatic header column.
-    expect(cellDescription('300, B2')).toBe('Column header');
+    // Row 2 is a header row now, and row 1 stays one: assigning adds
+    // instead of replacing, materializing the automatic header.
+    expect(cellDescription('300, B2')).toBe('Column header, Row header: Food');
     expect(cellDescription('Food, A2')).toBe('Column header, Row header');
-    expect(cellDescription('Rent, A1')).toBe('Row header');
+    expect(cellDescription('Rent, A1')).toBe('Column header, Row header');
     // The shortcut never starts an edit: no editor input appears, and
     // focus stays on the cell.
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(document.activeElement).toHaveAttribute('aria-label', '300, B2');
   });
 
-  it('Alt+Shift+R makes the current column the header column, announces, and saves it', async () => {
+  it('Alt+Shift+R adds the current column as a header column, keeping column A, announces, and saves it', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubBridge({ saveSpreadsheetHeaders });
     renderSheet();
     const c1 = await screen.findByLabelText('Note, C1');
     fireEvent.click(c1);
     fireEvent.keyDown(c1, altShiftR);
-    await expectAssertive('Column C is now the header column.');
+    await expectConfirmation('Column C is now a header column. Header columns are columns A and C.');
     expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
-      Budget: { column: 2 },
+      Budget: { columns: [0, 2], column: 0 },
     });
     expect(cellDescription('Note, C1')).toBe('Column header, Row header');
-    expect(cellDescription('empty, C2')).toBe('Row header');
-    expect(cellDescription('Food, A2')).toBeUndefined();
+    expect(cellDescription('empty, C2')).toBe('Row header, Column header: Note');
+    expect(cellDescription('Food, A2')).toBe('Row header, Column header: Rent');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
@@ -125,13 +131,49 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
     const b2 = await screen.findByLabelText('300, B2');
     fireEvent.click(b2);
     fireEvent.keyDown(b2, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
-    await expectAssertive('Row 2 is now the header row.');
-    fireEvent.keyDown(b2, { key: '‰', code: 'KeyR', altKey: true, shiftKey: true });
-    await expectAssertive('Column B is now the header column.');
+    await expectConfirmation('Row 2 is now a header row. Header rows are rows 1 and 2.');
+    // The first toggle remounted the cell as a th; focus is on the
+    // new element, which is where the second shortcut lands.
+    fireEvent.keyDown(document.activeElement as HTMLElement, {
+      key: '‰',
+      code: 'KeyR',
+      altKey: true,
+      shiftKey: true,
+    });
+    await expectConfirmation('Column B is now a header column. Header columns are columns A and B.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 1, column: 1 },
+      Budget: { rows: [0, 1], row: 0, columns: [0, 1], column: 0 },
     });
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('pressing Alt+Shift+C again on a header row removes it and announces the removal', async () => {
+    const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+    stubBridge({ saveSpreadsheetHeaders });
+    renderSheet();
+    const b2 = await screen.findByLabelText('300, B2');
+    fireEvent.click(b2);
+    fireEvent.keyDown(b2, altShiftC);
+    await expectConfirmation('Row 2 is now a header row. Header rows are rows 1 and 2.');
+    // Focus survived the td/th remount, on the new th element.
+    expect(document.activeElement).toHaveAttribute('aria-label', '300, B2');
+    expect(document.activeElement?.tagName).toBe('TH');
+    fireEvent.keyDown(document.activeElement as HTMLElement, altShiftC);
+    await expectConfirmation('Row 2 is no longer a header row. Row 1 is the header row.');
+    expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
+      Budget: { rows: [0], row: 0 },
+    });
+    expect(document.activeElement).toHaveAttribute('aria-label', '300, B2');
+    expect(document.activeElement?.tagName).toBe('TD');
+    // Removing row 1 as well leaves explicit none: no automatic header returns.
+    const a1 = screen.getByLabelText('Rent, A1');
+    fireEvent.click(a1);
+    fireEvent.keyDown(a1, altShiftC);
+    await expectConfirmation('Row 1 is no longer a header row. There are no header rows.');
+    expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
+      Budget: { rows: [] },
+    });
+    expect(cellDescription('1200, B1')).toBeUndefined();
   });
 
   it('plain Shift+C still types a capital, and Alt+C or Ctrl+Alt+Shift+C assign nothing', async () => {
