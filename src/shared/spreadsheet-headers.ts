@@ -7,7 +7,7 @@
 // and a renamed sheet simply falls back to the automatic headers.
 // A renamed or moved file keeps its entry through the same key
 // remapping the file-metadata sidecar gets on a move.
-import type { HeaderOverrides } from './spreadsheet-grid';
+import { canonicalHeaderOverrides, type HeaderOverrides } from './spreadsheet-grid';
 import { normalizeSpreadsheetDropdowns } from './spreadsheet-dropdowns';
 
 /** The sidecar file holding every spreadsheet's header re-assignments. */
@@ -17,6 +17,7 @@ const MAX_FILES = 1000;
 const MAX_SHEETS_PER_FILE = 100;
 const MAX_SHEET_NAME_LENGTH = 200;
 const MAX_INDEX = 1000000;
+const MAX_HEADERS_PER_AXIS = 10000;
 
 /** Header re-assignments for one file, keyed by sheet name. */
 export type SpreadsheetHeadersBySheet = Record<string, HeaderOverrides>;
@@ -30,9 +31,13 @@ export type SpreadsheetHeadersStore = Record<string, SpreadsheetHeadersBySheet>;
  * empty — resetting the headers must never drop a sheet's dropdowns.
  */
 export function isEmptyHeaderOverrides(overrides: HeaderOverrides): boolean {
+  // An explicit empty set (rows: [] = no header rows, do not
+  // auto-detect) is information and is never empty.
   return (
     overrides.row === undefined &&
     overrides.column === undefined &&
+    overrides.rows === undefined &&
+    overrides.columns === undefined &&
     (!overrides.dropdowns || Object.keys(overrides.dropdowns).length === 0)
   );
 }
@@ -40,6 +45,23 @@ export function isEmptyHeaderOverrides(overrides: HeaderOverrides): boolean {
 function cleanIndex(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > MAX_INDEX) return undefined;
   return value;
+}
+
+/**
+ * One header set from the sidecar: an array of indexes, cleaned,
+ * de-duplicated, and sorted. An array that cleans to nothing stays
+ * an explicit empty set (explicit none), exactly as written; a
+ * non-array is not a set at all and is dropped.
+ */
+function cleanIndexSet(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned = new Set<number>();
+  for (const entry of value) {
+    const index = cleanIndex(entry);
+    if (index !== undefined) cleaned.add(index);
+    if (cleaned.size >= MAX_HEADERS_PER_AXIS) break;
+  }
+  return [...cleaned].sort((a, b) => a - b);
 }
 
 /**
@@ -60,11 +82,18 @@ export function normalizeHeaderOverrides(value: unknown): HeaderOverrides | null
     const column = cleanIndex(record.column);
     if (column !== undefined) overrides.column = column;
   }
+  const rows = cleanIndexSet(record.rows);
+  if (rows !== undefined) overrides.rows = rows;
+  const columns = cleanIndexSet(record.columns);
+  if (columns !== undefined) overrides.columns = columns;
   if (record.dropdowns !== undefined) {
     const dropdowns = normalizeSpreadsheetDropdowns(record.dropdowns);
     if (dropdowns !== undefined) overrides.dropdowns = dropdowns;
   }
-  return overrides;
+  // Read migration + dual-write: a legacy single header becomes its
+  // set, and each set's first entry is written back as the legacy
+  // field so an older build still sees the first table's headers.
+  return canonicalHeaderOverrides(overrides);
 }
 
 function cleanSheetName(value: string): string | null {

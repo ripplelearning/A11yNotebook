@@ -39,7 +39,7 @@ import { useShortcutCapture } from './useShortcutCapture';
  * finds them stated.
  */
 const GRID_HEADER_SHORTCUT_NOTE =
-  'In a spreadsheet or Cognitive Tools grid, Alt+Shift+C makes the current row the header row and Alt+Shift+R makes the current column the header column. These two shortcuts are fixed, work the same on Windows and Mac, and only work while the grid has focus and no cell edit is open. The spreadsheet cell context menu sets the same headers.';
+  'In a spreadsheet or Cognitive Tools grid, Alt+Shift+C adds or removes the current row as a header row and Alt+Shift+R adds or removes the current column as a header column, so several tables separated by a blank row or column can each have their own headers. These two shortcuts are fixed, work the same on Windows and Mac, and only work while the grid has focus and no cell edit is open. The cell context menu sets the same headers.';
 
 interface Props {
   settings: NotebookSettings;

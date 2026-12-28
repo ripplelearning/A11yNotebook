@@ -1,35 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * An assertive live-region announcer for confirmations that must be
- * heard over the focused cell's own re-announcement.
+ * A polite confirmation announcer for grid actions that also move
+ * focus: header assignment and removal, inserting a row or column,
+ * creating, removing, or choosing a dropdown.
  *
- * The shared status announcer is polite and lands about 50 ms after
- * the action. When the action also returns focus to a grid cell (a
- * header assignment from the context menu, an inserted row, a chosen
- * dropdown value), the screen reader starts announcing the cell, and
- * the polite confirmation queued behind it is spoken over or dropped:
- * the December 22, 2026 retest heard no confirmation at all for
- * Alt+Shift+C / Alt+Shift+R in the spreadsheet.
+ * History, from Tristen's retests: a polite message at ~50 ms was
+ * spoken over by the focused cell's re-announcement (1.9.40), and an
+ * assertive region set after a fixed 300 ms was cancelled by the
+ * focus utterance whose screen-reader processing landed after it —
+ * 2 of 8 confirmations heard (1.9.41). Every polite `role="status"`
+ * announcement in the same retest was heard, including tags, which
+ * clear immediately and set after 400 ms with focus returned first:
+ * a polite message queues behind the focus utterance instead of
+ * racing it.
  *
- * This announcer writes to a dedicated assertive region instead,
- * after a short delay that lets the cell announcement start, so the
- * assertive message interrupts it and is heard. The region is cleared
- * first so repeating the same confirmation announces again.
+ * So this announcer is the tag recipe: the caller returns focus
+ * BEFORE queueing, the region clears immediately (in its own render,
+ * so repeating the same confirmation announces again), and the text
+ * is set after ~450 ms. Confirmations are heard after the cell
+ * readout instead of interrupting it — later, but heard. Speech is
+ * verified by Tristen's screen-reader retest, not by DOM tests.
  *
  * Usage: render the returned message in a visually hidden element
- * with aria-live="assertive" and aria-atomic="true", and call the
- * returned function with the confirmation. Shared so the Cognitive
- * Tools grid can give its header assignments the same audible
- * confirmation as the spreadsheet.
+ * with role="status", aria-live="polite", and aria-atomic="true",
+ * return focus to the cell, then call the returned function.
  */
-export const ASSERTIVE_ANNOUNCE_DELAY_MS = 300;
+export const CONFIRMATION_ANNOUNCE_DELAY_MS = 450;
 
-export function useAssertiveAnnouncer(): {
-  assertiveMessage: string;
-  announceAssertive: (message: string) => void;
+export function useConfirmationAnnouncer(): {
+  confirmationMessage: string;
+  announceConfirmation: (message: string) => void;
 } {
-  const [assertiveMessage, setAssertiveMessage] = useState('');
+  const [confirmationMessage, setConfirmationMessage] = useState('');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -39,18 +42,34 @@ export function useAssertiveAnnouncer(): {
     [],
   );
 
-  const announceAssertive = useCallback((message: string) => {
+  const announceConfirmation = useCallback((message: string) => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
-    // Clear first: an assertive region only speaks on a text change,
-    // so the same confirmation twice in a row needs the empty state
-    // in between. The delay then puts the message after the focused
-    // cell's re-announcement has started, and assertive interrupts it.
-    setAssertiveMessage('');
+    // Clear first, in its own render: a live region only speaks on a
+    // text change, so the same confirmation twice in a row needs the
+    // empty state in between. The delay then queues the polite
+    // message behind the focused cell's re-announcement.
+    setConfirmationMessage('');
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      setAssertiveMessage(message);
-    }, ASSERTIVE_ANNOUNCE_DELAY_MS);
+      setConfirmationMessage(message);
+    }, CONFIRMATION_ANNOUNCE_DELAY_MS);
   }, []);
 
-  return { assertiveMessage, announceAssertive };
+  return { confirmationMessage, announceConfirmation };
+}
+
+/**
+ * Compatibility names for call sites written against the 1.9.41
+ * assertive region. The mechanism is the polite confirmation above;
+ * new code uses useConfirmationAnnouncer and renders a polite
+ * role="status" region.
+ */
+export const ASSERTIVE_ANNOUNCE_DELAY_MS = CONFIRMATION_ANNOUNCE_DELAY_MS;
+
+export function useAssertiveAnnouncer(): {
+  assertiveMessage: string;
+  announceAssertive: (message: string) => void;
+} {
+  const { confirmationMessage, announceConfirmation } = useConfirmationAnnouncer();
+  return { assertiveMessage: confirmationMessage, announceAssertive: announceConfirmation };
 }

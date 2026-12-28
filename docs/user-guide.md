@@ -1324,13 +1324,17 @@ a line break inside a cell, and Escape cancels. Tab moves to the next
 cell, Delete or Backspace clears the selected cells, Ctrl+C copies,
 Ctrl+X cuts, Ctrl+V pastes, and Ctrl+Z undoes. Space pressed in a
 header cell sorts by that header column or row; Space elsewhere types,
-and the Sort button still sorts its column. Alt+Shift+C makes the
-current row the header row and Alt+Shift+R makes the current column
-the header column, the same as in a spreadsheet, and the cell menu
-(Shift+F10 or right-click) sets the same headers and inserts a row
-above or a column to the left of the focused cell; the header choice
-is saved with the grid file, so it is still in force when you reopen
-it. Flashcard decks use
+and the Sort button still sorts its column. Sorting is unavailable
+while the grid has more than one header row or column, because it
+could move another table. Alt+Shift+C adds or removes the current
+row as a header row and Alt+Shift+R adds or removes the current
+column as a header column, the same as in a spreadsheet, so several
+tables separated by a blank row or column can each have their own
+headers. The cell menu (Shift+F10 or right-click) sets the same
+headers and inserts a row above or a column to the left of the
+focused cell, with focus following the cell you were on; the header
+choices are saved with the grid file, so they are still in force
+when you reopen it. Flashcard decks use
 `question :: answer` or `Q:`/`A:` blocks. Show the answer, then rate it
 Again, Hard, Good, or Easy. Review schedules in the SM-2 style are saved
 in `.a11ynotebook/flashcards.json`, and changing a question or answer
@@ -1539,16 +1543,21 @@ cell announces its value first and then its coordinate, for example
 "Rent, A1". The first row and column with text are the sheet's
 headers: when you move into a cell, the screen reader also announces
 the column header and the row header for that cell, for example the
-column header "Amount" and the row header "Rent". To use a different
-row or column as the headers, press **Alt+Shift+C** to make the
-current row the header row or **Alt+Shift+R** to make the current
-column the header column — the same keys on Windows and Mac, working
-while the grid has focus and no cell edit is open. The context menu on
-a cell (Shift+F10, Applications key, or right-click) does the same:
-choose **Set row N as header row** or **Set column X as header
-column**. **Reset automatic headers** goes back to the first row and
-column with text.
-A header choice is saved with the spreadsheet, per sheet, so it is
+column header "Amount" and the row header "Rent". A sheet can hold
+several tables separated by a blank row or column, each with its own
+headers: press **Alt+Shift+C** to add the current row as a header row
+or **Alt+Shift+R** to add the current column as a header column,
+keeping the headers already in force; press the same keys again on a
+header row or column to remove it. The announcement names the header
+rows or columns now in force. The keys are the same on Windows and
+Mac, working while the grid has focus and no cell edit is open. The
+context menu on a cell (Shift+F10, Applications key, or right-click)
+does the same: choose **Set row N as header row**, **Remove row N as
+header row**, or the column equivalents, and **Insert row above** or
+**Insert column to the left** there keeps focus on the cell you were
+on. **Reset automatic headers** clears every table's headers back to
+the first row and column with text.
+Header choices are saved with the spreadsheet, per sheet, so they are
 still in force when you close and reopen the file. Column letters
 continue past Z — AA, AB, and so on — so a column grown past the
 first 50 columns still has its own coordinate, for example AY1, and

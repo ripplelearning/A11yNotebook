@@ -31,11 +31,14 @@ import {
  * other spreadsheet specs.
  *
  * What this cannot settle, and stays Tristen's: whether NVDA actually
- * speaks the assertive confirmation instead of the cell readout, and
- * whether it announces the header text on entering a cell. These tests
- * assert the mechanisms those depend on — the assertive live region's
- * exact text, focus staying on the cell, columnheader/rowheader
- * roles, the headers attribute, and the accessible description.
+ * speaks the polite confirmation after the cell readout, and whether
+ * it announces the header text on entering a cell. These tests assert
+ * the mechanisms those depend on — the polite live region's exact
+ * text, focus staying on the cell, native th/scope header cells, the
+ * headers attribute, and the accessible description. (Updated for
+ * 1.9.42: confirmations are polite and delayed, headers are native
+ * th elements, assigning adds a header, pressing again removes it,
+ * and insert focus follows the original content.)
  *
  * Seeded sheet "Budget":
  *   Item | Status | Note
@@ -110,15 +113,15 @@ async function cellHeaders(page: Page, name: string): Promise<string[]> {
 }
 
 /**
- * The assertive confirmation region. Header assignment, insert, and
- * dropdown confirmations land here (delayed 300 ms past the focused
- * cell's re-announcement, so the assertive message is heard over it);
- * asserting the exact text here is the automatable half of "the
- * confirmation is not spoken over".
+ * The polite confirmation region. Header assignment and removal,
+ * insert, and dropdown confirmations land here (cleared immediately,
+ * set ~450 ms after focus returns, so the message queues behind the
+ * focused cell's re-announcement); asserting the exact text here is
+ * the automatable half of "the confirmation is heard".
  */
-async function expectAssertive(page: Page, message: string): Promise<void> {
-  const region = page.locator('[aria-live="assertive"]');
-  await expect(region).toHaveAttribute('aria-atomic', 'true');
+async function expectConfirmation(page: Page, message: string): Promise<void> {
+  const region = page.locator('span[aria-live="polite"][aria-atomic="true"]');
+  await expect(region).toHaveAttribute('role', 'status');
   await expect(region).toHaveText(message, { timeout: 30000 });
 }
 
@@ -186,39 +189,49 @@ async function createDropdown(page: Page, cellRef: string, options: string[]): P
   await expect(dialog.getByRole('button', { name: 'Create dropdown' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog).toHaveCount(0);
-  await expectAssertive(
+  await expectConfirmation(
     page,
     `Dropdown created for cell ${cellRef} with ${options.length} options. Press Alt+Down Arrow to choose a value.`,
   );
 }
 
-test('H1/H2/H3: Alt+Shift+C on row 1 and Alt+Shift+R on column A confirm assertively; headers head the data cells', async () => {
+test('H1/H2/H3: Alt+Shift+C/R toggle row 1 and column A with polite confirmations; native headers head the data cells', async () => {
   const { app, page, paths, pageErrors } = await launchSheetApp();
   try {
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
     const a1 = cell(page, 'Item, A1');
     await expect(a1).toBeFocused({ timeout: 30000 });
 
-    // H1: row 1 becomes the header row; focus stays on A1 so the cell
-    // is not re-announced over the confirmation.
+    // H1: row 1 is already the automatic header row, so Alt+Shift+C
+    // removes it and announces the removal; pressing again adds it
+    // back. Focus stays on A1 throughout, surviving the td/th
+    // remount each toggle causes.
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expectAssertive(page, 'Row 1 is now the header row.');
+    await expectConfirmation(page, 'Row 1 is no longer a header row. There are no header rows.');
+    await expect(a1).toBeFocused();
+    await pressShortcut(page, 'Alt+Shift+KeyC');
+    await expectConfirmation(page, 'Row 1 is now the header row.');
     await expect(a1).toBeFocused();
     await expect(page.getByRole('textbox')).toHaveCount(0);
 
-    // H2: column A becomes the header column.
+    // H2: the same toggle for the automatic header column.
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expectAssertive(page, 'Column A is now the header column.');
+    await expectConfirmation(page, 'Column A is no longer a header column. There are no header columns.');
+    await pressShortcut(page, 'Alt+Shift+KeyR');
+    await expectConfirmation(page, 'Column A is now the header column.');
     await expect(a1).toBeFocused();
     expect(await cellDescription(page, 'Item, A1')).toBe('Column header, Row header');
 
     // H3 structure: the only columnheaders/rowheaders are the sheet's
-    // own (visual letters/numbers are aria-hidden presentation, no th
-    // elements), and each data cell points at its headers, so arrowing
-    // across meets the column header and arrowing down the row header.
+    // own native th elements with scope (visual letters/numbers are
+    // aria-hidden presentation), and each data cell points at its
+    // headers, so arrowing across meets the column header and
+    // arrowing down the row header.
     const grid = page.getByRole('grid', { name: 'Budget — 3 rows' });
     await expect(grid.locator('thead')).toHaveAttribute('aria-hidden', 'true');
-    await expect(grid.locator('th')).toHaveCount(0);
+    await expect(grid.locator('th')).toHaveCount(5);
+    await expect(grid.locator('th[scope="col"]')).toHaveCount(3);
+    await expect(grid.locator('th[scope="row"]')).toHaveCount(2);
     await expect(grid.getByRole('columnheader')).toHaveCount(3);
     await expect(grid.getByRole('rowheader')).toHaveCount(2);
     await expect(grid).toHaveAttribute('aria-rowcount', '3');
@@ -256,18 +269,18 @@ test('H4: on an empty sheet Alt+Shift+C and Alt+Shift+R say the header cannot be
     await expect(a1).toBeFocused({ timeout: 30000 });
 
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expectAssertive(
+    await expectConfirmation(
       page,
-      'Row 1 cannot be the header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.',
+      'Row 1 cannot be a header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.',
     );
     await expect(a1).toBeFocused();
     // No false success: no header description appeared on the cell.
     expect(await cellDescription(page, 'empty, A1')).toBe('');
 
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expectAssertive(
+    await expectConfirmation(
       page,
-      'Column A cannot be the header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.',
+      'Column A cannot be a header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.',
     );
     await expect(a1).toBeFocused();
     expect(await cellDescription(page, 'empty, A1')).toBe('');
@@ -284,20 +297,21 @@ test('I1/I3: Insert row above shifts content, header row, and dropdown down; Ctr
     await goToB2(page, 'Open, B2');
     await createDropdown(page, 'B2', ['Open', 'Done']);
     await expect(cell(page, 'Open, B2, has dropdown')).toBeFocused();
-    // Make row 2 the header row so the insert has a header to shift.
+    // Add row 2 as a header row so the insert has a header to shift.
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expectAssertive(page, 'Row 2 is now the header row.');
+    await expectConfirmation(page, 'Row 2 is now a header row. Header rows are rows 1 and 2.');
 
     await chooseMenuItem(page, 'Insert row above');
-    await expectAssertive(page, 'Inserted a new row above row 2. Focus is on the new empty row 2.');
-    // Focus is on the same cell reference, now the new empty row.
-    await expect(cell(page, 'empty, B2')).toBeFocused();
+    await expectConfirmation(page, 'Inserted row above');
+    // Focus followed the original content to B3, never landing on
+    // the new empty row.
+    await expect(cell(page, 'Open, B3, has dropdown')).toBeFocused();
     await expect(page.locator('table caption')).toContainText('Budget — 4 rows');
     // Content, dropdown, and header row moved down together.
     await expect(cell(page, 'Open, B3, has dropdown')).toBeVisible();
     expect(await cellDescription(page, 'Open, B3, has dropdown')).toContain('Column header');
     expect(await cellDescription(page, 'Rent, A3')).toContain('Column header');
-    expect(await cellDescription(page, 'Item, A1')).not.toContain('Column header');
+    expect(await cellDescription(page, 'Item, A1')).toContain('Column header');
     await expect(cell(page, 'Done, B4')).toBeVisible();
 
     // I3: undo restores cells, header, and dropdown together.
@@ -307,11 +321,10 @@ test('I1/I3: Insert row above shifts content, header row, and dropdown down; Ctr
     expect(await cellDescription(page, 'Open, B2, has dropdown')).toContain('Column header');
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows');
 
-    // Redo reapplies the insert.
+    // Redo reapplies the insert and lands back on the shifted cell.
     await pressShortcut(page, 'Control+Shift+Z');
     await expect(statusLine(page)).toContainText('Redid the spreadsheet change.', { timeout: 30000 });
-    await expect(cell(page, 'empty, B2')).toBeFocused();
-    await expect(cell(page, 'Open, B3, has dropdown')).toBeVisible();
+    await expect(cell(page, 'Open, B3, has dropdown')).toBeFocused();
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -325,13 +338,14 @@ test('I2/I3: Insert column to the left shifts content, header column, and dropdo
     await goToB2(page, 'Open, B2');
     await createDropdown(page, 'B2', ['Open', 'Done']);
     await expect(cell(page, 'Open, B2, has dropdown')).toBeFocused();
-    // Make column B the header column so the insert has one to shift.
+    // Add column B as a header column so the insert has one to shift.
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expectAssertive(page, 'Column B is now the header column.');
+    await expectConfirmation(page, 'Column B is now a header column. Header columns are columns A and B.');
 
     await chooseMenuItem(page, 'Insert column to the left');
-    await expectAssertive(page, 'Inserted a new column to the left of column C. Focus is on the new empty column B.');
-    await expect(cell(page, 'empty, B2')).toBeFocused();
+    await expectConfirmation(page, 'Inserted column to the left');
+    // Focus followed the original content to column C.
+    await expect(cell(page, 'Open, C2, has dropdown')).toBeFocused();
     await expect(cell(page, 'Open, C2, has dropdown')).toBeVisible();
     expect(await cellDescription(page, 'Open, C2, has dropdown')).toContain('Row header');
     expect(await cellDescription(page, 'Status, C1')).toContain('Row header');
@@ -344,8 +358,7 @@ test('I2/I3: Insert column to the left shifts content, header column, and dropdo
 
     await pressShortcut(page, 'Control+Shift+Z');
     await expect(statusLine(page)).toContainText('Redid the spreadsheet change.', { timeout: 30000 });
-    await expect(cell(page, 'empty, B2')).toBeFocused();
-    await expect(cell(page, 'Open, C2, has dropdown')).toBeVisible();
+    await expect(cell(page, 'Open, C2, has dropdown')).toBeFocused();
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -376,7 +389,7 @@ test('D1-D4: create a dropdown keyboard-only, hear it described, choose with Alt
 
     // D3: Alt+Down opens the list on the current value, arrows move
     // the active option, Enter chooses, focus returns, choice is
-    // announced assertively.
+    // announced in the polite confirmation region.
     await page.keyboard.press('Alt+ArrowDown');
     const list = page.getByRole('listbox', { name: /Choose a value for cell B2/ });
     await expect(list).toBeVisible();
@@ -387,7 +400,7 @@ test('D1-D4: create a dropdown keyboard-only, hear it described, choose with Alt
     await expect(list.getByRole('option', { name: 'Done' })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
     await expect(list).toHaveCount(0);
-    await expectAssertive(page, 'Done selected for cell B2.');
+    await expectConfirmation(page, 'Done selected for cell B2.');
     await expect(cell(page, 'Done, B2, has dropdown')).toBeFocused();
 
     // D4: typing filters by prefix, Backspace widens, Escape cancels
@@ -462,7 +475,10 @@ test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and
     await expect(dialog.getByRole('button', { name: 'Save dropdown' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
-    await expectAssertive(page, 'Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
+    await expectConfirmation(
+      page,
+      'Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.',
+    );
     await expect(cell(page, 'empty, B2, has dropdown')).toBeFocused();
     await page.keyboard.press('Alt+ArrowDown');
     await expect(list.getByRole('option')).toHaveText(['Open', 'Closed']);
@@ -470,11 +486,11 @@ test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and
 
     // D8 remove: announcement, and the cell no longer claims one.
     await chooseMenuItem(page, 'Remove dropdown');
-    await expectAssertive(page, 'Dropdown removed from cell B2.');
+    await expectConfirmation(page, 'Dropdown removed from cell B2.');
     await expect(cell(page, 'empty, B2')).toBeFocused();
     expect(await cellDescription(page, 'empty, B2')).toBe('');
     await page.keyboard.press('Alt+ArrowDown');
-    await expectAssertive(page, 'Cell B2 has no dropdown. Use the cell context menu to create one.');
+    await expectConfirmation(page, 'Cell B2 has no dropdown. Use the cell context menu to create one.');
     await expect(page.getByRole('listbox')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
@@ -513,7 +529,7 @@ test('D6: copying a dropdown cell and pasting into a selected range duplicates a
     await expect(list.getByRole('option')).toHaveText(['Open', 'Done']);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expectAssertive(page, 'Done selected for cell C3.');
+    await expectConfirmation(page, 'Done selected for cell C3.');
     await expect(cell(page, 'Done, C3, has dropdown')).toBeFocused();
     // The original is untouched.
     await expect(cell(page, 'Open, B2, has dropdown')).toBeVisible();
@@ -540,7 +556,7 @@ test('D9: a dropdown and its chosen value survive save, close, and reopen', asyn
     await page.keyboard.press('Alt+ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expectAssertive(page, 'Done selected for cell B2.');
+    await expectConfirmation(page, 'Done selected for cell B2.');
 
     // Save the workbook; the dropdown itself persists in the library
     // sidecar, written fire-and-forget, so poll for it.

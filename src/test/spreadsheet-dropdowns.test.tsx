@@ -11,10 +11,11 @@ import {
 } from '../shared/spreadsheet-dropdowns';
 import { isEmptyHeaderOverrides, normalizeHeaderOverrides } from '../shared/spreadsheet-headers';
 
-// 1.9.41 spreadsheet batch: header structure NVDA recognizes,
-// assertive assignment confirmations, Insert row above / Insert
-// column to the left, and cell dropdowns (create/edit/remove,
-// Alt+Down Arrow to choose, copy/paste duplicates).
+// Spreadsheet batch: native header structure, polite delayed
+// confirmations, Insert row above / Insert column to the left with
+// focus following the original content, and cell dropdowns
+// (create/edit/remove, Alt+Down Arrow to choose, copy/paste
+// duplicates).
 
 const workbook: SpreadsheetWorkbook = {
   sourceFormat: 'xlsx',
@@ -60,9 +61,10 @@ function renderSheet() {
   return { announce, ...result };
 }
 
-async function expectAssertive(message: string) {
+async function expectConfirmation(message: string) {
   const region = await screen.findByText(message);
-  expect(region).toHaveAttribute('aria-live', 'assertive');
+  expect(region).toHaveAttribute('role', 'status');
+  expect(region).toHaveAttribute('aria-live', 'polite');
 }
 
 function openMenu(cell: HTMLElement) {
@@ -94,7 +96,12 @@ describe('spreadsheet header structure', () => {
         .getAllByRole('rowheader')
         .map((cell) => cell.getAttribute('aria-label')),
     ).toEqual(['Rent, A2', 'Food, A3']);
-    expect(grid.querySelectorAll('th')).toHaveLength(0);
+    // Header cells are native th elements with scope: the semantics
+    // Chromium computes header association from.
+    expect(grid.querySelectorAll('th')).toHaveLength(5);
+    expect(screen.getByLabelText('Status, B1').tagName).toBe('TH');
+    expect(screen.getByLabelText('Status, B1')).toHaveAttribute('scope', 'col');
+    expect(screen.getByLabelText('Rent, A2')).toHaveAttribute('scope', 'row');
     // Every cell, header cells included, carries its spreadsheet
     // coordinate as aria-colindex; rows carry aria-rowindex.
     expect(screen.getByLabelText('Status, B1')).toHaveAttribute('aria-colindex', '2');
@@ -117,13 +124,13 @@ describe('spreadsheet header structure', () => {
     const a1 = await screen.findByLabelText('empty, A1');
     fireEvent.click(a1);
     fireEvent.keyDown(a1, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    await expectAssertive(
-      'Row 1 cannot be the header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.',
+    await expectConfirmation(
+      'Row 1 cannot be a header row yet, because the sheet has no data in that row. Type something in the sheet first, then assign the header row.',
     );
     expect(saveSpreadsheetHeaders).not.toHaveBeenCalled();
     fireEvent.keyDown(a1, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    await expectAssertive(
-      'Column A cannot be the header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.',
+    await expectConfirmation(
+      'Column A cannot be a header column yet, because the sheet has no data in that column. Type something in the sheet first, then assign the header column.',
     );
     expect(saveSpreadsheetHeaders).not.toHaveBeenCalled();
   });
@@ -144,21 +151,28 @@ describe('insert row above and column to the left', () => {
     const b2 = await screen.findByLabelText('Open, B2, has dropdown');
     const menu = openMenu(b2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Insert row above' }));
-    await expectAssertive('Inserted a new row above row 2. Focus is on the new empty row 2.');
-    // Content moved down; focus is on the new empty row's B cell.
+    await expectConfirmation('Inserted row above');
+    // Content moved down and focus followed it: still on the Open
+    // cell, now B3, never on the new empty row.
     expect(screen.getByLabelText('Open, B3, has dropdown')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('aria-label', 'empty, B2');
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B3, has dropdown');
     // The header row and the dropdown shifted with their cells.
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 2, dropdowns: { '2:1': ['Open', 'Done'] } },
+      Budget: { rows: [2], row: 2, dropdowns: { '2:1': ['Open', 'Done'] } },
     });
-    expect(screen.getByLabelText('Rent, A3').getAttribute('role')).toBe('columnheader');
-    // Undo restores the cells and the assignments together.
+    expect(screen.getByLabelText('Rent, A3').tagName).toBe('TH');
+    expect(screen.getByLabelText('Rent, A3')).toHaveAttribute('scope', 'col');
+    // Undo restores the cells, the assignments, and the selection.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B2, has dropdown');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 1, dropdowns: { '1:1': ['Open', 'Done'] } },
+      Budget: { rows: [1], row: 1, dropdowns: { '1:1': ['Open', 'Done'] } },
     });
+    // Redo lands back on the shifted cell.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Z', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.getByLabelText('Open, B3, has dropdown')).toBeInTheDocument());
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B3, has dropdown');
   });
 
   it('inserts a column to the left and shifts the header column and dropdowns', async () => {
@@ -173,12 +187,17 @@ describe('insert row above and column to the left', () => {
     const b2 = await screen.findByLabelText('Open, B2, has dropdown');
     const menu = openMenu(b2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Insert column to the left' }));
-    await expectAssertive('Inserted a new column to the left of column C. Focus is on the new empty column B.');
+    await expectConfirmation('Inserted column to the left');
     expect(screen.getByLabelText('Open, C2, has dropdown')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('aria-label', 'empty, B2');
+    // Focus followed the original content to column C.
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, C2, has dropdown');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { column: 2, dropdowns: { '1:2': ['Open', 'Done'] } },
+      Budget: { columns: [2], column: 2, dropdowns: { '1:2': ['Open', 'Done'] } },
     });
+    // Undo lands back on the original cell.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B2, has dropdown');
   });
 });
 
@@ -210,7 +229,7 @@ describe('cell dropdowns', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add option' }));
     fireEvent.change(within(dialog).getByLabelText(/Option 3/), { target: { value: 'Deferred' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create dropdown' }));
-    await expectAssertive('Dropdown created for cell B2 with 3 options. Press Alt+Down Arrow to choose a value.');
+    await expectConfirmation('Dropdown created for cell B2 with 3 options. Press Alt+Down Arrow to choose a value.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { dropdowns: { '1:1': ['Open', 'Done', 'Deferred'] } },
     });
@@ -246,7 +265,7 @@ describe('cell dropdowns', () => {
     // Arrow keys move, Enter selects, focus returns, choice announced.
     fireEvent.keyDown(list, { key: 'ArrowDown' });
     fireEvent.keyDown(list, { key: 'Enter' });
-    await expectAssertive('Done selected for cell B2.');
+    await expectConfirmation('Done selected for cell B2.');
     expect(screen.getByLabelText('Done, B2, has dropdown')).toBeInTheDocument();
     expect(document.activeElement).toHaveAttribute('aria-label', 'Done, B2, has dropdown');
   });
@@ -300,13 +319,13 @@ describe('cell dropdowns', () => {
     expect(within(dialog).getByLabelText(/Option 1/)).toHaveValue('Open');
     fireEvent.change(within(dialog).getByLabelText(/Option 2/), { target: { value: 'Closed' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save dropdown' }));
-    await expectAssertive('Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
+    await expectConfirmation('Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { dropdowns: { '1:1': ['Open', 'Closed'] } },
     });
     const menu2 = openMenu(screen.getByLabelText('empty, B2, has dropdown'));
     fireEvent.click(within(menu2).getByRole('menuitem', { name: 'Remove dropdown' }));
-    await expectAssertive('Dropdown removed from cell B2.');
+    await expectConfirmation('Dropdown removed from cell B2.');
     expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
   });

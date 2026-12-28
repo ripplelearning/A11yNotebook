@@ -3,11 +3,12 @@
  * grid and the Cognitive Tools grid editor so both assign headers the
  * same way:
  *
- * - Alt+Shift+C makes the current row the header row (the column
- *   headers), matching the C of the screen-reader column-header
- *   command it replaces.
- * - Alt+Shift+R makes the current column the header column (the row
- *   headers), matching the R of the row-header command.
+ * - Alt+Shift+C adds or removes the current row as a header row
+ *   (the column headers), matching the C of the screen-reader
+ *   column-header command it replaces.
+ * - Alt+Shift+R adds or removes the current column as a header
+ *   column (the row headers), matching the R of the row-header
+ *   command.
  *
  * The keys are the same on Windows and Mac. Matching is by physical key
  * (`event.code`), not by the typed character: on Mac, Option+Shift+C

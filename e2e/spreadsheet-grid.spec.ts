@@ -255,22 +255,29 @@ test('Alt+Shift+C and Alt+Shift+R assign the header row and column', async () =>
   const { app, page, paths, pageErrors } = await launchGridApp();
   try {
     // Regression for the 1.9.37 retest: Shift+Insert+C/R did nothing.
-    // Alt+Shift+C makes the current row the header row and
-    // Alt+Shift+R makes the current column the header column, with
-    // the same announcements as the cell context menu.
+    // Alt+Shift+C adds the current row as a header row and
+    // Alt+Shift+R adds the current column as a header column,
+    // keeping the automatic headers, with the same announcements as
+    // the cell context menu.
     const b2 = cell(page, '300, B2');
     await b2.click();
     await expect(b2).toBeFocused();
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
-    expect(await cellDescription(page, '300, B2')).toBe('Column header');
-    expect(await cellDescription(page, '1200, B1')).toBe('');
+    await expect(page.locator('span[aria-live="polite"][aria-atomic="true"]')).toContainText(
+      'Row 2 is now a header row. Header rows are rows 1 and 2.',
+      { timeout: 30000 },
+    );
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header: Food');
+    expect(await cellDescription(page, '1200, B1')).toBe('Column header, Row header: Rent');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     await expect(cell(page, '300, B2')).toBeFocused();
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(page.locator('[aria-live="assertive"]')).toContainText('Column B is now the header column.', { timeout: 30000 });
+    await expect(page.locator('span[aria-live="polite"][aria-atomic="true"]')).toContainText(
+      'Column B is now a header column. Header columns are columns A and B.',
+      { timeout: 30000 },
+    );
     expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header');
-    expect(await cellDescription(page, 'Food, A2')).toBe('Column header');
+    expect(await cellDescription(page, 'Food, A2')).toBe('Column header, Row header');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     // While a cell edit is open the shortcuts do nothing: the editor
     // keeps its text and the headers stay where they were.
@@ -391,10 +398,13 @@ test('letter and number headers are not announced, and the header row and column
     await expect(page.getByRole('menu')).toHaveCount(1);
     await expect(menu.getByRole('menuitem', { name: 'Set row 2 as header row' })).toBeVisible();
     await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
-    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
-    expect(await cellDescription(page, '300, B2')).toBe('Column header');
-    expect(await cellDescription(page, '1200, B1')).toBe('');
-    expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
+    await expect(page.locator('span[aria-live="polite"][aria-atomic="true"]')).toContainText(
+      'Row 2 is now a header row. Header rows are rows 1 and 2.',
+      { timeout: 30000 },
+    );
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header: Food');
+    expect(await cellDescription(page, '1200, B1')).toBe('Column header, Row header: Rent');
+    expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
     await expect(menu).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
@@ -418,8 +428,11 @@ test('a header re-assignment survives closing and reopening the file', async () 
     await page.keyboard.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'Spreadsheet cell actions' });
     await menu.getByRole('menuitem', { name: 'Set row 2 as header row' }).click();
-    await expect(page.locator('[aria-live="assertive"]')).toContainText('Row 2 is now the header row.', { timeout: 30000 });
-    expect(await cellDescription(page, '300, B2')).toBe('Column header');
+    await expect(page.locator('span[aria-live="polite"][aria-atomic="true"]')).toContainText(
+      'Row 2 is now a header row. Header rows are rows 1 and 2.',
+      { timeout: 30000 },
+    );
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header: Food');
     // The assignment is stored in the library sidecar, not just in
     // memory: the write is fire-and-forget, so poll for the file.
     const sidecar = path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json');
@@ -434,7 +447,7 @@ test('a header re-assignment survives closing and reopening the file', async () 
         },
         { timeout: 30000 },
       )
-      .toEqual({ 'Data/Budget.xlsx': { Budget: { row: 1 } } });
+      .toEqual({ 'Data/Budget.xlsx': { Budget: { rows: [0, 1], row: 0 } } });
     // A real restart, not page.reload: a second reload in one session
     // leaves the renderer blank in this harness.
     await app.close();
@@ -454,10 +467,12 @@ test('a header re-assignment survives closing and reopening the file', async () 
     }
     await openGridEntry(page, 'Budget.xlsx');
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
-    expect(await cellDescription(page, '300, B2')).toBe('Column header');
-    expect(await cellDescription(page, 'Rent, A1')).toBe('Row header');
-    expect(await cellDescription(page, '1200, B1')).toBe('');
-    expect(await cellHeaders(page, '1200, B1')).toEqual(['300', 'Rent']);
+    expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header: Food');
+    expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
+    expect(await cellDescription(page, '1200, B1')).toBe('Column header, Row header: Rent');
+    // Two header rows: scope is withheld and headers are described,
+    // so the headers attribute is absent.
+    expect(await cellHeaders(page, '1200, B1')).toEqual([]);
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

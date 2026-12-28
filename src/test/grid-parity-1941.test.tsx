@@ -284,7 +284,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toHaveFocus();
-    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
+    expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
     // Reset from the menu restores the columns row as header row.
     fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'ContextMenu' });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset automatic headers' }));
@@ -303,7 +303,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     expect(cell('1')).toHaveFocus();
   });
 
-  it('Insert row above shifts content and headers down, focuses the new row, and undoes', async () => {
+  it('Insert row above shifts content and headers down, focus follows the content, and undoes', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
     // Assign row 2 as header row first: inserting above it must move
@@ -311,15 +311,16 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
+    expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
-    expect(await screen.findByText('Inserted row above row 2.')).toBeInTheDocument();
+    expect(await screen.findByText('Inserted row above')).toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
-    // Beta's row is row 3 now and still the header row.
+    // Beta's row is row 3 now and still a header row.
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
-    // Focus is on the new empty row 2 cell.
-    expect(document.activeElement).toHaveAttribute('data-row', '1');
+    // Focus followed the original content to row 3, never landing on
+    // the new empty row 2.
+    expect(document.activeElement).toHaveAttribute('data-row', '2');
     expect(document.activeElement).toHaveAttribute('data-column', '0');
     // Undo removes the inserted row and restores the header row.
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
@@ -327,7 +328,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     expect(screen.getByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
   });
 
-  it('Insert column to the left shifts content and headers right, focuses the new column, and undoes', async () => {
+  it('Insert column to the left shifts content and headers right, focus follows, and undoes', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
     const beta = cell('Beta');
@@ -336,42 +337,46 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('rowheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert column to the left' }));
-    expect(await screen.findByText('Inserted column to the left of column A.')).toBeInTheDocument();
+    expect(await screen.findByText('Inserted column to the left')).toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
-    // Beta moved to column B and is still the row header.
+    // Beta moved to column B, is still the row header, and focus
+    // followed it there.
     expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('data-column', '0');
+    expect(document.activeElement).toHaveAttribute('data-column', '1');
     expect(document.activeElement).toHaveAttribute('data-row', '1');
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '3');
     expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
   });
 
-  it('inserting above the columns row demotes the old headers to a data row', async () => {
+  it('inserting above the columns row keeps the old headers as a header row, not silently demoted', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
     const header = screen.getByRole('columnheader', { name: 'Column 1: Name' });
     act(() => header.focus());
     fireEvent.keyDown(header, { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert row above' }));
-    expect(await screen.findByText('Inserted row above row 1.')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Column 1: Empty' })).toBeInTheDocument();
-    expect(cell('Name')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('data-row', '0');
+    expect(await screen.findByText('Inserted row above')).toBeInTheDocument();
+    // The new empty row 1 is the structural columns row but not a
+    // header row; the old headers, now row 2, stay header cells.
+    expect(screen.queryByRole('columnheader', { name: 'Column 1: Empty' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
+    // Focus followed the original header cell to row 2.
+    expect(document.activeElement).toHaveAttribute('data-row', '1');
   });
 
-  it('header assignment keeps focus on the same cell element, so it is not re-announced over', async () => {
+  it('header assignment remounts the cell as a th and restores focus to it', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
-    // Same DOM element, now a column header, still focused: no focus
-    // drop and no refocus for a screen reader to speak over the
-    // confirmation.
-    expect(document.activeElement).toBe(beta);
-    expect(beta).toHaveAttribute('role', 'columnheader');
-    expect(await screen.findByText('Row 2 is now the header row.')).toBeInTheDocument();
+    // The td became a th (native header semantics), and focus was
+    // restored to the new element at the same coordinates.
+    const header = screen.getByRole('columnheader', { name: 'Beta' });
+    expect(header.tagName).toBe('TH');
+    expect(document.activeElement).toBe(header);
+    expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
   });
 
   it('opening a grid file focuses the first cell once; a save does not steal it back', () => {

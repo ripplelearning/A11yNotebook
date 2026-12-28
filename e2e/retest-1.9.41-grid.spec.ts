@@ -85,12 +85,12 @@ function cell(page: Page, name: string) {
 
 /** A grid cell by position (0-based; row 0 is the columns row), for empty cells. */
 function cellAt(page: Page, row: number, column: number) {
-  return page.getByRole('grid', { name: 'Editable grid' }).locator(`td[data-row="${row}"][data-column="${column}"]`);
+  return page.getByRole('grid', { name: 'Editable grid' }).locator(`[data-row="${row}"][data-column="${column}"]`);
 }
 
-/** The grid's assertive live region, where header and insert confirmations land. */
-function assertiveRegion(page: Page) {
-  return page.getByRole('region', { name: 'Grid editor' }).locator('[aria-live="assertive"]');
+/** The grid's polite confirmation region, where header and insert confirmations land. */
+function confirmationRegion(page: Page) {
+  return page.getByRole('region', { name: 'Grid editor' }).locator('span[aria-live="polite"][aria-atomic="true"]');
 }
 
 test('G1-G3: opening from Notes and Files focuses the first cell; typing (capitals included) and F2 edit; Enter moves down', async () => {
@@ -238,13 +238,15 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await page.keyboard.press('ArrowDown');
     await expect(cell(page, 'Beta')).toBeFocused();
 
-    // G5: Alt+Shift+C makes row 2 the header row, with the
-    // spreadsheet's confirmation in the assertive live region, and
-    // focus stays on the same cell (now a column header). Whether it
-    // is spoken over the cell is Tristen's to judge; the region text
-    // and the unmoved focus are what Playwright can settle.
+    // G5: Alt+Shift+C adds row 2 as a header row, keeping row 1,
+    // with the spreadsheet's confirmation in the polite live region,
+    // and focus stays on the same cell (now a th column header).
+    // Whether it is spoken after the cell is Tristen's to judge; the
+    // region text and the unmoved focus are what Playwright can settle.
     await pressShortcut(page, 'Alt+Shift+KeyC');
-    await expect(assertiveRegion(page)).toHaveText('Row 2 is now the header row.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Row 2 is now a header row. Header rows are rows 1 and 2.', {
+      timeout: 10000,
+    });
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('columnheader', { name: 'Beta' }),
     ).toBeFocused();
@@ -252,7 +254,7 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
 
     // G5: Alt+Shift+R makes column A the header column, same shape.
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(assertiveRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
     await expect(cell(page, 'Beta')).toBeFocused();
     await expect(page.getByRole('region', { name: 'Grid editor' }).getByRole('textbox')).toHaveCount(0);
 
@@ -262,8 +264,8 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     const menu = page.getByRole('menu', { name: 'Grid cell actions' });
     await expect(menu).toBeVisible();
     await expect(page.getByRole('menu')).toHaveCount(1);
-    await expect(menu.getByRole('menuitem', { name: 'Set row 2 as header row' })).toBeFocused();
-    await expect(menu.getByRole('menuitem', { name: 'Set column A as header column' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Remove row 2 as header row' })).toBeFocused();
+    await expect(menu.getByRole('menuitem', { name: 'Remove column A as header column' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Reset automatic headers' })).toHaveAttribute(
       'aria-disabled',
       'false',
@@ -272,13 +274,13 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await expect(menu.getByRole('menuitem', { name: 'Insert column to the left' })).toBeVisible();
 
     // G6: Reset automatic headers from the menu, by keyboard, returns
-    // focus to the cell and confirms assertively.
+    // focus to the cell and confirms politely.
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: 'Reset automatic headers' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);
-    await expect(assertiveRegion(page)).toHaveText('Automatic headers restored.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Automatic headers restored.', { timeout: 10000 });
     await expect(cell(page, 'Beta')).toBeFocused();
     await expect(page.getByRole('columnheader', { name: 'Column 1: Name' })).toBeVisible();
 
@@ -290,14 +292,14 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await expect(menu.getByRole('menuitem', { name: 'Set column A as header column' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);
-    await expect(assertiveRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
     ).toBeFocused();
 
     // I4: Insert row above from the menu. Content shifts down, the
-    // header column assignment stays with its column, focus lands on
-    // the new empty row 2 cell, and the confirmation is assertive.
+    // header column assignment stays with its column, focus follows
+    // Beta to row 3, and the confirmation is polite.
     await page.keyboard.press('Shift+F10');
     await expect(menu).toBeVisible();
     await page.keyboard.press('ArrowDown');
@@ -306,10 +308,10 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await expect(menu.getByRole('menuitem', { name: 'Insert row above' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);
-    await expect(assertiveRegion(page)).toHaveText('Inserted row above row 2.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Inserted row above', { timeout: 10000 });
     const grid = page.getByRole('grid', { name: 'Editable grid' });
     await expect(grid).toHaveAttribute('aria-rowcount', '4');
-    await expect(cellAt(page, 1, 0)).toBeFocused();
+    await expect(cellAt(page, 2, 0)).toBeFocused();
     await expect(cellAt(page, 2, 0)).toHaveText('Beta');
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
@@ -317,16 +319,16 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
 
     // I4: Insert column to the left from the menu (End reaches the
     // last item). Content and the header column shift right, focus
-    // lands on the new empty column A cell, confirmation assertive.
+    // follows Beta to column B, confirmation polite.
     await page.keyboard.press('Shift+F10');
     await expect(menu).toBeVisible();
     await page.keyboard.press('End');
     await expect(menu.getByRole('menuitem', { name: 'Insert column to the left' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);
-    await expect(assertiveRegion(page)).toHaveText('Inserted column to the left of column A.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Inserted column to the left', { timeout: 10000 });
     await expect(grid).toHaveAttribute('aria-colcount', '4');
-    await expect(cellAt(page, 1, 0)).toBeFocused();
+    await expect(cellAt(page, 2, 1)).toBeFocused();
     await expect(cellAt(page, 2, 1)).toHaveText('Beta');
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
@@ -336,7 +338,7 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     // Both insertions undo as single steps.
     await pressShortcut(page, 'Control+Z');
     await expect(grid).toHaveAttribute('aria-colcount', '3');
-    await expect(cellAt(page, 1, 0)).toBeFocused();
+    await expect(cellAt(page, 2, 0)).toBeFocused();
     await pressShortcut(page, 'Control+Z');
     await expect(grid).toHaveAttribute('aria-rowcount', '3');
     await expect(
@@ -397,7 +399,7 @@ test('G7: Space first in a header cell sorts by that header and announces it; Sp
     // assign column A as the header column so Beta heads row 2, then
     // Space on Beta orders the columns by Beta, 2, York.
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(assertiveRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
     ).toBeFocused();

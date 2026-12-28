@@ -245,16 +245,88 @@ export function cellReference(row: number, column: number): string {
 }
 
 /**
- * A header re-assignment from the grid's context menu: one row, one
- * column, or neither. The sheet's cell dropdowns ride in the same
- * per-sheet record (and the same sidecar file) so one store carries
- * everything the grid remembers about a sheet; see
- * spreadsheet-dropdowns.ts.
+ * A header re-assignment from the grid's context menu: header row and
+ * column SETS, because one sheet can hold several tables separated by
+ * a blank row or column, each with its own header row or column. The
+ * legacy single `row` / `column` fields are dual-written as the first
+ * entry of each set, so an older build opening the same sidecar still
+ * sees the first table's headers; reading a legacy record migrates it
+ * to the set form. An explicit empty set (`rows: []`) means "no header
+ * rows, do not auto-detect" and is distinct from the field being
+ * absent, which leaves the automatic header in force. The sheet's
+ * cell dropdowns ride in the same per-sheet record (and the same
+ * sidecar file) so one store carries everything the grid remembers
+ * about a sheet; see spreadsheet-dropdowns.ts.
  */
 export interface HeaderOverrides {
+  /** Legacy single header row: dual-written as `rows[0]`. */
   row?: number;
+  /** Legacy single header column: dual-written as `columns[0]`. */
   column?: number;
+  /** Header row set; `[]` is explicit none. Absent means automatic. */
+  rows?: number[];
+  /** Header column set; `[]` is explicit none. Absent means automatic. */
+  columns?: number[];
   dropdowns?: SpreadsheetDropdowns;
+}
+
+function cleanHeaderSet(values: number[] | undefined, legacy: number | undefined): number[] | undefined {
+  if (values !== undefined) {
+    return [...new Set(values.filter((value) => Number.isInteger(value) && value >= 0))].sort((a, b) => a - b);
+  }
+  if (legacy !== undefined && Number.isInteger(legacy) && legacy >= 0) return [legacy];
+  return undefined;
+}
+
+/**
+ * The canonical form of an overrides record: sets sorted and
+ * de-duplicated, a legacy single migrated into its set, and the
+ * legacy fields dual-written as each set's first entry. An axis with
+ * no assignment at all stays absent (automatic); an explicit empty
+ * set stays empty (explicit none).
+ */
+export function canonicalHeaderOverrides(overrides: HeaderOverrides): HeaderOverrides {
+  const rows = cleanHeaderSet(overrides.rows, overrides.row);
+  const columns = cleanHeaderSet(overrides.columns, overrides.column);
+  const next: HeaderOverrides = {};
+  if (rows !== undefined) {
+    next.rows = rows;
+    if (rows.length > 0) next.row = rows[0];
+  }
+  if (columns !== undefined) {
+    next.columns = columns;
+    if (columns.length > 0) next.column = columns[0];
+  }
+  if (overrides.dropdowns !== undefined) next.dropdowns = overrides.dropdowns;
+  return next;
+}
+
+/** A deep copy: sets and dropdown option lists are copied, never shared. */
+export function cloneHeaderOverrides(overrides: HeaderOverrides): HeaderOverrides {
+  const next = canonicalHeaderOverrides(overrides);
+  if (next.rows) next.rows = [...next.rows];
+  if (next.columns) next.columns = [...next.columns];
+  if (next.dropdowns) {
+    next.dropdowns = Object.fromEntries(
+      Object.entries(next.dropdowns).map(([key, options]) => [key, [...options]]),
+    );
+  }
+  return next;
+}
+
+/** True when either axis carries an explicit assignment (explicit none counts). */
+export function hasExplicitHeaders(overrides: HeaderOverrides): boolean {
+  return (
+    overrides.rows !== undefined ||
+    overrides.columns !== undefined ||
+    overrides.row !== undefined ||
+    overrides.column !== undefined
+  );
+}
+
+/** Reset to automatic headers on both axes, keeping the sheet's dropdowns. */
+export function resetHeaderOverrides(overrides: HeaderOverrides): HeaderOverrides {
+  return overrides.dropdowns ? { dropdowns: overrides.dropdowns } : {};
 }
 
 function hasText(cell: SpreadsheetCell | undefined): boolean {
@@ -284,30 +356,159 @@ export function detectHeaderColumn(rows: SpreadsheetCell[][]): number | undefine
   return undefined;
 }
 
+function resolveAxis(
+  set: number[] | undefined,
+  legacy: number | undefined,
+  limit: number,
+  automatic: number | undefined,
+): number[] {
+  const fallback = automatic !== undefined && automatic < limit ? [automatic] : [];
+  if (set !== undefined) {
+    const valid = cleanHeaderSet(set, undefined)!.filter((value) => value < limit);
+    // An explicit empty set is explicit none: no auto-detection. A
+    // non-empty set that no longer points at anything the sheet has
+    // (the content was removed outside the app) falls back to the
+    // automatic header, as the single-header model always did.
+    if (set.length > 0 && valid.length === 0) return fallback;
+    return valid;
+  }
+  if (legacy !== undefined) {
+    return Number.isInteger(legacy) && legacy >= 0 && legacy < limit ? [legacy] : fallback;
+  }
+  return fallback;
+}
+
 /**
- * The header row and column in force: a context-menu re-assignment wins
- * when it still points at a row or column the sheet has; otherwise the
- * automatic first row or column with text stands.
+ * The header row and column sets in force. A spreadsheet auto-detects
+ * the first row and column with text; a Cognitive Tools grid's
+ * structural columns row (row 1) is its automatic header row and it
+ * has no automatic header column. An explicit assignment wins over
+ * the automatic header on its own axis only.
+ */
+export function resolveHeaderSets(
+  rows: SpreadsheetCell[][],
+  overrides: HeaderOverrides,
+  mode: 'spreadsheet' | 'grid' = 'spreadsheet',
+): { headerRows: number[]; headerColumns: number[] } {
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  return {
+    headerRows: resolveAxis(
+      overrides.rows,
+      overrides.row,
+      rows.length,
+      mode === 'grid' ? (rows.length > 0 ? 0 : undefined) : detectHeaderRow(rows),
+    ),
+    headerColumns: resolveAxis(
+      overrides.columns,
+      overrides.column,
+      width,
+      mode === 'grid' ? undefined : detectHeaderColumn(rows),
+    ),
+  };
+}
+
+/**
+ * The single header row and column in force, for callers that only
+ * need the first table's headers. Kept for compatibility; new code
+ * uses resolveHeaderSets / buildHeaderContext.
  */
 export function resolveHeaders(
   rows: SpreadsheetCell[][],
   overrides: HeaderOverrides,
 ): { headerRow: number | undefined; headerColumn: number | undefined } {
+  const { headerRows, headerColumns } = resolveHeaderSets(rows, overrides);
+  return { headerRow: headerRows[0], headerColumn: headerColumns[0] };
+}
+
+/**
+ * Everything header rendering and resolution need for one sheet: the
+ * header sets in force, which rows and columns are blank separators
+ * between tables, and whether native `th` + `scope` association is
+ * exact for this sheet.
+ *
+ * A blank row or column (no text anywhere in it, and not itself an
+ * assigned header — an assigned empty interior row is a header, not a
+ * separator) separates two tables. A cell's column header is the
+ * nearest header row at or above it in its own segment, its row
+ * header the nearest header column at or left of it in its segment;
+ * separator cells have no headers, a header cell has only its
+ * perpendicular header, and an intersection cell has neither.
+ *
+ * `scopeSafe` is false when `scope` would over-associate: more than
+ * one header row or column, or a blank separator with more table
+ * below or right of a header. Chromium computes header association
+ * from `th` + `scope` and ignores the `headers` attribute, and
+ * `scope` has no range limit, so in a multi-table sheet a lower
+ * table's cells would also associate with the upper table's headers.
+ * Multi-table sheets therefore render header cells as `th` WITHOUT
+ * `scope` and give each cell its computed headers as an
+ * aria-describedby naming them ("Column header: Rent"), which speaks
+ * exactly the segment's headers. Single-table sheets keep native
+ * `th` + `scope` plus the `headers` attribute, and no describedby
+ * header text, so headers never double-speak.
+ */
+export interface HeaderContext {
+  headerRows: number[];
+  headerColumns: number[];
+  scopeSafe: boolean;
+  isBlankRow: (row: number) => boolean;
+  isBlankColumn: (column: number) => boolean;
+}
+
+export function buildHeaderContext(
+  rows: SpreadsheetCell[][],
+  overrides: HeaderOverrides,
+  mode: 'spreadsheet' | 'grid' = 'spreadsheet',
+): HeaderContext {
+  const { headerRows, headerColumns } = resolveHeaderSets(rows, overrides, mode);
+  const headerRowSet = new Set(headerRows);
+  const headerColumnSet = new Set(headerColumns);
   const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
-  const rowValid =
-    overrides.row !== undefined && Number.isInteger(overrides.row) && overrides.row >= 0 && overrides.row < rows.length;
-  const columnValid =
-    overrides.column !== undefined &&
-    Number.isInteger(overrides.column) &&
-    overrides.column >= 0 &&
-    overrides.column < width;
+  const isBlankRow = (row: number): boolean => {
+    if (headerRowSet.has(row)) return false;
+    if (row < 0 || row >= rows.length) return true;
+    return !(rows[row] ?? []).some((cell) => hasText(cell));
+  };
+  const isBlankColumn = (column: number): boolean => {
+    if (headerColumnSet.has(column)) return false;
+    if (column < 0 || column >= width) return true;
+    return !rows.some((row) => hasText(row[column]));
+  };
+  let scopeSafe = headerRows.length <= 1 && headerColumns.length <= 1;
+  if (scopeSafe && headerRows.length === 1) {
+    for (let row = headerRows[0] + 1; row < rows.length; row += 1) {
+      if (!isBlankRow(row)) continue;
+      // A separator below the header with more table under it: scope
+      // would carry the header across the blank row into that table.
+      for (let below = row + 1; below < rows.length; below += 1) {
+        if (!isBlankRow(below)) scopeSafe = false;
+      }
+    }
+  }
+  if (scopeSafe && headerColumns.length === 1) {
+    for (let column = headerColumns[0] + 1; column < width; column += 1) {
+      if (!isBlankColumn(column)) continue;
+      for (let right = column + 1; right < width; right += 1) {
+        if (!isBlankColumn(right)) scopeSafe = false;
+      }
+    }
+  }
+  return { headerRows, headerColumns, scopeSafe, isBlankRow, isBlankColumn };
+}
+
+/** Whether this cell is in a header row, a header column, or both. */
+export function headerFlagsIn(
+  context: HeaderContext,
+  row: number,
+  column: number,
+): { columnHeader: boolean; rowHeader: boolean } {
   return {
-    headerRow: rowValid ? overrides.row : detectHeaderRow(rows),
-    headerColumn: columnValid ? overrides.column : detectHeaderColumn(rows),
+    columnHeader: context.headerRows.includes(row),
+    rowHeader: context.headerColumns.includes(column),
   };
 }
 
-/** Whether this cell is in the header row, the header column, or both. */
+/** Single-header form of headerFlagsIn, kept for compatibility. */
 export function headerFlags(
   headerRow: number | undefined,
   headerColumn: number | undefined,
@@ -321,10 +522,23 @@ export function headerFlags(
 }
 
 /**
- * What a screen reader hears for a header cell, after its name: the
- * header row's cells are column headers, the header column's cells are
- * row headers, and the corner cell is both.
+ * What a screen reader hears for a header cell, after its name: a
+ * header row's cells are column headers, a header column's cells are
+ * row headers, and an intersection cell is both.
  */
+export function headerDescriptionIn(
+  context: HeaderContext,
+  row: number,
+  column: number,
+): string | undefined {
+  const flags = headerFlagsIn(context, row, column);
+  if (flags.columnHeader && flags.rowHeader) return 'Column header, Row header';
+  if (flags.columnHeader) return 'Column header';
+  if (flags.rowHeader) return 'Row header';
+  return undefined;
+}
+
+/** Single-header form of headerDescriptionIn, kept for compatibility. */
 export function headerDescription(
   headerRow: number | undefined,
   headerColumn: number | undefined,
@@ -339,30 +553,47 @@ export function headerDescription(
 }
 
 /**
- * The id of the header cell for one column or one row, inside one
- * grid: the column header for column C lives in the header row, the
- * row header for row R lives in the header column. The corner cell
- * carries the column-header id for its column, so it is the column
- * header for column 1 and the row header for row 1 through that one
- * id — a cell has only one id, and the column side wins because the
- * retest's example is navigating down column 1.
+ * The id of one header cell inside one grid, encoding both
+ * coordinates: with several tables, a column has a header cell in
+ * each table's header row, so a column-only id would collide.
  */
+export function headerCellCoordinateId(row: number, column: number, idPrefix: string): string {
+  return `${idPrefix}-header-${row}-${column}`;
+}
+
+/** Legacy single-header id form, kept for compatibility. */
 export function headerCellId(kind: 'column' | 'row', index: number, idPrefix: string): string {
   return `${idPrefix}-${kind}-header-${index}`;
 }
 
 /**
- * The header role for a cell in the header row or header column, with
- * the id a data cell points at: header-row cells are column headers,
- * header-column cells are row headers, and the corner cell is a
- * column header. Null for an ordinary data cell. The cell stays a
- * td — only its role changes — so re-assigning the headers never
- * replaces the focused element and drops focus: a th would unmount
- * the td underneath the user's focus. The letter header row and
- * row-number column stay visual only (aria-hidden in the view) —
- * these are the sheet's own headers, so a screen reader announces
- * their text when the user enters a cell they head.
+ * The native header identity of a cell: header-row cells render as
+ * `<th scope="col">`, header-column cells as `<th scope="row">`, and
+ * an intersection (corner) cell as `<th scope="col">`. Native table
+ * semantics are what Chromium uses to compute the header association
+ * a screen reader announces; a td with a header role never enrolls
+ * in that scan, which is why column headers were not spoken before
+ * 1.9.42. In a multi-table sheet the scope is withheld (see
+ * HeaderContext.scopeSafe) and the computed headers are described
+ * instead. Null for an ordinary data cell.
  */
+export function headerCellIdentityIn(
+  context: HeaderContext,
+  row: number,
+  column: number,
+  idPrefix: string,
+): { scope: 'col' | 'row' | undefined; role: 'columnheader' | 'rowheader'; id: string } | null {
+  const flags = headerFlagsIn(context, row, column);
+  if (!flags.columnHeader && !flags.rowHeader) return null;
+  const role = flags.columnHeader ? 'columnheader' : 'rowheader';
+  return {
+    scope: context.scopeSafe ? (flags.columnHeader ? 'col' : 'row') : undefined,
+    role,
+    id: headerCellCoordinateId(row, column, idPrefix),
+  };
+}
+
+/** Single-header form of headerCellIdentityIn, kept for compatibility. */
 export function headerCellIdentity(
   headerRow: number | undefined,
   headerColumn: number | undefined,
@@ -372,21 +603,81 @@ export function headerCellIdentity(
 ): { role: 'columnheader' | 'rowheader'; id: string } | null {
   const flags = headerFlags(headerRow, headerColumn, row, column);
   if (!flags.columnHeader && !flags.rowHeader) return null;
-  if (flags.columnHeader) {
-    return { role: 'columnheader', id: headerCellId('column', column, idPrefix) };
-  }
-  return { role: 'rowheader', id: headerCellId('row', row, idPrefix) };
+  return {
+    role: flags.columnHeader ? 'columnheader' : 'rowheader',
+    id: headerCellId(flags.columnHeader ? 'column' : 'row', flags.columnHeader ? column : row, idPrefix),
+  };
 }
 
 /**
- * The `headers` value for a cell: the ids of the column header and
- * row header cells that head it, so a screen reader announces the
- * header text on entering the cell. A header cell points at the
- * corner for its other direction (a header-row cell's row header is
- * the corner, a header-column cell's column header is the corner);
- * the corner itself heads both directions, so it points nowhere.
- * Undefined when the sheet has no headers, or for the corner cell.
+ * The header cells that head one cell, by segment: the nearest
+ * header row above in the same segment and the nearest header column
+ * to the left in the same segment. Separator cells get neither, a
+ * header cell gets only its perpendicular header, and an
+ * intersection cell gets neither. Cells above the first header row
+ * or left of the first header column get no header on that axis.
  */
+export function computedHeadersForCell(
+  context: HeaderContext,
+  row: number,
+  column: number,
+): { columnHeader?: GridPosition; rowHeader?: GridPosition } {
+  const flags = headerFlagsIn(context, row, column);
+  if (flags.columnHeader && flags.rowHeader) return {};
+  const nearestRow = (): GridPosition | undefined => {
+    let best: number | undefined;
+    for (const headerRow of context.headerRows) {
+      if (headerRow < row && (best === undefined || headerRow > best)) best = headerRow;
+    }
+    if (best === undefined) return undefined;
+    for (let between = best + 1; between < row; between += 1) {
+      if (context.isBlankRow(between)) return undefined;
+    }
+    return { row: best, column };
+  };
+  const nearestColumn = (): GridPosition | undefined => {
+    let best: number | undefined;
+    for (const headerColumn of context.headerColumns) {
+      if (headerColumn < column && (best === undefined || headerColumn > best)) best = headerColumn;
+    }
+    if (best === undefined) return undefined;
+    for (let between = best + 1; between < column; between += 1) {
+      if (context.isBlankColumn(between)) return undefined;
+    }
+    return { row, column: best };
+  };
+  if (flags.columnHeader) {
+    return context.isBlankColumn(column) ? {} : { rowHeader: nearestColumn() };
+  }
+  if (flags.rowHeader) {
+    return context.isBlankRow(row) ? {} : { columnHeader: nearestRow() };
+  }
+  if (context.isBlankRow(row) || context.isBlankColumn(column)) return {};
+  return { columnHeader: nearestRow(), rowHeader: nearestColumn() };
+}
+
+/**
+ * The `headers` value for a cell: the ids of the header cells that
+ * head it, for the engines that honor the attribute (Firefox,
+ * Safari). Undefined in a multi-table sheet, where the computed
+ * headers are described instead so they cannot double-speak, and
+ * undefined when the cell has no headers.
+ */
+export function headersForCellIn(
+  context: HeaderContext,
+  row: number,
+  column: number,
+  idPrefix: string,
+): string | undefined {
+  if (!context.scopeSafe) return undefined;
+  const computed = computedHeadersForCell(context, row, column);
+  const ids: string[] = [];
+  if (computed.columnHeader) ids.push(headerCellCoordinateId(computed.columnHeader.row, column, idPrefix));
+  if (computed.rowHeader) ids.push(headerCellCoordinateId(row, computed.rowHeader.column, idPrefix));
+  return ids.length > 0 ? ids.join(' ') : undefined;
+}
+
+/** Single-header form of headersForCellIn, kept for compatibility. */
 export function headersForCell(
   row: number,
   column: number,
@@ -406,6 +697,184 @@ export function headersForCell(
     );
   }
   return ids.length > 0 ? ids.join(' ') : undefined;
+}
+
+function headerDescriptionSpanId(kind: 'column' | 'row', row: number, column: number, idPrefix: string): string {
+  return `${idPrefix}-desc-${kind}-${row}-${column}`;
+}
+
+/**
+ * The aria-describedby ids naming a cell's computed headers in a
+ * multi-table sheet, where scope is withheld: one id per header with
+ * text, pointing at the spans headerDescriptionSpans renders. Empty
+ * in a single-table sheet, where native scope association speaks the
+ * headers and a description would double-speak them.
+ */
+export function headerDescriptionIdsIn(
+  context: HeaderContext,
+  row: number,
+  column: number,
+  idPrefix: string,
+  getText: (row: number, column: number) => string,
+): string[] {
+  if (context.scopeSafe) return [];
+  const computed = computedHeadersForCell(context, row, column);
+  const ids: string[] = [];
+  if (computed.columnHeader && getText(computed.columnHeader.row, column).trim() !== '') {
+    ids.push(headerDescriptionSpanId('column', computed.columnHeader.row, column, idPrefix));
+  }
+  if (computed.rowHeader && getText(row, computed.rowHeader.column).trim() !== '') {
+    ids.push(headerDescriptionSpanId('row', row, computed.rowHeader.column, idPrefix));
+  }
+  return ids;
+}
+
+/**
+ * The visually hidden spans a multi-table sheet renders so each
+ * cell's describedby can name its segment's headers: "Column header:
+ * Rent" for every header-row cell with text, "Row header: January"
+ * for every header-column cell with text. Empty in a single-table
+ * sheet.
+ */
+export function headerDescriptionSpans(
+  context: HeaderContext,
+  rowCount: number,
+  columnCount: number,
+  idPrefix: string,
+  getText: (row: number, column: number) => string,
+): { id: string; text: string }[] {
+  if (context.scopeSafe) return [];
+  const spans: { id: string; text: string }[] = [];
+  for (const headerRow of context.headerRows) {
+    for (let column = 0; column < columnCount; column += 1) {
+      const text = getText(headerRow, column).trim();
+      if (text !== '') {
+        spans.push({ id: headerDescriptionSpanId('column', headerRow, column, idPrefix), text: `Column header: ${text}` });
+      }
+    }
+  }
+  for (const headerColumn of context.headerColumns) {
+    for (let row = 0; row < rowCount; row += 1) {
+      const text = getText(row, headerColumn).trim();
+      if (text !== '') {
+        spans.push({ id: headerDescriptionSpanId('row', row, headerColumn, idPrefix), text: `Row header: ${text}` });
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * Toggle one header row or column. Assigning ADDS to the set,
+ * keeping the existing headers: the currently resolved set — which
+ * materializes the automatic header of this axis on the first
+ * assignment, so existing headers are never silently stripped —
+ * plus the new entry. Pressing the shortcut again on a header row or
+ * column removes just that entry, leaving an explicit set (possibly
+ * explicit none). The other axis is untouched: its automatic header
+ * is not materialized. Dropdowns ride along unchanged.
+ */
+export function toggleHeaderAssignment(
+  overrides: HeaderOverrides,
+  axis: 'row' | 'column',
+  index: number,
+  resolved: number[],
+): { overrides: HeaderOverrides; added: boolean; result: number[] } {
+  const added = !resolved.includes(index);
+  const result = added
+    ? [...resolved, index].sort((a, b) => a - b)
+    : resolved.filter((value) => value !== index);
+  const next = canonicalHeaderOverrides(overrides);
+  if (axis === 'row') {
+    next.rows = result;
+    if (result.length > 0) next.row = result[0];
+    else delete next.row;
+  } else {
+    next.columns = result;
+    if (result.length > 0) next.column = result[0];
+    else delete next.column;
+  }
+  return { overrides: next, added, result };
+}
+
+function joinLabels(labels: string[]): string {
+  if (labels.length <= 1) return labels[0] ?? '';
+  return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+}
+
+/**
+ * The spoken confirmation for a header toggle, listing the header
+ * rows or columns now in force so a multi-table assignment is clear:
+ * "Row 5 is now a header row. Header rows are rows 1 and 5." /
+ * "Row 5 is no longer a header row. Row 1 is the header row." /
+ * "Column B is no longer a header column. There are no header
+ * columns."
+ */
+export function headerAssignmentAnnouncement(
+  axis: 'row' | 'column',
+  index: number,
+  added: boolean,
+  result: number[],
+): string {
+  const label = (value: number) => (axis === 'row' ? `${value + 1}` : columnLabel(value));
+  const noun = axis === 'row' ? 'header row' : 'header column';
+  const subject = axis === 'row' ? `Row ${label(index)}` : `Column ${label(index)}`;
+  const first = added ? `${subject} is now a ${noun}.` : `${subject} is no longer a ${noun}.`;
+  if (result.length === 0) return `${first} There are no ${noun}s.`;
+  if (result.length === 1) {
+    const only = axis === 'row' ? `Row ${label(result[0])}` : `Column ${label(result[0])}`;
+    return added && result[0] === index
+      ? `${subject} is now the ${noun}.`
+      : `${first} ${only} is the ${noun}.`;
+  }
+  const list = axis === 'row' ? `rows ${joinLabels(result.map(label))}` : `columns ${joinLabels(result.map(label))}`;
+  return `${first} ${axis === 'row' ? 'Header rows' : 'Header columns'} are ${list}.`;
+}
+
+/**
+ * Move the header sets with their content when a row or column is
+ * inserted or deleted. An insertion at or above a header shifts it
+ * with its content; deleting a header line removes just that entry.
+ * When a deletion removes the last explicit header on an axis, the
+ * axis returns to automatic (the content is gone, the user did not
+ * toggle headers off); an explicit-none set stays explicit none.
+ * An unset axis stays unset, so an automatic header follows the
+ * content on its own.
+ */
+export function shiftHeaderOverrides(
+  overrides: HeaderOverrides,
+  axis: 'row' | 'column',
+  index: number,
+  kind: 'insert' | 'delete',
+): HeaderOverrides {
+  const next = canonicalHeaderOverrides(overrides);
+  const set = axis === 'row' ? next.rows : next.columns;
+  if (set === undefined) return next;
+  const shifted =
+    kind === 'insert'
+      ? set.map((value) => (value >= index ? value + 1 : value))
+      : set.filter((value) => value !== index).map((value) => (value > index ? value - 1 : value));
+  const result = kind === 'delete' && set.length > 0 && shifted.length === 0 ? undefined : shifted;
+  if (axis === 'row') {
+    if (result === undefined) {
+      delete next.rows;
+      delete next.row;
+    } else {
+      next.rows = result;
+      if (result.length > 0) next.row = result[0];
+      else delete next.row;
+    }
+  } else {
+    if (result === undefined) {
+      delete next.columns;
+      delete next.column;
+    } else {
+      next.columns = result;
+      if (result.length > 0) next.column = result[0];
+      else delete next.column;
+    }
+  }
+  return next;
 }
 
 /**

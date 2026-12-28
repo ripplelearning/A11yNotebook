@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildHeaderContext,
   buildMergedCellMap,
+  canonicalHeaderOverrides,
+  cloneHeaderOverrides,
+  computedHeadersForCell,
+  headerAssignmentAnnouncement,
+  headerCellCoordinateId,
+  headerCellIdentityIn,
+  headerDescriptionIdsIn,
+  headerDescriptionSpans,
+  headersForCellIn,
+  resetHeaderOverrides,
+  resolveHeaderSets,
+  shiftHeaderOverrides,
+  toggleHeaderAssignment,
   cellReference,
   clampPosition,
   describeCell,
@@ -279,6 +293,219 @@ describe('header detection', () => {
     expect(headersForCell(0, 1, 0, undefined, 'grid')).toBeUndefined();
     // With no headers at all, nothing is pointed at.
     expect(headersForCell(1, 1, undefined, undefined, 'grid')).toBeUndefined();
+  });
+});
+
+describe('multiple tables per sheet', () => {
+  // Two tables separated by a blank row: row 1 heads rows 2-3, row 5
+  // heads row 6. Column A labels the rows of the first table.
+  const cells = (grid: string[][]) => grid.map((row) => row.map((text) => ({ text })));
+  const twoTables = cells([
+    ['Item', 'Cost'],
+    ['Rent', '1200'],
+    ['Food', '300'],
+    ['', ''],
+    ['Month', 'Total'],
+    ['January', '1500'],
+  ]);
+
+  it('resolves header sets: explicit wins, explicit none suppresses auto-detection, legacy migrates', () => {
+    expect(resolveHeaderSets(twoTables, {})).toEqual({ headerRows: [0], headerColumns: [0] });
+    expect(resolveHeaderSets(twoTables, { rows: [0, 4], columns: [0] })).toEqual({
+      headerRows: [0, 4],
+      headerColumns: [0],
+    });
+    expect(resolveHeaderSets(twoTables, { rows: [], columns: [] })).toEqual({
+      headerRows: [],
+      headerColumns: [],
+    });
+    expect(resolveHeaderSets(twoTables, { row: 4 })).toEqual({ headerRows: [4], headerColumns: [0] });
+    // A set pointing past the sheet falls back to automatic, as the
+    // single-header model did; an explicit empty set does not.
+    expect(resolveHeaderSets(twoTables, { rows: [99] }).headerRows).toEqual([0]);
+    // Grid mode: row 1 is the automatic header row, no automatic column.
+    expect(resolveHeaderSets(twoTables, {}, 'grid')).toEqual({ headerRows: [0], headerColumns: [] });
+    expect(resolveHeaderSets(twoTables, { rows: [] }, 'grid')).toEqual({ headerRows: [], headerColumns: [] });
+  });
+
+  it('canonicalizes with dual-write and deep-clones sets and dropdowns', () => {
+    expect(canonicalHeaderOverrides({ row: 2, columns: [3, 1] })).toEqual({
+      rows: [2],
+      row: 2,
+      columns: [1, 3],
+      column: 1,
+    });
+    expect(canonicalHeaderOverrides({ rows: [] })).toEqual({ rows: [] });
+    const original = { rows: [0, 4], row: 0, dropdowns: { '1:1': ['Open'] } };
+    const clone = cloneHeaderOverrides(original);
+    clone.rows!.push(9);
+    clone.dropdowns!['1:1'].push('Done');
+    expect(original.rows).toEqual([0, 4]);
+    expect(original.dropdowns['1:1']).toEqual(['Open']);
+    expect(resetHeaderOverrides(original)).toEqual({ dropdowns: { '1:1': ['Open'] } });
+  });
+
+  it('resolves each cell to the nearest header in its own segment', () => {
+    const context = buildHeaderContext(twoTables, { rows: [0, 4], columns: [0] });
+    expect(context.scopeSafe).toBe(false);
+    // First table data: row 1 and column A head it.
+    expect(computedHeadersForCell(context, 1, 1)).toEqual({
+      columnHeader: { row: 0, column: 1 },
+      rowHeader: { row: 1, column: 0 },
+    });
+    // Second table data: row 5 heads it, not row 1 across the blank row.
+    expect(computedHeadersForCell(context, 5, 1)).toEqual({
+      columnHeader: { row: 4, column: 1 },
+      rowHeader: { row: 5, column: 0 },
+    });
+    // The blank separator row has no headers.
+    expect(computedHeadersForCell(context, 3, 1)).toEqual({});
+    // A header cell gets only its perpendicular header; the
+    // intersection gets neither.
+    expect(computedHeadersForCell(context, 4, 1)).toEqual({ rowHeader: { row: 4, column: 0 } });
+    expect(computedHeadersForCell(context, 5, 0)).toEqual({ columnHeader: { row: 4, column: 0 } });
+    expect(computedHeadersForCell(context, 0, 0)).toEqual({});
+    expect(computedHeadersForCell(context, 4, 0)).toEqual({});
+  });
+
+  it('keeps scope for a single table and withholds it when scope would over-associate', () => {
+    const single = buildHeaderContext(twoTables.slice(0, 3), {});
+    expect(single.scopeSafe).toBe(true);
+    expect(headerCellIdentityIn(single, 0, 1, 'g')).toEqual({
+      scope: 'col',
+      role: 'columnheader',
+      id: 'g-header-0-1',
+    });
+    expect(headerCellIdentityIn(single, 1, 0, 'g')).toEqual({
+      scope: 'row',
+      role: 'rowheader',
+      id: 'g-header-1-0',
+    });
+    expect(headerCellIdentityIn(single, 0, 0, 'g')?.scope).toBe('col');
+    expect(headersForCellIn(single, 1, 1, 'g')).toBe('g-header-0-1 g-header-1-0');
+    // One header row but a second table below a blank row: scope
+    // would carry row 1 headers into it, so it is withheld and the
+    // computed headers are described instead.
+    const over = buildHeaderContext(twoTables, { rows: [0], columns: [0] });
+    expect(over.scopeSafe).toBe(false);
+    expect(headerCellIdentityIn(over, 0, 1, 'g')?.scope).toBeUndefined();
+    expect(headersForCellIn(over, 1, 1, 'g')).toBeUndefined();
+    const getText = (row: number, column: number) => twoTables[row]?.[column]?.text ?? '';
+    expect(headerDescriptionIdsIn(over, 1, 1, 'g', getText)).toEqual(['g-desc-column-0-1', 'g-desc-row-1-0']);
+    expect(headerDescriptionIdsIn(over, 5, 1, 'g', getText)).toEqual(['g-desc-row-5-0']);
+    const spans = headerDescriptionSpans(over, 6, 2, 'g', getText);
+    expect(spans).toContainEqual({ id: 'g-desc-column-0-1', text: 'Column header: Cost' });
+    expect(spans).toContainEqual({ id: 'g-desc-row-1-0', text: 'Row header: Rent' });
+    // Single-table sheets render no description spans: scope speaks.
+    expect(headerDescriptionSpans(single, 3, 2, 'g', getText)).toEqual([]);
+    expect(headerDescriptionIdsIn(single, 1, 1, 'g', getText)).toEqual([]);
+  });
+
+  it('treats an assigned empty interior row as a header, not a separator', () => {
+    const grid = cells([
+      ['Item', 'Cost'],
+      ['Rent', '1200'],
+      ['', ''],
+      ['Food', '300'],
+    ]);
+    const context = buildHeaderContext(grid, { rows: [0, 2], columns: [] });
+    expect(context.isBlankRow(2)).toBe(false);
+    expect(computedHeadersForCell(context, 3, 1)).toEqual({ columnHeader: { row: 2, column: 1 } });
+    expect(headerCellIdentityIn(context, 2, 1, 'g')?.role).toBe('columnheader');
+  });
+
+  it('nearest header wins when two headers share one segment', () => {
+    const grid = cells([
+      ['Item', 'Cost'],
+      ['Rent', '1200'],
+      ['Subtotal', '1200'],
+      ['Food', '300'],
+    ]);
+    const context = buildHeaderContext(grid, { rows: [0, 2], columns: [] });
+    expect(computedHeadersForCell(context, 1, 1).columnHeader).toEqual({ row: 0, column: 1 });
+    expect(computedHeadersForCell(context, 3, 1).columnHeader).toEqual({ row: 2, column: 1 });
+    // Cells above the first header row have no column header.
+    const below = buildHeaderContext(grid, { rows: [2], columns: [] });
+    expect(computedHeadersForCell(below, 1, 1)).toEqual({});
+  });
+
+  it('side-by-side tables: a blank column separates header columns', () => {
+    const grid = cells([
+      ['Item', 'Cost', '', 'Month', 'Total'],
+      ['Rent', '1200', '', 'January', '1500'],
+    ]);
+    const context = buildHeaderContext(grid, { rows: [0], columns: [0, 3] });
+    expect(context.scopeSafe).toBe(false);
+    expect(computedHeadersForCell(context, 1, 4)).toEqual({
+      columnHeader: { row: 0, column: 4 },
+      rowHeader: { row: 1, column: 3 },
+    });
+    expect(computedHeadersForCell(context, 1, 2)).toEqual({});
+    expect(headerCellCoordinateId(0, 4, 'g')).toBe('g-header-0-4');
+  });
+
+  it('toggle adds keeping existing headers, materializes the automatic header, and removes on repeat', () => {
+    // First assignment materializes the automatic row 1 so it is not stripped.
+    const added = toggleHeaderAssignment({}, 'row', 4, [0]);
+    expect(added).toEqual({ overrides: { rows: [0, 4], row: 0 }, added: true, result: [0, 4] });
+    // The other axis is not materialized.
+    expect(added.overrides.columns).toBeUndefined();
+    // Pressing again on a header row removes just that one.
+    const removed = toggleHeaderAssignment(added.overrides, 'row', 4, [0, 4]);
+    expect(removed).toEqual({ overrides: { rows: [0], row: 0 }, added: false, result: [0] });
+    // Removing the last header leaves explicit none, not automatic.
+    const none = toggleHeaderAssignment(removed.overrides, 'row', 0, [0]);
+    expect(none.overrides).toEqual({ rows: [] });
+    expect(resolveHeaderSets(twoTables, none.overrides).headerRows).toEqual([]);
+    // Dropdowns ride along.
+    const withDropdowns = toggleHeaderAssignment({ dropdowns: { '1:1': ['Open'] } }, 'column', 1, [0]);
+    expect(withDropdowns.overrides).toEqual({
+      columns: [0, 1],
+      column: 0,
+      dropdowns: { '1:1': ['Open'] },
+    });
+  });
+
+  it('announces add and remove listing the headers in force', () => {
+    expect(headerAssignmentAnnouncement('row', 4, true, [0, 4])).toBe(
+      'Row 5 is now a header row. Header rows are rows 1 and 5.',
+    );
+    expect(headerAssignmentAnnouncement('row', 0, true, [0])).toBe('Row 1 is now the header row.');
+    expect(headerAssignmentAnnouncement('row', 4, false, [0])).toBe(
+      'Row 5 is no longer a header row. Row 1 is the header row.',
+    );
+    expect(headerAssignmentAnnouncement('row', 0, false, [])).toBe(
+      'Row 1 is no longer a header row. There are no header rows.',
+    );
+    expect(headerAssignmentAnnouncement('column', 1, true, [0, 1])).toBe(
+      'Column B is now a header column. Header columns are columns A and B.',
+    );
+    expect(headerAssignmentAnnouncement('column', 1, false, [0, 2])).toBe(
+      'Column B is no longer a header column. Header columns are columns A and C.',
+    );
+    expect(headerAssignmentAnnouncement('column', 0, false, [])).toBe(
+      'Column A is no longer a header column. There are no header columns.',
+    );
+  });
+
+  it('shifts sets on insert and delete at every position', () => {
+    const overrides = { rows: [0, 4], row: 0, columns: [0, 3], column: 0 };
+    expect(shiftHeaderOverrides(overrides, 'row', 0, 'insert')).toEqual({
+      rows: [1, 5],
+      row: 1,
+      columns: [0, 3],
+      column: 0,
+    });
+    expect(shiftHeaderOverrides(overrides, 'row', 4, 'insert').rows).toEqual([0, 5]);
+    expect(shiftHeaderOverrides(overrides, 'column', 1, 'delete').columns).toEqual([0, 2]);
+    // Deleting a header line removes just that entry.
+    expect(shiftHeaderOverrides(overrides, 'row', 4, 'delete').rows).toEqual([0]);
+    // Deleting the last explicit header returns the axis to automatic.
+    expect(shiftHeaderOverrides({ rows: [2], row: 2 }, 'row', 2, 'delete')).toEqual({});
+    // Explicit none stays explicit none; unset stays unset.
+    expect(shiftHeaderOverrides({ rows: [] }, 'row', 0, 'insert')).toEqual({ rows: [] });
+    expect(shiftHeaderOverrides({}, 'row', 0, 'insert')).toEqual({});
+    expect(shiftHeaderOverrides({ rows: [] }, 'row', 0, 'delete')).toEqual({ rows: [] });
   });
 });
 
