@@ -3,6 +3,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import * as XLSX from 'xlsx';
+import { parseXlsxWorkbook } from '../electron/vault/xlsx-parser';
 import {
   closeApp,
   dismissTutorial,
@@ -31,11 +32,17 @@ import {
  * other spreadsheet specs.
  *
  * What this cannot settle, and stays Tristen's: whether NVDA actually
- * speaks the assertive confirmation instead of the cell readout, and
- * whether it announces the header text on entering a cell. These tests
- * assert the mechanisms those depend on — the assertive live region's
- * exact text, focus staying on the cell, columnheader/rowheader
- * roles, the headers attribute, and the accessible description.
+ * speaks the confirmation instead of the cell readout, and whether it
+ * announces the header text on entering a cell. These tests assert
+ * the mechanisms those depend on — the live regions' exact text
+ * (dropdown confirmations polite and delayed, focus first, since
+ * 1.9.42), focus staying on the cell, columnheader/rowheader roles,
+ * the headers attribute, and the accessible description. 1.9.42 also
+ * changed the dropdown dialog (Default Value first, first focus),
+ * split Delete (removes the dropdown) from Backspace (clears the
+ * value, dropdown stays, Default Value label spoken), and writes
+ * the list into the file as native validation, which D9 checks on
+ * disk before the reopen.
  *
  * Seeded sheet "Budget":
  *   Item | Status | Note
@@ -123,6 +130,16 @@ async function expectAssertive(page: Page, message: string): Promise<void> {
 }
 
 /**
+ * The polite delayed confirmation region dropdown actions land in
+ * since 1.9.42: focus returns to the cell first, then the text
+ * arrives about 450 ms later and queues behind the cell readout.
+ */
+async function expectPolite(page: Page, message: string): Promise<void> {
+  const region = page.locator('span.sr-only[role="status"][aria-live="polite"]');
+  await expect(region).toHaveText(message, { timeout: 30000 });
+}
+
+/**
  * Open the cell menu with Shift+F10 and choose an item by keyboard:
  * the menu focuses its first item, ArrowDown moves, Enter chooses.
  */
@@ -153,14 +170,18 @@ async function goToB2(page: Page, b2Name: string): Promise<void> {
 
 /**
  * Create a dropdown on the focused cell, keyboard-only: Shift+F10,
- * Create dropdown, type each option (Tab steps over each Remove
- * button), Add option for fields past the first two, then Tab to
- * Create dropdown and Enter.
+ * Create dropdown, type the Default Value (first field, first
+ * focus), Tab to the options (Tab steps over each Remove button),
+ * Add option for fields past the first two, then Tab to Create
+ * dropdown and Enter.
  */
-async function createDropdown(page: Page, cellRef: string, options: string[]): Promise<void> {
+async function createDropdown(page: Page, cellRef: string, options: string[], defaultValue = 'Status'): Promise<void> {
   await chooseMenuItem(page, 'Create dropdown');
   const dialog = page.getByRole('dialog', { name: `Create dropdown for cell ${cellRef}` });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Default Value', { exact: true })).toBeFocused();
+  await page.keyboard.type(defaultValue);
+  await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Option 1', { exact: true })).toBeFocused();
   for (let index = 0; index < options.length; index++) {
     if (index > 0 && index < 2) {
@@ -186,7 +207,7 @@ async function createDropdown(page: Page, cellRef: string, options: string[]): P
   await expect(dialog.getByRole('button', { name: 'Create dropdown' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog).toHaveCount(0);
-  await expectAssertive(
+  await expectPolite(
     page,
     `Dropdown created for cell ${cellRef} with ${options.length} options. Press Alt+Down Arrow to choose a value.`,
   );
@@ -411,7 +432,7 @@ test('D1-D4: create a dropdown keyboard-only, hear it described, choose with Alt
   }
 });
 
-test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and remove announce', async () => {
+test('D5/D7/D8: typing or F2 opens the list, Backspace keeps the dropdown, Delete removes it, edit and remove announce', async () => {
   const { app, page, paths, pageErrors } = await launchSheetApp();
   try {
     await expect(page.locator('table caption')).toContainText('Budget — 3 rows', { timeout: 30000 });
@@ -437,11 +458,12 @@ test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and
     await page.keyboard.press('Escape');
     await expect(cell(page, 'Open, B2, has dropdown')).toBeFocused();
 
-    // D7: Delete clears the value; the dropdown stays.
-    await page.keyboard.press('Delete');
-    await expect(statusLine(page)).toContainText('Cleared B2.', { timeout: 30000 });
-    await expect(cell(page, 'empty, B2, has dropdown')).toBeFocused();
-    expect(await cellDescription(page, 'empty, B2, has dropdown')).toContain(
+    // D7: Backspace clears the value; the dropdown stays and its
+    // Default Value label is spoken in place of "empty".
+    await page.keyboard.press('Backspace');
+    await expectPolite(page, 'Cleared B2.');
+    await expect(cell(page, 'Status, B2, has dropdown')).toBeFocused();
+    expect(await cellDescription(page, 'Status, B2, has dropdown')).toContain(
       'Has a dropdown. Press Alt+Down Arrow to choose a value.',
     );
 
@@ -449,6 +471,11 @@ test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and
     await chooseMenuItem(page, 'Edit dropdown');
     const dialog = page.getByRole('dialog', { name: 'Edit dropdown for cell B2' });
     await expect(dialog).toBeVisible();
+    // Default Value is first and focused, preserving the label.
+    await expect(dialog.getByLabel('Default Value', { exact: true })).toBeFocused();
+    await expect(dialog.getByLabel('Default Value', { exact: true })).toHaveValue('Status');
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByLabel('Option 1', { exact: true })).toBeFocused();
     await expect(dialog.getByLabel('Option 1', { exact: true })).toHaveValue('Open');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
@@ -462,19 +489,27 @@ test('D5/D7/D8: typing or F2 opens the list, Delete keeps the dropdown, edit and
     await expect(dialog.getByRole('button', { name: 'Save dropdown' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
-    await expectAssertive(page, 'Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
-    await expect(cell(page, 'empty, B2, has dropdown')).toBeFocused();
+    await expectPolite(page, 'Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
+    await expect(cell(page, 'Status, B2, has dropdown')).toBeFocused();
     await page.keyboard.press('Alt+ArrowDown');
     await expect(list.getByRole('option')).toHaveText(['Open', 'Closed']);
     await page.keyboard.press('Escape');
 
+    // Delete removes the dropdown itself (value already clear), and
+    // one Ctrl+Z brings it back with its label.
+    await page.keyboard.press('Delete');
+    await expectPolite(page, 'Dropdown removed from cell B2.');
+    await expect(cell(page, 'empty, B2')).toBeFocused();
+    await pressShortcut(page, 'Control+Z');
+    await expect(cell(page, 'Status, B2, has dropdown')).toBeFocused();
+
     // D8 remove: announcement, and the cell no longer claims one.
     await chooseMenuItem(page, 'Remove dropdown');
-    await expectAssertive(page, 'Dropdown removed from cell B2.');
+    await expectPolite(page, 'Dropdown removed from cell B2.');
     await expect(cell(page, 'empty, B2')).toBeFocused();
     expect(await cellDescription(page, 'empty, B2')).toBe('');
     await page.keyboard.press('Alt+ArrowDown');
-    await expectAssertive(page, 'Cell B2 has no dropdown. Use the cell context menu to create one.');
+    await expectPolite(page, 'Cell B2 has no dropdown. Use the cell context menu to create one.');
     await expect(page.getByRole('listbox')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
@@ -542,8 +577,10 @@ test('D9: a dropdown and its chosen value survive save, close, and reopen', asyn
     await page.keyboard.press('Enter');
     await expectAssertive(page, 'Done selected for cell B2.');
 
-    // Save the workbook; the dropdown itself persists in the library
-    // sidecar, written fire-and-forget, so poll for it.
+    // Save the workbook. The list is written into the file as native
+    // validation (checked on disk below); the Default Value label
+    // persists in the library sidecar, written fire-and-forget, so
+    // poll for it.
     await pressShortcut(page, 'Control+S');
     await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const sidecar = path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json');
@@ -558,7 +595,20 @@ test('D9: a dropdown and its chosen value survive save, close, and reopen', asyn
         },
         { timeout: 30000 },
       )
-      .toEqual({ 'Data/Budget.xlsx': { Budget: { dropdowns: { '1:1': ['Open', 'Done', 'Deferred'] } } } });
+      .toEqual({
+        'Data/Budget.xlsx': {
+          Budget: {
+            dropdowns: { '1:1': { options: ['Open', 'Done', 'Deferred'], defaultValue: 'Status' } },
+          },
+        },
+      });
+    // The saved file itself carries the list natively, with the
+    // hidden lists sheet hidden from the sheet list.
+    const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
+    expect(saved.sheets.map((sheet) => sheet.name)).toEqual(['Budget']);
+    expect(saved.dropdownsInFile).toBe(true);
+    expect(saved.sheets[0].dropdowns?.['1:1']?.options).toEqual(['Open', 'Done', 'Deferred']);
+    expect(saved.sheets[0].rows[1][1].text).toBe('Done');
 
     // A real restart, then reopen the file from the grid.
     await app.close();

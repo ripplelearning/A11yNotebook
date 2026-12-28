@@ -64,24 +64,24 @@ describe('spreadsheet header persistence', () => {
   });
   it('duplicates header assignments and dropdowns onto a copied spreadsheet, deep-copied', () => {
     const store = {
-      'Data/Budget.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': ['Open', 'Done'] } } },
+      'Data/Budget.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' } } } },
       'Data/Other.xlsx': { Only: { column: 2 } },
     };
     const next = copySpreadsheetHeadersStore(store, 'Data/Budget.xlsx', 'Data/Budget copy.xlsx');
     expect(next).toEqual({
       ...store,
-      'Data/Budget copy.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': ['Open', 'Done'] } } },
+      'Data/Budget copy.xlsx': { Budget: { row: 1, column: 0, dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' } } } },
     });
     // The duplicate is deep: editing it must not leak into the source.
-    next!['Data/Budget copy.xlsx'].Budget.dropdowns!['1:1'].push('Later');
-    expect(store['Data/Budget.xlsx'].Budget.dropdowns['1:1']).toEqual(['Open', 'Done']);
+    next!['Data/Budget copy.xlsx'].Budget.dropdowns!['1:1'].options.push('Later');
+    expect(store['Data/Budget.xlsx'].Budget.dropdowns['1:1'].options).toEqual(['Open', 'Done']);
   });
 
   it('re-keys a renamed CSV or grid copy to its new sheet name', () => {
-    const store = { 'Data/Budget.csv': { Budget: { row: 2, dropdowns: { '2:0': ['Yes', 'No'] } } } };
+    const store = { 'Data/Budget.csv': { Budget: { row: 2, dropdowns: { '2:0': { options: ['Yes', 'No'], defaultValue: 'Select' } } } } };
     expect(copySpreadsheetHeadersStore(store, 'Data/Budget.csv', 'Archive/Budget copy.csv')).toEqual({
       ...store,
-      'Archive/Budget copy.csv': { 'Budget copy': { row: 2, dropdowns: { '2:0': ['Yes', 'No'] } } },
+      'Archive/Budget copy.csv': { 'Budget copy': { row: 2, dropdowns: { '2:0': { options: ['Yes', 'No'], defaultValue: 'Select' } } } },
     });
     const gridStore = { 'Plan.grid.md': { Plan: { column: 0 } } };
     expect(copySpreadsheetHeadersStore(gridStore, 'Plan.grid.md', 'Plan copy.grid.md')).toEqual({

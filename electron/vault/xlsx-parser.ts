@@ -1,18 +1,21 @@
-import type { Element as XmlElement } from '@xmldom/xmldom';
-import {
-  childElements,
-  descendants,
-  elementText,
-  parseXml,
-} from './office-xml';
+import { XMLSerializer, type Element as XmlElement } from '@xmldom/xmldom';
+import { childElements, descendants, elementText, parseXml } from './office-xml';
 import { readZipEntries, type ZipEntry } from './zip-archive';
 import {
+  columnIndex,
   emptyCell,
   parseCellReference,
   type SpreadsheetCell,
   type SpreadsheetSheet,
   type SpreadsheetWorkbook,
 } from '../../src/shared/spreadsheet';
+import {
+  DEFAULT_DROPDOWN_VALUE,
+  DROPDOWN_LISTS_SHEET_NAME,
+  dropdownKey,
+  normalizeDropdownOptions,
+  type SpreadsheetDropdowns,
+} from '../../src/shared/spreadsheet-dropdowns';
 
 const LABEL = 'XLSX';
 const RELS_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -57,9 +60,7 @@ function isDateFormat(formatCode: string | undefined, formatId: number): boolean
   if (DATE_FORMAT_IDS.has(formatId)) return true;
   if (!formatCode) return false;
   // Strip quoted literals and bracket sections such as [$-409] or [Red].
-  const code = formatCode
-    .replace(/"[^"]*"/g, '')
-    .replace(/\[[^\]]*\]/g, '');
+  const code = formatCode.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
   return /[ymdhs]/i.test(code);
 }
 
@@ -143,10 +144,9 @@ function parseCell(
       result.text = rawValue;
     } else {
       result.value = numeric;
-      const formatId = result.styleIndex !== undefined ? styles.formatIds[result.styleIndex] ?? 0 : 0;
+      const formatId = result.styleIndex !== undefined ? (styles.formatIds[result.styleIndex] ?? 0) : 0;
       const formatCode = styles.customFormats.get(formatId);
-      result.text =
-        numeric >= 0 && isDateFormat(formatCode, formatId) ? formatSerialDate(numeric) : String(numeric);
+      result.text = numeric >= 0 && isDateFormat(formatCode, formatId) ? formatSerialDate(numeric) : String(numeric);
     }
   }
   return column >= 0 ? { column, value: result } : undefined;
@@ -235,11 +235,216 @@ function parseSheet(
   return sheet;
 }
 
+/** The defined name marking a workbook as carrying native dropdown storage. */
+export const DROPDOWN_MARKER_DEFINED_NAME = '_A11yNotebookDropdowns';
+/** Defined names the writer gives each hidden-sheet option list. */
+export const DROPDOWN_LIST_DEFINED_NAME_PREFIX = '_A11yList';
+const MAX_VALIDATION_REFS = 1000;
+const MAX_VALIDATION_CELLS = 10000;
+const MAX_PRESERVED_VALIDATIONS = 1000;
+
+/** Global defined names by name, from the workbook part. */
+export function xlsxDefinedNames(entries: Map<string, ZipEntry>): Map<string, string> {
+  const names = new Map<string, string>();
+  const document = parseXml(entries, 'xl/workbook.xml', LABEL, false);
+  if (!document || !document.documentElement) return names;
+  for (const definedName of descendants(document.documentElement, 'definedName', LABEL, 10000)) {
+    const name = definedName.getAttribute('name');
+    // A sheet-local name shadows the global one on its sheet only;
+    // resolving those is out of scope, so they are not modeled (the
+    // validation that uses one is preserved verbatim instead).
+    if (!name || definedName.getAttribute('localSheetId')) continue;
+    names.set(name, elementText(definedName).trim());
+  }
+  return names;
+}
+
+interface RangeReference {
+  sheet: string;
+  startRow: number;
+  startColumn: number;
+  endRow: number;
+  endColumn: number;
+}
+
+/**
+ * Parse an A1 range reference as a validation formula writes it:
+ * `B2`, `$B$2:$B$9`, `Lists!$A$1:$A$3`, `'My Sheet'!$A$1:$A$3`.
+ * Null for anything else (whole columns, external workbooks,
+ * functions), which the caller preserves unmodeled.
+ */
+function parseRangeReference(reference: string, currentSheet: string): RangeReference | null {
+  let rest = reference.trim().replace(/^=/, '');
+  let sheet = currentSheet;
+  const quoted = /^'((?:[^']|'')+)'!(.*)$/.exec(rest);
+  if (quoted) {
+    sheet = quoted[1].replace(/''/g, "'");
+    rest = quoted[2];
+  } else {
+    const bang = rest.indexOf('!');
+    if (bang >= 0) {
+      sheet = rest.slice(0, bang);
+      if (!/^[A-Za-z0-9_.]+$/.test(sheet)) return null;
+      rest = rest.slice(bang + 1);
+    }
+  }
+  const parts = rest.split(':');
+  if (parts.length > 2) return null;
+  const parsePart = (part: string): { row: number; column: number } | null => {
+    const match = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(part.trim());
+    if (!match) return null;
+    return { column: columnIndex(match[1]), row: Number(match[2]) - 1 };
+  };
+  const start = parsePart(parts[0]);
+  const end = parts.length === 2 ? parsePart(parts[1]) : start;
+  if (!start || !end || start.row < 0 || end.row < 0) return null;
+  return {
+    sheet,
+    startRow: Math.min(start.row, end.row),
+    startColumn: Math.min(start.column, end.column),
+    endRow: Math.max(start.row, end.row),
+    endColumn: Math.max(start.column, end.column),
+  };
+}
+
+/** The sheet name a reference points at, or null when it names none. */
+function sheetNameFromReference(reference: string): string | null {
+  const range = parseRangeReference(reference, '');
+  return range && range.sheet !== '' ? range.sheet : null;
+}
+
+/**
+ * The option list a validation formula names: an inline
+ * `"Open,Done"` list, a range on this sheet, the hidden lists
+ * sheet, or another sheet, or a defined name for one of those.
+ * Null when the formula is anything else (INDIRECT, a function, an
+ * external workbook), which the caller preserves unmodeled.
+ */
+function optionsFromFormula(
+  formula: string,
+  currentSheet: string,
+  rowsBySheet: Map<string, SpreadsheetCell[][]>,
+  definedNames: Map<string, string>,
+  depth = 0,
+): string[] | null {
+  const trimmed = formula.trim().replace(/^=/, '');
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    const inner = trimmed.slice(1, -1);
+    const options = normalizeDropdownOptions(inner.split(',').map((option) => option.replace(/""/g, '"')));
+    return options.length > 0 ? options : null;
+  }
+  const range = parseRangeReference(trimmed, currentSheet);
+  if (range) {
+    const rows = rowsBySheet.get(range.sheet);
+    if (!rows) return null;
+    const cells = (range.endRow - range.startRow + 1) * (range.endColumn - range.startColumn + 1);
+    if (cells > MAX_VALIDATION_CELLS) return null;
+    const values: string[] = [];
+    for (let row = range.startRow; row <= range.endRow; row += 1) {
+      for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+        const text = rows[row]?.[column]?.text ?? '';
+        if (text.trim() !== '') values.push(text);
+      }
+    }
+    const options = normalizeDropdownOptions(values);
+    return options.length > 0 ? options : null;
+  }
+  if (depth < 3 && /^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(trimmed)) {
+    const target = definedNames.get(trimmed);
+    if (target) return optionsFromFormula(target, currentSheet, rowsBySheet, definedNames, depth + 1);
+  }
+  return null;
+}
+
+/**
+ * Expand a validation sqref ("B2 B3:B9") to cell positions, capped:
+ * a whole-column or otherwise huge sqref returns null and the
+ * validation is preserved unmodeled rather than modeled partially.
+ */
+function expandSqref(sqref: string): Array<{ row: number; column: number }> | null {
+  const refs = sqref.trim().split(/\s+/).filter(Boolean);
+  if (refs.length === 0 || refs.length > MAX_VALIDATION_REFS) return null;
+  const positions: Array<{ row: number; column: number }> = [];
+  for (const ref of refs) {
+    const range = parseRangeReference(ref, '');
+    if (!range || range.sheet !== '') return null;
+    const cells = (range.endRow - range.startRow + 1) * (range.endColumn - range.startColumn + 1);
+    if (positions.length + cells > MAX_VALIDATION_CELLS) return null;
+    for (let row = range.startRow; row <= range.endRow; row += 1) {
+      for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+        positions.push({ row, column });
+      }
+    }
+  }
+  return positions;
+}
+
+/**
+ * One sheet's native data validation, split into the list
+ * validations modeled as dropdowns and everything else preserved
+ * verbatim for the writer to re-emit, so saving never destroys
+ * validation the app does not model.
+ */
+function parseValidations(
+  entries: Map<string, ZipEntry>,
+  partPath: string,
+  sheetName: string,
+  rowsBySheet: Map<string, SpreadsheetCell[][]>,
+  definedNames: Map<string, string>,
+): { dropdowns?: SpreadsheetDropdowns; preservedValidations?: string[] } {
+  const document = parseXml(entries, partPath, LABEL, false);
+  if (!document || !document.documentElement) return {};
+  const container = descendants(document.documentElement, 'dataValidations', LABEL, 10)[0];
+  if (!container) return {};
+  const dropdowns: SpreadsheetDropdowns = {};
+  const preserved: string[] = [];
+  const serializer = new XMLSerializer();
+  for (const validation of childElements(container, 'dataValidation')) {
+    const preserve = () => {
+      if (preserved.length < MAX_PRESERVED_VALIDATIONS) preserved.push(serializer.serializeToString(validation));
+    };
+    if ((validation.getAttribute('type') || '') !== 'list') {
+      preserve();
+      continue;
+    }
+    const formula = elementText(childElements(validation, 'formula1')[0]).trim();
+    const options = formula ? optionsFromFormula(formula, sheetName, rowsBySheet, definedNames) : null;
+    const positions = expandSqref(validation.getAttribute('sqref') || '');
+    if (!options || !positions) {
+      preserve();
+      continue;
+    }
+    for (const position of positions) {
+      if (Object.keys(dropdowns).length >= MAX_VALIDATION_CELLS) break;
+      dropdowns[dropdownKey(position.row, position.column)] = {
+        options: [...options],
+        defaultValue: DEFAULT_DROPDOWN_VALUE,
+      };
+    }
+  }
+  return {
+    dropdowns: Object.keys(dropdowns).length > 0 ? dropdowns : undefined,
+    preservedValidations: preserved.length > 0 ? preserved : undefined,
+  };
+}
+
+export interface XlsxSheetPart {
+  name: string;
+  partPath: string;
+  /** The sheet element's state: "hidden", "veryHidden", or undefined when visible. */
+  state?: string;
+  /**
+   * True for the hidden sheet holding dropdown option lists (named
+   * by the marker defined name, or the standard lists name in a
+   * hidden state). It is storage, not a user sheet.
+   */
+  isDropdownLists?: boolean;
+}
+
 /** Ordered sheet names and worksheet part paths for a workbook's entries. */
-export function xlsxSheetParts(entries: Map<string, ZipEntry>): Array<{ name: string; partPath: string }> {
+export function xlsxSheetParts(entries: Map<string, ZipEntry>): XlsxSheetPart[] {
   const workbookDocument = parseXml(entries, 'xl/workbook.xml', LABEL);
-  if (!workbookDocument || !workbookDocument.documentElement)
-    invalid(`The ${LABEL} part xl/workbook.xml is missing.`);
+  if (!workbookDocument || !workbookDocument.documentElement) invalid(`The ${LABEL} part xl/workbook.xml is missing.`);
 
   const relsDocument = parseXml(entries, 'xl/_rels/workbook.xml.rels', LABEL, false);
   const relTargets = new Map<string, string>();
@@ -275,22 +480,39 @@ export function xlsxSheetParts(entries: Map<string, ZipEntry>): Array<{ name: st
   // One slot per <sheet> element, filled in sheet order so the returned
   // parts stay in tab order. A slot stays empty for a skipped
   // non-worksheet sheet.
-  const slots: Array<{ name: string; partPath: string } | undefined> = sheetElements.map(() => undefined);
-  const unresolved: Array<{ name: string; index: number }> = [];
+  const slots: Array<XlsxSheetPart | undefined> = sheetElements.map(() => undefined);
+  const unresolved: Array<{ name: string; index: number; state?: string }> = [];
+  // The hidden dropdown-lists sheet is identified by the marker
+  // defined name when there is one (the writers use a suffixed name
+  // when a visible user sheet already holds the standard name), and
+  // otherwise by the standard name in a hidden state. A visible
+  // sheet with the standard name is the user's own and stays.
+  const markerTarget = xlsxDefinedNames(entries).get(DROPDOWN_MARKER_DEFINED_NAME);
+  const listsSheetName = markerTarget ? sheetNameFromReference(markerTarget) : null;
+  const describe = (name: string, partPath: string, state: string | undefined): XlsxSheetPart => ({
+    name,
+    partPath,
+    state,
+    isDropdownLists:
+      name === listsSheetName || (name === DROPDOWN_LISTS_SHEET_NAME && (state === 'hidden' || state === 'veryHidden'))
+        ? true
+        : undefined,
+  });
   sheetElements.forEach((sheetElement, index) => {
     const name = sheetElement.getAttribute('name') || 'Sheet';
+    const state = sheetElement.getAttribute('state') || undefined;
     const id = relId(sheetElement);
     if (id && nonWorksheetIds.has(id)) return;
     const target = id ? relTargets.get(id) : undefined;
     if (!target) {
-      unresolved.push({ name, index });
+      unresolved.push({ name, index, state });
       return;
     }
     const partPath = `xl/${target}`;
     if (usedPartPaths.has(partPath)) invalid(`The ${LABEL} workbook lists the same worksheet twice.`);
     usedPartPaths.add(partPath);
     if (!entries.has(partPath)) invalid(`The ${LABEL} part ${partPath} is missing.`);
-    slots[index] = { name, partPath };
+    slots[index] = describe(name, partPath, state);
   });
 
   // Resolve the sheets the relationships could not place. The old code
@@ -310,19 +532,19 @@ export function xlsxSheetParts(entries: Map<string, ZipEntry>): Array<{ name: st
     const guessed = `xl/worksheets/sheet${sheet.index + 1}.xml`;
     if (entries.has(guessed) && !usedPartPaths.has(guessed)) {
       usedPartPaths.add(guessed);
-      slots[sheet.index] = { name: sheet.name, partPath: guessed };
+      slots[sheet.index] = describe(sheet.name, guessed, sheet.state);
       continue;
     }
     const unclaimed = worksheetParts.filter((part) => !usedPartPaths.has(part));
     if (unclaimed.length === 1) {
       usedPartPaths.add(unclaimed[0]);
-      slots[sheet.index] = { name: sheet.name, partPath: unclaimed[0] };
+      slots[sheet.index] = describe(sheet.name, unclaimed[0], sheet.state);
       continue;
     }
     if (entries.has(guessed)) continue;
     invalid(`The ${LABEL} part ${guessed} is missing.`);
   }
-  const parts = slots.filter((slot): slot is { name: string; partPath: string } => slot !== undefined);
+  const parts = slots.filter((slot): slot is XlsxSheetPart => slot !== undefined);
   if (!parts.length) invalid(`The ${LABEL} workbook contains no worksheets.`);
   return parts;
 }
@@ -339,9 +561,47 @@ export function parseXlsxWorkbook(bytes: Buffer): SpreadsheetWorkbook {
     unsupportedFeatures: [],
     truncated: false,
   };
+  const userParts = parts.filter((part) => !part.isDropdownLists);
+  if (!userParts.length) invalid(`The ${LABEL} workbook contains no worksheets.`);
+  // Every sheet's rows, the hidden lists sheet included, so a
+  // validation range can resolve against any of them. The lists
+  // sheet parses under its own truncation state: its option cells
+  // must not eat the user sheets' cell budget.
+  const rowsBySheet = new Map<string, SpreadsheetCell[][]>();
+  const parsedByPart = new Map<string, SpreadsheetSheet>();
   for (const part of parts) {
-    workbook.sheets.push(parseSheet(entries, part.partPath, part.name, sharedStrings, styles, state));
+    if (part.isDropdownLists) {
+      const listsState = { cells: 0, truncated: false, truncationReason: undefined as string | undefined };
+      const listsSheet = parseSheet(entries, part.partPath, part.name, sharedStrings, styles, listsState);
+      rowsBySheet.set(part.name, listsSheet.rows);
+    }
+  }
+  for (const part of userParts) {
+    const sheet = parseSheet(entries, part.partPath, part.name, sharedStrings, styles, state);
+    parsedByPart.set(part.partPath, sheet);
+    if (!rowsBySheet.has(part.name)) rowsBySheet.set(part.name, sheet.rows);
+    workbook.sheets.push(sheet);
     if (state.truncated) break;
+  }
+  // Native list validation becomes each sheet's dropdowns; the rest
+  // is preserved verbatim for the writer. The hidden lists sheet is
+  // not a user sheet and never appears in the workbook.
+  const definedNames = xlsxDefinedNames(entries);
+  if (parts.some((part) => part.isDropdownLists) || definedNames.has(DROPDOWN_MARKER_DEFINED_NAME)) {
+    workbook.dropdownsInFile = true;
+  }
+  for (const part of userParts) {
+    const sheet = parsedByPart.get(part.partPath);
+    if (!sheet) continue;
+    const { dropdowns, preservedValidations } = parseValidations(
+      entries,
+      part.partPath,
+      part.name,
+      rowsBySheet,
+      definedNames,
+    );
+    if (dropdowns) sheet.dropdowns = dropdowns;
+    if (preservedValidations) sheet.preservedValidations = preservedValidations;
   }
   workbook.truncated = state.truncated;
   if (state.truncationReason) workbook.truncationReason = state.truncationReason;

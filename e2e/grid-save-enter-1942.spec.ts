@@ -205,8 +205,14 @@ test('spreadsheet Ctrl+S mid-edit commits first, editor Enter goes to the next r
     const sidecar = JSON.parse(
       readFileSync(path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json'), 'utf8'),
     ) as Record<string, unknown>;
+    // The seeded legacy option array migrates to a definition
+    // object with the default label on its way through the copy.
     expect(sidecar['Data/Budget copy.csv']).toEqual({
-      'Budget copy': { row: 0, column: 0, dropdowns: { '1:2': ['Open', 'Done'] } },
+      'Budget copy': {
+        row: 0,
+        column: 0,
+        dropdowns: { '1:2': { options: ['Open', 'Done'], defaultValue: 'Select' } },
+      },
     });
 
     // The copied dropdown works in the duplicate.

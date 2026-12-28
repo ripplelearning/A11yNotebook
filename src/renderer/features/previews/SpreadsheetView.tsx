@@ -37,10 +37,15 @@ import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
 import { useAssertiveAnnouncer } from '../../utils/use-assertive-announcer';
 import {
+  cloneDropdownDefinition,
+  cloneSpreadsheetDropdowns,
+  dropdownAt,
   dropdownOptionsAt,
+  mergeDropdownDefinitions,
   shiftDropdownsForDelete,
   shiftDropdownsForInsert,
   withDropdown,
+  type DropdownDefinition,
 } from '../../../shared/spreadsheet-dropdowns';
 import { SpreadsheetDropdownDialog, SpreadsheetDropdownList } from './SpreadsheetDropdown';
 import { isEmptyHeaderOverrides, type SpreadsheetHeadersBySheet } from '../../../shared/spreadsheet-headers';
@@ -85,8 +90,49 @@ function copyWorkbook(workbook: SpreadsheetWorkbook): SpreadsheetWorkbook {
       rows: sheet.rows.map((row) => row.map((cell) => ({ ...cell }))),
       mergedCells: [...sheet.mergedCells],
       columnWidths: sheet.columnWidths.map((entry) => ({ ...entry })),
+      dropdowns: cloneSpreadsheetDropdowns(sheet.dropdowns),
+      preservedValidations: sheet.preservedValidations ? [...sheet.preservedValidations] : undefined,
     })),
   };
+}
+
+/**
+ * A polite confirmation delayed past the focused cell's own
+ * re-announcement: clear immediately, set the text after about
+ * 450 ms, and let the caller return focus to the cell before calling
+ * this (the recipe the tag and view announcements already pass
+ * speech retest with). Dropdown created/removed and Delete-key
+ * removal confirmations go through here instead of the assertive
+ * region, which the December 28, 2026 retest did not hear for
+ * exactly those actions. This is deliberately local to the
+ * spreadsheet view while the shared announcer is being reworked, so
+ * the two changes merge without either depending on the other's
+ * shape; consolidating onto the shared region can follow once this
+ * passes speech retest.
+ */
+const POLITE_ANNOUNCE_DELAY_MS = 450;
+
+function usePoliteDelayedAnnouncer(): {
+  politeMessage: string;
+  announcePoliteDelayed: (message: string) => void;
+} {
+  const [politeMessage, setPoliteMessage] = useState('');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  const announcePoliteDelayed = useCallback((message: string) => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    setPoliteMessage('');
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setPoliteMessage(message);
+    }, POLITE_ANNOUNCE_DELAY_MS);
+  }, []);
+  return { politeMessage, announcePoliteDelayed };
 }
 
 const FIRST_CELL: GridSelection = {
@@ -132,6 +178,7 @@ export default function SpreadsheetView({
   // the polite message was spoken over and never heard (December 22,
   // 2026 retest). See utils/use-assertive-announcer.
   const { assertiveMessage, announceAssertive } = useAssertiveAnnouncer();
+  const { politeMessage, announcePoliteDelayed } = usePoliteDelayedAnnouncer();
   // The cell whose dropdown is being created/edited in the dialog, and
   // the cell whose dropdown list is open (Alt+Down Arrow).
   const [dropdownDialog, setDropdownDialog] = useState<{ row: number; column: number } | null>(null);
@@ -187,7 +234,7 @@ export default function SpreadsheetView({
     text: string;
     rows: number;
     columns: number;
-    dropdowns: Map<string, string[]>;
+    dropdowns: Map<string, DropdownDefinition>;
   } | null>(null);
 
   /**
@@ -261,11 +308,42 @@ export default function SpreadsheetView({
     ])
       .then(([loaded, stored]) => {
         if (cancelled) return;
+        // The dropdowns in force merge the file's native validation
+        // with the sidecar (see mergeDropdownDefinitions): once the
+        // file carries native dropdown storage it is authoritative,
+        // so a dropdown removed in Excel or Google Sheets does not
+        // return from a stale sidecar, and the sidecar only supplies
+        // each Default Value label. Before that, sidecar-only
+        // dropdowns from an older version are kept and migrate into
+        // the file on the next save.
+        const bySheet: SpreadsheetHeadersBySheet = {};
         if (stored) {
-          for (const [sheetName, overrides] of Object.entries(stored)) {
-            headerOverridesRef.current.set(sheetName, overrides);
-          }
-          setHeaderOverrides(stored[loaded.sheets[0]?.name ?? ''] ?? {});
+          for (const [sheetName, overrides] of Object.entries(stored)) bySheet[sheetName] = overrides;
+        }
+        for (const sheet of loaded.sheets) {
+          const merged = mergeDropdownDefinitions(
+            sheet.dropdowns,
+            stored?.[sheet.name]?.dropdowns,
+            loaded.dropdownsInFile === true,
+          );
+          const overrides: HeaderOverrides = { ...stored?.[sheet.name] };
+          if (merged) overrides.dropdowns = merged;
+          else delete overrides.dropdowns;
+          if (isEmptyHeaderOverrides(overrides)) delete bySheet[sheet.name];
+          else bySheet[sheet.name] = overrides;
+        }
+        for (const [sheetName, overrides] of Object.entries(bySheet)) {
+          headerOverridesRef.current.set(sheetName, overrides);
+        }
+        setHeaderOverrides(bySheet[loaded.sheets[0]?.name ?? ''] ?? {});
+        // Write the merged state back when it differs from what was
+        // stored — a stale sidecar entry dropped, a legacy option
+        // array migrated, a native list's label recorded — so the
+        // sidecar never resurrects what the file no longer holds.
+        // Only when the stored state actually loaded: a failed read
+        // must not wipe it.
+        if (stored && JSON.stringify(bySheet) !== JSON.stringify(stored)) {
+          void vault.saveSpreadsheetHeaders?.(path, bySheet).catch(() => undefined);
         }
         setWorkbook(loaded);
         setSheetIndex(0);
@@ -326,13 +404,36 @@ export default function SpreadsheetView({
     if (!current || (!dirty && !commitChanged)) return;
     setSaving(true);
     try {
+      // The working dropdown definitions ride into the saved model
+      // here, per sheet, so the writers emit them as native
+      // validation. The view's own state keeps them in the header
+      // overrides (with the sidecar) while editing; this copy is the
+      // one place the two meet, so they cannot drift apart mid-edit.
+      const toSave = copyWorkbook(current);
+      let anyDropdowns = false;
+      for (const sheet of toSave.sheets) {
+        const definitions = headerOverridesRef.current.get(sheet.name)?.dropdowns;
+        sheet.dropdowns = cloneSpreadsheetDropdowns(definitions);
+        if (sheet.dropdowns) anyDropdowns = true;
+      }
+      if (anyDropdowns) toSave.dropdownsInFile = true;
       if (current.sourceFormat === 'xls') {
-        const created = await window.a11yNotebook!.vault.saveSpreadsheetAsXlsx(path, current);
+        const created = await window.a11yNotebook!.vault.saveSpreadsheetAsXlsx(path, toSave);
         setDirty(false);
         announce(`Saved as ${created.split('/').at(-1)}. The original .xls file is unchanged.`);
+        // The new .xlsx carries the lists natively; record the
+        // definitions (their Default Value labels) under its path
+        // too, or the labels would reset to Select on reopen.
+        const bySheet: SpreadsheetHeadersBySheet = {};
+        for (const [sheetName, overrides] of headerOverridesRef.current) {
+          if (!isEmptyHeaderOverrides(overrides)) bySheet[sheetName] = overrides;
+        }
+        if (Object.keys(bySheet).length > 0) {
+          void window.a11yNotebook?.vault.saveSpreadsheetHeaders?.(created, bySheet).catch(() => undefined);
+        }
         onFileCreated?.(created);
       } else {
-        await window.a11yNotebook!.vault.saveSpreadsheet(path, current);
+        await window.a11yNotebook!.vault.saveSpreadsheet(path, toSave);
         setDirty(false);
         announce(`Saved ${path.split('/').at(-1)}.`);
       }
@@ -480,6 +581,19 @@ export default function SpreadsheetView({
     void persistHeaderOverrides();
   };
 
+  /**
+   * A dropdown was created, edited, removed, cut, or pasted: the
+   * workbook is dirty even when no cell value changed, so Ctrl+S
+   * writes the file and the native validation in it, and the file
+   * counts as carrying native dropdown storage from here on (the
+   * writers keep its marker even if the last dropdown is removed,
+   * so an external removal is never undone by the sidecar).
+   */
+  const markDropdownChange = () => {
+    setDirty(true);
+    setWorkbook((current) => (current && !current.dropdownsInFile ? { ...current, dropdownsInFile: true } : current));
+  };
+
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
     setCellMenu({ row, column, x, y });
     setSelection({ anchor: { row, column }, active: { row, column } });
@@ -594,9 +708,7 @@ export default function SpreadsheetView({
         name,
         {
           ...overrides,
-          dropdowns: overrides.dropdowns
-            ? Object.fromEntries(Object.entries(overrides.dropdowns).map(([key, options]) => [key, [...options]]))
-            : undefined,
+          dropdowns: cloneSpreadsheetDropdowns(overrides.dropdowns),
         },
       ]),
     );
@@ -719,11 +831,16 @@ export default function SpreadsheetView({
     // the range's top-left cell, so pasting duplicates the dropdown
     // on the pasted cell(s). They only apply when the pasted text is
     // this copy's text (see pasteClipboard).
-    const copiedDropdowns = new Map<string, string[]>();
+    const copiedDropdowns = new Map<string, DropdownDefinition>();
     for (let row = range.startRow; row <= range.endRow; row += 1) {
       for (let column = range.startColumn; column <= range.endColumn; column += 1) {
-        const options = dropdownOptionsAt(headerOverrides.dropdowns, row, column);
-        if (options) copiedDropdowns.set(`${row - range.startRow}:${column - range.startColumn}`, [...options]);
+        const definition = dropdownAt(headerOverrides.dropdowns, row, column);
+        if (definition) {
+          copiedDropdowns.set(
+            `${row - range.startRow}:${column - range.startColumn}`,
+            cloneDropdownDefinition(definition),
+          );
+        }
       }
     }
     internalClipboardDropdownsRef.current = {
@@ -755,8 +872,8 @@ export default function SpreadsheetView({
         return;
       }
       // A cut moves the dropdown with the value: the source cells
-      // lose theirs, and pasting places it on the target. (Delete, by
-      // contrast, clears only the value and keeps the dropdown.)
+      // lose theirs, and pasting places it on the target. (Backspace,
+      // by contrast, clears only the value and keeps the dropdown.)
       if (copiedDropdowns.size > 0) {
         let dropdowns = headerOverrides.dropdowns;
         for (let row = range.startRow; row <= range.endRow; row += 1) {
@@ -768,6 +885,7 @@ export default function SpreadsheetView({
         if (dropdowns) next.dropdowns = dropdowns;
         else delete next.dropdowns;
         storeHeaderOverrides(next);
+        markDropdownChange();
       }
       announce(
         wrote
@@ -794,7 +912,14 @@ export default function SpreadsheetView({
     if (!sheet) return;
     let text: string | null = await readSystemClipboard();
     if (text === null) text = internalClipboardRef.current;
-    if (text === null || text === '') {
+    // Copying an unchosen dropdown cell puts its underlying empty
+    // value on the clipboard; pasting that empty text still
+    // duplicates the dropdown, so it is not "nothing to paste".
+    const copiedEmptyDropdown =
+      text === '' &&
+      internalClipboardDropdownsRef.current?.text === '' &&
+      internalClipboardDropdownsRef.current.dropdowns.size > 0;
+    if (text === null || (text === '' && !copiedEmptyDropdown)) {
       announce('Nothing to paste.');
       return;
     }
@@ -850,13 +975,14 @@ export default function SpreadsheetView({
       let dropdowns = headerOverrides.dropdowns;
       for (let offset = 0; offset <= endRow - startRow; offset += 1) {
         for (let columnOffset = 0; columnOffset <= endColumn - startColumn; columnOffset += 1) {
-          const options = pasteDropdowns.get(fillSelection ? '0:0' : `${offset}:${columnOffset}`);
-          if (options) {
-            dropdowns = withDropdown(dropdowns, startRow + offset, startColumn + columnOffset, options);
+          const definition = pasteDropdowns.get(fillSelection ? '0:0' : `${offset}:${columnOffset}`);
+          if (definition) {
+            dropdowns = withDropdown(dropdowns, startRow + offset, startColumn + columnOffset, definition);
           }
         }
       }
       storeHeaderOverrides({ ...headerOverrides, dropdowns });
+      markDropdownChange();
     }
     const pastedRange = {
       startRow,
@@ -874,15 +1000,65 @@ export default function SpreadsheetView({
   };
 
   /**
-   * Clear the selection's contents (Delete/Backspace in navigation
-   * mode), undoable via Ctrl+Z. Clearing a dropdown cell removes
-   * only its value; the dropdown stays, so the cell can be chosen
-   * from again. Removing the dropdown itself is the context menu's
-   * Remove dropdown.
+   * Clear the selection in navigation mode, undoable via Ctrl+Z.
+   * Backspace clears values only: a dropdown stays, and its Default
+   * Value label shows again. Delete also removes the dropdown from
+   * every cell in the selection that has one — including a dropdown
+   * cell that is already empty — while plain cells clear as usual.
+   * Either way it is one atomic undo step covering values and
+   * definitions together. (In the editor and in the open dropdown
+   * list, Backspace keeps its text-editing meaning; those handlers
+   * never reach here.)
    */
-  const clearSelection = () => {
+  const clearSelection = (removeDropdowns: boolean) => {
     if (!sheet) return;
     const range = normalizeSelection(selection);
+    let dropdownCount = 0;
+    for (let row = range.startRow; row <= range.endRow; row += 1) {
+      for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+        if (dropdownAt(headerOverrides.dropdowns, row, column)) dropdownCount += 1;
+      }
+    }
+    if (removeDropdowns && dropdownCount > 0) {
+      const current = workbookRef.current;
+      if (!current) return;
+      const nextWorkbook = copyWorkbook(current);
+      const targetSheet = nextWorkbook.sheets[sheetIndex];
+      if (!targetSheet) return;
+      for (let row = range.startRow; row <= range.endRow; row += 1) {
+        for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+          const targetRow = targetSheet.rows[row];
+          const cell = targetRow?.[column];
+          if (cell && cell.text !== '') targetRow[column] = applyCellEdit(cell, '');
+        }
+      }
+      let dropdowns = headerOverrides.dropdowns;
+      for (let row = range.startRow; row <= range.endRow; row += 1) {
+        for (let column = range.startColumn; column <= range.endColumn; column += 1) {
+          dropdowns = withDropdown(dropdowns, row, column, undefined);
+        }
+      }
+      // One undo step for the values and the definitions together:
+      // record the state before either changes, then apply both.
+      pushUndoStep();
+      nextWorkbook.dropdownsInFile = true;
+      setWorkbook(nextWorkbook);
+      const next: HeaderOverrides = { ...headerOverrides };
+      if (dropdowns) next.dropdowns = dropdowns;
+      else delete next.dropdowns;
+      storeHeaderOverrides(next);
+      setDirty(true);
+      // Focus stays on the cell; the confirmation is polite and
+      // delayed past the cell's own re-announcement.
+      if (range.startRow === range.endRow && range.startColumn === range.endColumn) {
+        announcePoliteDelayed(`Dropdown removed from cell ${cellReference(range.startRow, range.startColumn)}.`);
+      } else {
+        announcePoliteDelayed(
+          `Cleared ${describeRange(range)} and removed ${dropdownCount} ${dropdownCount === 1 ? 'dropdown' : 'dropdowns'}.`,
+        );
+      }
+      return;
+    }
     const cleared = updateWorkbook((next) => {
       const targetSheet = next.sheets[sheetIndex];
       if (!targetSheet) return false;
@@ -899,7 +1075,12 @@ export default function SpreadsheetView({
       }
       return changed;
     });
-    announce(cleared ? `Cleared ${describeRange(range)}.` : `${describeRange(range)} is already empty.`);
+    const message = cleared ? `Cleared ${describeRange(range)}.` : `${describeRange(range)} is already empty.`;
+    // Clearing a dropdown cell's value re-announces the cell with its
+    // Default Value label; the confirmation queues politely behind
+    // that readout instead of racing it.
+    if (dropdownCount > 0) announcePoliteDelayed(message);
+    else announce(message);
   };
 
   // Tab past the last column and Enter past the last row grow the
@@ -1137,7 +1318,7 @@ export default function SpreadsheetView({
         setDropdownFilterSeed('');
         setDropdownList({ row, column });
       } else {
-        announceAssertive(
+        announcePoliteDelayed(
           `Cell ${cellReference(row, column)} has no dropdown. Use the cell context menu to create one.`,
         );
       }
@@ -1303,12 +1484,13 @@ export default function SpreadsheetView({
       case 'Delete':
       case 'Backspace': {
         // Shift+Delete is permanent delete (an app-level key): leave
-        // it alone. A plain Delete or Backspace clears the focused
-        // cell — or every cell in a selected range — and Ctrl+Z
-        // restores it.
+        // it alone. A plain Backspace clears the focused cell's
+        // value — or every value in a selected range — keeping any
+        // dropdown; a plain Delete clears the value and removes the
+        // dropdown itself. Ctrl+Z restores either.
         if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
         event.preventDefault();
-        clearSelection();
+        clearSelection(event.key === 'Delete');
         break;
       }
       case 'F2': {
@@ -1657,18 +1839,25 @@ export default function SpreadsheetView({
     cellRefs.current.get(`${row}:${column}`)?.focus();
   };
 
-  /** Create or replace one cell's dropdown, undoable and persisted in the sidecar. */
-  const saveDropdown = (row: number, column: number, options: string[]) => {
-    const existed = dropdownOptionsAt(headerOverrides.dropdowns, row, column) !== undefined;
+  /**
+   * Create or replace one cell's dropdown, undoable, persisted in the
+   * sidecar, and marking the workbook dirty so Ctrl+S writes the
+   * native validation into the file. Focus returns to the cell
+   * before the polite confirmation is queued, so the confirmation is
+   * heard after the cell readout instead of racing it.
+   */
+  const saveDropdown = (row: number, column: number, definition: DropdownDefinition) => {
+    const existed = dropdownAt(headerOverrides.dropdowns, row, column) !== undefined;
     pushUndoStep();
     storeHeaderOverrides({
       ...headerOverrides,
-      dropdowns: withDropdown(headerOverrides.dropdowns, row, column, options),
+      dropdowns: withDropdown(headerOverrides.dropdowns, row, column, definition),
     });
+    markDropdownChange();
     setDropdownDialog(null);
     focusCell(row, column);
-    announceAssertive(
-      `${existed ? 'Dropdown updated' : 'Dropdown created'} for cell ${cellReference(row, column)} with ${options.length} ${options.length === 1 ? 'option' : 'options'}. Press Alt+Down Arrow to choose a value.`,
+    announcePoliteDelayed(
+      `${existed ? 'Dropdown updated' : 'Dropdown created'} for cell ${cellReference(row, column)} with ${definition.options.length} ${definition.options.length === 1 ? 'option' : 'options'}. Press Alt+Down Arrow to choose a value.`,
     );
   };
 
@@ -1679,8 +1868,11 @@ export default function SpreadsheetView({
     if (dropdowns) next.dropdowns = dropdowns;
     else delete next.dropdowns;
     storeHeaderOverrides(next);
-    announceAssertive(`Dropdown removed from cell ${cellReference(row, column)}.`);
+    markDropdownChange();
+    // Focus first, then the polite confirmation queues behind the
+    // cell readout.
     closeCellMenu();
+    announcePoliteDelayed(`Dropdown removed from cell ${cellReference(row, column)}.`);
   };
 
   /** Put a chosen dropdown value in the cell, undoable like any edit. */
@@ -1723,6 +1915,15 @@ export default function SpreadsheetView({
       */}
       <span aria-live="assertive" aria-atomic="true" className="visually-hidden">
         {assertiveMessage}
+      </span>
+      {/*
+        Polite delayed confirmations (dropdown created, updated, or
+        removed): focus returns to the cell first, then this text
+        lands about 450 ms later and queues behind the cell readout.
+        See usePoliteDelayedAnnouncer above.
+      */}
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {politeMessage}
       </span>
       <p>
         {workbook.sourceFormat === 'xls'
@@ -1878,9 +2079,18 @@ export default function SpreadsheetView({
                     // readout on top of the coordinate the cell's own
                     // label already carries.
                     const flags = headerFlags(headerRow, headerColumn, rowIndex, columnIndex);
-                    const hasDropdown =
-                      dropdownOptionsAt(headerOverrides.dropdowns, rowIndex, columnIndex) !== undefined;
-                    const cellLabel = hasDropdown ? `${label}, has dropdown` : label;
+                    const definition = dropdownAt(headerOverrides.dropdowns, rowIndex, columnIndex);
+                    const hasDropdown = definition !== undefined;
+                    // An unchosen dropdown cell shows and speaks its
+                    // Default Value label in place of "empty" — a
+                    // display label only; the cell's real value stays
+                    // empty, so copy and other programs see blank.
+                    const displayText = cell?.text || (definition ? definition.defaultValue : '');
+                    const displayLabel =
+                      !cell?.text && definition
+                        ? describeCell(rowIndex, columnIndex, { ...cell, text: definition.defaultValue }, merged)
+                        : label;
+                    const cellLabel = hasDropdown ? `${displayLabel}, has dropdown` : displayLabel;
                     const describedBy =
                       [
                         flags.columnHeader ? columnHeaderId : '',
@@ -1909,7 +2119,7 @@ export default function SpreadsheetView({
                         onBlur={() => commitEdit('stay')}
                       />
                     ) : (
-                      (cell?.text ?? '')
+                      displayText
                     );
                     const cellRef = (el: HTMLTableCellElement | null) => {
                       if (el) cellRefs.current.set(`${rowIndex}:${columnIndex}`, el);
@@ -2051,7 +2261,10 @@ export default function SpreadsheetView({
         <SpreadsheetDropdownDialog
           cellReference={cellReference(dropdownDialog.row, dropdownDialog.column)}
           initialOptions={dropdownOptionsAt(headerOverrides.dropdowns, dropdownDialog.row, dropdownDialog.column) ?? []}
-          onSave={(options) => saveDropdown(dropdownDialog.row, dropdownDialog.column, options)}
+          initialDefaultValue={
+            dropdownAt(headerOverrides.dropdowns, dropdownDialog.row, dropdownDialog.column)?.defaultValue ?? ''
+          }
+          onSave={(definition) => saveDropdown(dropdownDialog.row, dropdownDialog.column, definition)}
           onCancel={() => {
             const { row, column } = dropdownDialog;
             setDropdownDialog(null);

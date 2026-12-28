@@ -4,6 +4,8 @@ import AttachmentView from '../renderer/features/previews/AttachmentView';
 import type { SpreadsheetWorkbook } from '../shared/spreadsheet';
 import {
   filterDropdownOptions,
+  mergeDropdownDefinitions,
+  normalizeDropdownDefinition,
   normalizeDropdownOptions,
   normalizeSpreadsheetDropdowns,
   shiftDropdownsForDelete,
@@ -11,10 +13,13 @@ import {
 } from '../shared/spreadsheet-dropdowns';
 import { isEmptyHeaderOverrides, normalizeHeaderOverrides } from '../shared/spreadsheet-headers';
 
-// 1.9.41 spreadsheet batch: header structure NVDA recognizes,
-// assertive assignment confirmations, Insert row above / Insert
-// column to the left, and cell dropdowns (create/edit/remove,
-// Alt+Down Arrow to choose, copy/paste duplicates).
+// Spreadsheet batch: header structure NVDA recognizes, assertive
+// assignment confirmations, Insert row above / Insert column to the
+// left, and cell dropdowns (create/edit/remove, Alt+Down Arrow to
+// choose, copy/paste duplicates). 1.9.42: Default Value labels,
+// Delete removes the dropdown while Backspace only clears its
+// value, polite delayed dropdown confirmations, and native
+// validation merging with the sidecar on open.
 
 const workbook: SpreadsheetWorkbook = {
   sourceFormat: 'xlsx',
@@ -63,6 +68,18 @@ function renderSheet() {
 async function expectAssertive(message: string) {
   const region = await screen.findByText(message);
   expect(region).toHaveAttribute('aria-live', 'assertive');
+}
+
+/** Dropdown confirmations land in the polite delayed region. */
+async function expectPolite(message: string) {
+  await waitFor(
+    () => {
+      const region = screen.getByText(message);
+      expect(region).toHaveAttribute('role', 'status');
+      expect(region).toHaveAttribute('aria-live', 'polite');
+    },
+    { timeout: 3000 },
+  );
 }
 
 function openMenu(cell: HTMLElement) {
@@ -150,14 +167,14 @@ describe('insert row above and column to the left', () => {
     expect(document.activeElement).toHaveAttribute('aria-label', 'empty, B2');
     // The header row and the dropdown shifted with their cells.
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 2, dropdowns: { '2:1': ['Open', 'Done'] } },
+      Budget: { row: 2, dropdowns: { '2:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
     expect(screen.getByLabelText('Rent, A3').getAttribute('role')).toBe('columnheader');
     // Undo restores the cells and the assignments together.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { row: 1, dropdowns: { '1:1': ['Open', 'Done'] } },
+      Budget: { row: 1, dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
   });
 
@@ -177,7 +194,7 @@ describe('insert row above and column to the left', () => {
     expect(screen.getByLabelText('Open, C2, has dropdown')).toBeInTheDocument();
     expect(document.activeElement).toHaveAttribute('aria-label', 'empty, B2');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { column: 2, dropdowns: { '1:2': ['Open', 'Done'] } },
+      Budget: { column: 2, dropdowns: { '1:2': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
   });
 });
@@ -196,8 +213,11 @@ describe('cell dropdowns', () => {
     const menu = openMenu(b2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Create dropdown' }));
     const dialog = screen.getByRole('dialog', { name: 'Create dropdown for cell B2' });
+    // Default Value is the first field and takes focus first.
+    const defaultField = within(dialog).getByLabelText(/Default Value/);
+    expect(document.activeElement).toBe(defaultField);
+    fireEvent.change(defaultField, { target: { value: 'Status' } });
     const first = within(dialog).getByLabelText(/Option 1/);
-    expect(document.activeElement).toBe(first);
     fireEvent.change(first, { target: { value: 'Open' } });
     fireEvent.change(within(dialog).getByLabelText(/Option 2/), { target: { value: 'Done' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add option' }));
@@ -210,10 +230,13 @@ describe('cell dropdowns', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add option' }));
     fireEvent.change(within(dialog).getByLabelText(/Option 3/), { target: { value: 'Deferred' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create dropdown' }));
-    await expectAssertive('Dropdown created for cell B2 with 3 options. Press Alt+Down Arrow to choose a value.');
+    await expectPolite('Dropdown created for cell B2 with 3 options. Press Alt+Down Arrow to choose a value.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { dropdowns: { '1:1': ['Open', 'Done', 'Deferred'] } },
+      Budget: { dropdowns: { '1:1': { options: ['Open', 'Done', 'Deferred'], defaultValue: 'Status' } } },
     });
+    // Creating a dropdown marks the workbook dirty, so Ctrl+S writes
+    // the native validation into the file.
+    expect(screen.getByRole('button', { name: /Save spreadsheet/ })).toBeEnabled();
     // The cell announces it has a dropdown, with the key to open it.
     const cell = screen.getByLabelText('Open, B2, has dropdown');
     const describedBy = cell.getAttribute('aria-describedby') ?? '';
@@ -280,7 +303,7 @@ describe('cell dropdowns', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
-  it('edits and removes a dropdown from the context menu; Delete keeps it, clearing only the value', async () => {
+  it('Backspace clears the value keeping the dropdown; edit changes the default; Delete removes both', async () => {
     const saveSpreadsheetHeaders = vi.fn(async () => undefined);
     stubVault({
       getSpreadsheetHeaders: vi.fn(async () => ({
@@ -290,25 +313,206 @@ describe('cell dropdowns', () => {
     });
     renderSheet();
     const cell = await screen.findByLabelText('Open, B2, has dropdown');
-    // Delete clears the value; the dropdown stays.
+    // Backspace clears the value; the dropdown stays and its Default
+    // Value label (Select, migrated from the legacy list) is spoken
+    // in place of "empty".
     fireEvent.click(cell);
-    fireEvent.keyDown(cell, { key: 'Delete' });
-    const cleared = await screen.findByLabelText('empty, B2, has dropdown');
+    fireEvent.keyDown(cell, { key: 'Backspace' });
+    const cleared = await screen.findByLabelText('Select, B2, has dropdown');
+    expect(cleared.textContent).toBe('Select');
+    await expectPolite('Cleared B2.');
     const menu = openMenu(cleared);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Edit dropdown' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit dropdown for cell B2' });
+    // The Default Value field is first, focused, and preserves the
+    // current label for editing.
+    const defaultField = within(dialog).getByLabelText(/Default Value/);
+    expect(document.activeElement).toBe(defaultField);
+    expect(defaultField).toHaveValue('Select');
+    fireEvent.change(defaultField, { target: { value: 'Status' } });
     expect(within(dialog).getByLabelText(/Option 1/)).toHaveValue('Open');
     fireEvent.change(within(dialog).getByLabelText(/Option 2/), { target: { value: 'Closed' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save dropdown' }));
-    await expectAssertive('Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
+    await expectPolite('Dropdown updated for cell B2 with 2 options. Press Alt+Down Arrow to choose a value.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { dropdowns: { '1:1': ['Open', 'Closed'] } },
+      Budget: { dropdowns: { '1:1': { options: ['Open', 'Closed'], defaultValue: 'Status' } } },
     });
-    const menu2 = openMenu(screen.getByLabelText('empty, B2, has dropdown'));
-    fireEvent.click(within(menu2).getByRole('menuitem', { name: 'Remove dropdown' }));
-    await expectAssertive('Dropdown removed from cell B2.');
+    expect(screen.getByLabelText('Status, B2, has dropdown')).toBeInTheDocument();
+    // Delete on the already-empty dropdown cell removes the dropdown
+    // itself, in one undoable step.
+    const statusCell = screen.getByLabelText('Status, B2, has dropdown');
+    fireEvent.click(statusCell);
+    fireEvent.keyDown(statusCell, { key: 'Delete' });
+    await expectPolite('Dropdown removed from cell B2.');
     expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
+    expect(screen.getByRole('button', { name: /Save spreadsheet/ })).toBeEnabled();
+    // One Ctrl+Z brings the dropdown and its label back together.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.getByLabelText('Status, B2, has dropdown')).toBeInTheDocument());
+    // Remove from the context menu still works and announces politely.
+    const menu2 = openMenu(screen.getByLabelText('Status, B2, has dropdown'));
+    fireEvent.click(within(menu2).getByRole('menuitem', { name: 'Remove dropdown' }));
+    await expectPolite('Dropdown removed from cell B2.');
+    expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
+    expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
+  });
+
+  it('Delete over a range removes its dropdowns and clears plain cells; Backspace keeps dropdowns', async () => {
+    const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+    stubVault({
+      getSpreadsheetHeaders: vi.fn(async () => ({
+        Budget: {
+          dropdowns: {
+            '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+            '2:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+          },
+        },
+      })),
+      saveSpreadsheetHeaders,
+    });
+    renderSheet();
+    const b2 = await screen.findByLabelText('Open, B2, has dropdown');
+    // Select B2:B3 and Backspace: values clear, dropdowns stay, the
+    // default label shows.
+    fireEvent.click(b2);
+    fireEvent.keyDown(b2, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Backspace' });
+    await screen.findByLabelText('Status, B2, has dropdown');
+    expect(screen.getByLabelText('Status, B3, has dropdown')).toBeInTheDocument();
+    // Undo restores both values in one step.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
+    await screen.findByLabelText('Open, B2, has dropdown');
+    expect(screen.getByLabelText('Done, B3, has dropdown')).toBeInTheDocument();
+    // Select A2:B3 (a plain cell and two dropdown cells) and Delete:
+    // dropdowns are removed, plain cells clear, one announcement.
+    const a2 = screen.getByLabelText('Rent, A2');
+    fireEvent.click(a2);
+    fireEvent.keyDown(a2, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Delete' });
+    await expectPolite('Cleared A2 to B3 and removed 2 dropdowns.');
+    expect(screen.getByLabelText('empty, A2')).toBeInTheDocument();
+    expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
+    expect(screen.getByLabelText('empty, B3')).toBeInTheDocument();
+    expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
+    // One undo restores values and dropdowns together.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
+    await screen.findByLabelText('Open, B2, has dropdown');
+    expect(screen.getByLabelText('Rent, A2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Done, B3, has dropdown')).toBeInTheDocument();
+  });
+
+  it('a blank Default Value becomes Select, and copy carries the underlying value only', async () => {
+    let clipboardText = 'sentinel';
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: vi.fn(async (value: string) => {
+          clipboardText = value;
+        }),
+        readText: vi.fn(async () => clipboardText),
+      },
+      configurable: true,
+    });
+    const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+    stubVault({ saveSpreadsheetHeaders });
+    renderSheet();
+    const c2 = await screen.findByLabelText('empty, C2');
+    const menu = openMenu(c2);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Create dropdown' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create dropdown for cell C2' });
+    // Leave Default Value blank.
+    fireEvent.change(within(dialog).getByLabelText(/Option 1/), { target: { value: 'Yes' } });
+    fireEvent.change(within(dialog).getByLabelText(/Option 2/), { target: { value: 'No' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create dropdown' }));
+    await expectPolite('Dropdown created for cell C2 with 2 options. Press Alt+Down Arrow to choose a value.');
+    const cell = screen.getByLabelText('Select, C2, has dropdown');
+    expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
+      Budget: { dropdowns: { '1:2': { options: ['Yes', 'No'], defaultValue: 'Select' } } },
+    });
+    // The external clipboard gets the underlying (empty) value, never
+    // the display label.
+    fireEvent.click(cell);
+    fireEvent.keyDown(cell, { key: 'c', ctrlKey: true });
+    await waitFor(() => expect(clipboardText).toBe(''));
+    // Pasting inside the spreadsheet duplicates the definition,
+    // label included.
+    const c3 = screen.getByLabelText('empty, C3');
+    fireEvent.click(c3);
+    fireEvent.keyDown(c3, { key: 'v', ctrlKey: true });
+    await screen.findByLabelText('Select, C3, has dropdown');
+  });
+
+  it('cut moves the dropdown and its Default Value to the pasted cell', async () => {
+    let clipboardText = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: vi.fn(async (value: string) => {
+          clipboardText = value;
+        }),
+        readText: vi.fn(async () => clipboardText),
+      },
+      configurable: true,
+    });
+    stubVault({
+      getSpreadsheetHeaders: vi.fn(async () => ({
+        Budget: { dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' } } },
+      })),
+    });
+    renderSheet();
+    const cell = await screen.findByLabelText('Open, B2, has dropdown');
+    fireEvent.click(cell);
+    fireEvent.keyDown(cell, { key: 'x', ctrlKey: true });
+    await screen.findByLabelText('empty, B2');
+    const c2 = screen.getByLabelText('empty, C2');
+    fireEvent.click(c2);
+    fireEvent.keyDown(c2, { key: 'v', ctrlKey: true });
+    await screen.findByLabelText('Open, C2, has dropdown');
+    // The label travelled too: Backspace shows Status, not Select.
+    const pasted = screen.getByLabelText('Open, C2, has dropdown');
+    fireEvent.click(pasted);
+    fireEvent.keyDown(pasted, { key: 'Backspace' });
+    await screen.findByLabelText('Status, C2, has dropdown');
+  });
+
+  it('native validation wins over a stale sidecar once the file carries dropdown storage', async () => {
+    const saveSpreadsheetHeaders = vi.fn(async () => undefined);
+    const nativeBook: SpreadsheetWorkbook = {
+      ...workbook,
+      dropdownsInFile: true,
+      sheets: [
+        {
+          ...workbook.sheets[0],
+          dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Select' } },
+        },
+      ],
+    };
+    stubVault(
+      {
+        getSpreadsheetHeaders: vi.fn(async () => ({
+          Budget: {
+            dropdowns: {
+              // Still in the file: its label comes from the sidecar.
+              '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+              // Removed in another program: must not come back.
+              '2:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+            },
+          },
+        })),
+        saveSpreadsheetHeaders,
+      },
+      nativeBook,
+    );
+    renderSheet();
+    await screen.findByLabelText('Open, B2, has dropdown');
+    expect(screen.getByLabelText('Done, B3')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Done, B3, has dropdown')).not.toBeInTheDocument();
+    // The stale entry is cleaned out of the sidecar on open.
+    await waitFor(() =>
+      expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Sheets/Budget.xlsx', {
+        Budget: { dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' } } },
+      }),
+    );
   });
 
   it('copying a dropdown cell and pasting into a selected range duplicates the dropdown', async () => {
@@ -344,14 +548,18 @@ describe('cell dropdowns', () => {
     expect(screen.getByLabelText('Open, C3, has dropdown')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: {
-        dropdowns: { '1:1': ['Open', 'Done'], '1:2': ['Open', 'Done'], '2:2': ['Open', 'Done'] },
+        dropdowns: {
+          '1:1': { options: ['Open', 'Done'], defaultValue: 'Select' },
+          '1:2': { options: ['Open', 'Done'], defaultValue: 'Select' },
+          '2:2': { options: ['Open', 'Done'], defaultValue: 'Select' },
+        },
       },
     });
     // Undo removes the pasted values and their dropdowns together.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(screen.getByLabelText('empty, C2')).toBeInTheDocument());
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
-      Budget: { dropdowns: { '1:1': ['Open', 'Done'] } },
+      Budget: { dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
   });
 
@@ -367,25 +575,74 @@ describe('cell dropdowns', () => {
 });
 
 describe('dropdown model', () => {
-  it('normalizes options and stored dropdowns', () => {
+  it('normalizes options, definitions, and stored dropdowns, migrating legacy arrays', () => {
     expect(normalizeDropdownOptions([' Yes ', '', 'yes', 'No'])).toEqual(['Yes', 'No']);
+    // A legacy bare option array migrates to a definition whose
+    // Default Value is Select.
+    expect(normalizeDropdownDefinition(['Open', 'Done'])).toEqual({
+      options: ['Open', 'Done'],
+      defaultValue: 'Select',
+    });
+    expect(normalizeDropdownDefinition({ options: ['Open'], defaultValue: '  Status  ' })).toEqual({
+      options: ['Open'],
+      defaultValue: 'Status',
+    });
+    // A blank Default Value becomes Select.
+    expect(normalizeDropdownDefinition({ options: ['Open'], defaultValue: '   ' })).toEqual({
+      options: ['Open'],
+      defaultValue: 'Select',
+    });
+    expect(normalizeDropdownDefinition({ options: [] })).toBeUndefined();
     expect(normalizeSpreadsheetDropdowns({ '1:1': ['A'], bad: ['B'], '2:2': [] })).toEqual({
-      '1:1': ['A'],
+      '1:1': { options: ['A'], defaultValue: 'Select' },
     });
     expect(normalizeSpreadsheetDropdowns({})).toBeUndefined();
     expect(normalizeHeaderOverrides({ dropdowns: { '0:0': ['A', 'B'] } })).toEqual({
-      dropdowns: { '0:0': ['A', 'B'] },
+      dropdowns: { '0:0': { options: ['A', 'B'], defaultValue: 'Select' } },
     });
-    expect(isEmptyHeaderOverrides({ dropdowns: { '0:0': ['A'] } })).toBe(false);
+    expect(isEmptyHeaderOverrides({ dropdowns: { '0:0': { options: ['A'], defaultValue: 'Select' } } })).toBe(false);
     expect(isEmptyHeaderOverrides({})).toBe(true);
   });
 
   it('shifts dropdowns on insert and delete, and filters by prefix', () => {
-    const dropdowns = { '1:1': ['Open'], '3:0': ['Done'] };
-    expect(shiftDropdownsForInsert(dropdowns, 'row', 1)).toEqual({ '2:1': ['Open'], '4:0': ['Done'] });
-    expect(shiftDropdownsForInsert(dropdowns, 'column', 1)).toEqual({ '1:2': ['Open'], '3:0': ['Done'] });
-    expect(shiftDropdownsForDelete(dropdowns, 'row', 1)).toEqual({ '2:0': ['Done'] });
+    const dropdowns = {
+      '1:1': { options: ['Open'], defaultValue: 'Status' },
+      '3:0': { options: ['Done'], defaultValue: 'Select' },
+    };
+    expect(shiftDropdownsForInsert(dropdowns, 'row', 1)).toEqual({
+      '2:1': { options: ['Open'], defaultValue: 'Status' },
+      '4:0': { options: ['Done'], defaultValue: 'Select' },
+    });
+    expect(shiftDropdownsForInsert(dropdowns, 'column', 1)).toEqual({
+      '1:2': { options: ['Open'], defaultValue: 'Status' },
+      '3:0': { options: ['Done'], defaultValue: 'Select' },
+    });
+    expect(shiftDropdownsForDelete(dropdowns, 'row', 1)).toEqual({
+      '2:0': { options: ['Done'], defaultValue: 'Select' },
+    });
     expect(filterDropdownOptions(['Open', 'Done', 'Deferred'], 'de')).toEqual(['Deferred']);
     expect(filterDropdownOptions(['Open', 'Done'], '')).toEqual(['Open', 'Done']);
+  });
+
+  it('merges native and sidecar definitions with the file authoritative once managed', () => {
+    const native = { '1:1': { options: ['Open', 'Closed'], defaultValue: 'Select' } };
+    const sidecar = {
+      '1:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+      '2:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+    };
+    // Managed file: native options win, the sidecar supplies only
+    // the label, and a sidecar-only cell (removed externally) is gone.
+    expect(mergeDropdownDefinitions(native, sidecar, true)).toEqual({
+      '1:1': { options: ['Open', 'Closed'], defaultValue: 'Status' },
+    });
+    expect(mergeDropdownDefinitions(undefined, sidecar, true)).toBeUndefined();
+    // Unmanaged file: sidecar-only dropdowns survive to migrate on
+    // the next save; a native list on the same cell wins its options.
+    expect(mergeDropdownDefinitions(native, sidecar, false)).toEqual({
+      '1:1': { options: ['Open', 'Closed'], defaultValue: 'Status' },
+      '2:1': { options: ['Open', 'Done'], defaultValue: 'Status' },
+    });
+    // No native lists at all (CSV): the sidecar stands.
+    expect(mergeDropdownDefinitions(undefined, sidecar, false)).toEqual(sidecar);
   });
 });
