@@ -23,7 +23,6 @@ import {
   headerDescriptionIdsIn,
   headerDescriptionSpans,
   headerFlagsIn,
-  headersForCellIn,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -45,6 +44,7 @@ import {
   isEmptyHeaderOverrides,
   type SpreadsheetHeadersBySheet,
 } from '../../../shared/spreadsheet-headers';
+import { shiftDropdownsForDelete, shiftDropdownsForInsert } from '../../../shared/spreadsheet-dropdowns';
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
 import { isLeakedScreenReaderChord, isScreenReaderModifierHeld } from '../../utils/screen-reader-keys';
 import { readSystemClipboardText, writeSystemClipboardText } from '../../system-clipboard-text';
@@ -133,6 +133,18 @@ export default function GridEditor({
   commitEditRef,
 }: GridEditorProps) {
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
+  // The cell focus came from, for changed-only header speech: the
+  // active cell's aria-describedby names only the header axis that
+  // changed since this baseline, while every other cell describes
+  // both axes, so a click or programmatic focus landing on it hears
+  // both. Null means focus is arriving fresh (opening, first focus
+  // into the grid, a click, Ctrl+Home/Ctrl+End, a menu return) and
+  // both headers describe. Navigation sets the baseline and the
+  // selection in the same batch, so the new description is committed
+  // to the DOM before the focus effect moves focus; a description
+  // updated after focus lands would be read stale or not at all.
+  // See headerDescriptionIdsIn.
+  const [headerBaseline, setHeaderBaseline] = useState<GridPosition | null>(null);
   const [editing, setEditing] = useState<{
     row: number;
     column: number;
@@ -204,7 +216,7 @@ export default function GridEditor({
   const headerColumns = headerContext.headerColumns;
   // When header identity changes, header cells remount between td
   // and th; the focus effect restores focus after the commit.
-  const headerIdentityKey = `${headerRows.join(',')}|${headerColumns.join(',')}|${headerContext.scopeSafe}`;
+  const headerIdentityKey = `${headerRows.join(',')}|${headerColumns.join(',')}`;
   const position = clampPosition(selection.active.row, selection.active.column, bounds);
   const key = (row: number, column: number) => `${row}:${column}`;
   const cellText = (row: number, column: number): string =>
@@ -244,6 +256,7 @@ export default function GridEditor({
       setHeaderOverrides({});
       storedHeadersRef.current = {};
       assignedBeforeLoadRef.current = false;
+      setHeaderBaseline(null);
       setSelection(FIRST_CELL);
       setEditing(undefined);
       setCellMenu(null);
@@ -284,6 +297,7 @@ export default function GridEditor({
     focusedOpenRequest.current = openRequestVersion;
     gridHasFocus.current = true;
     pendingFocus.current = true;
+    setHeaderBaseline(null);
     setSelection(FIRST_CELL);
     first.focus();
   }, [path, openRequestVersion, rowCount, columnCount]);
@@ -465,6 +479,7 @@ export default function GridEditor({
       persistHeaders(step.headerOverrides);
     }
     setSort(step.sort);
+    setHeaderBaseline(null);
     setSelection(step.selection);
     pendingFocus.current = true;
     gridHasFocus.current = true;
@@ -494,13 +509,30 @@ export default function GridEditor({
     announceGrid('Redid the grid change.');
   };
 
-  const applySelection = (next: GridSelection, announceRange: boolean) => {
+  const applySelection = (
+    next: GridSelection,
+    announceRange: boolean,
+    options: { bothHeaders?: boolean; from?: GridPosition } = {},
+  ) => {
+    // Changed-only header speech, batched with the selection so the
+    // target description is in the DOM before focus lands. A move
+    // that stays put leaves the baseline alone; fresh arrivals
+    // describe both headers.
+    if (options.bothHeaders) {
+      setHeaderBaseline(null);
+    } else if (next.active.row !== selection.active.row || next.active.column !== selection.active.column) {
+      setHeaderBaseline(options.from ?? { ...selection.active });
+    }
     setSelection(next);
     if (announceRange && selectionCellCount(next) > 1) announceGrid(describeSelection(next));
   };
 
   const beginEdit = (row: number, column: number, initialText?: string, origin: 'type' | 'f2' = 'f2') => {
     if (readOnly) return;
+    // Editing a cell focus did not come from (a double-click) is a
+    // fresh arrival; editing the active cell keeps its baseline, so
+    // the editor inherits exactly the description the cell spoke.
+    if (selection.active.row !== row || selection.active.column !== column) setHeaderBaseline(null);
     ignoreBlur.current = false;
     setSelection({ anchor: { row, column }, active: { row, column } });
     setEditing({ row, column, text: initialText ?? cellText(row, column), origin });
@@ -551,6 +583,7 @@ export default function GridEditor({
     ignoreBlur.current = true;
     pendingFocus.current = true;
     gridHasFocus.current = true;
+    if (target.row !== row || target.column !== column) setHeaderBaseline({ row, column });
     setEditing(undefined);
     const changed = text !== cellText(row, column) || grew !== undefined;
     if (changed) {
@@ -705,6 +738,7 @@ export default function GridEditor({
     });
     pendingFocus.current = true;
     gridHasFocus.current = true;
+    setHeaderBaseline(null);
     applyChange(next, {
       selection: { anchor: { row: startRow, column: startColumn }, active: { row: endRow, column: endColumn } },
     });
@@ -720,6 +754,8 @@ export default function GridEditor({
   };
 
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
+    // Returning from the menu is a fresh arrival: both headers.
+    setHeaderBaseline(null);
     gridHasFocus.current = true;
     setSelection({ anchor: { row, column }, active: { row, column } });
     setCellMenu({ row, column, x, y });
@@ -735,6 +771,27 @@ export default function GridEditor({
     }
   };
 
+  /**
+   * Header sets and sidecar dropdowns follow their cells when a row
+   * or column is inserted or deleted, as in the spreadsheet: a
+   * dropdown created in the spreadsheet view of a shared file must
+   * not be left pointing at the wrong cell by a grid insert. The
+   * comparison that decides whether to persist includes dropdowns,
+   * so a shift that moves only dropdowns still saves.
+   */
+  const shiftedAssignments = (axis: 'row' | 'column', index: number, kind: 'insert' | 'delete'): HeaderOverrides => {
+    const shifted = shiftHeaderOverrides(headerOverrides, axis, index, kind);
+    shifted.dropdowns =
+      kind === 'insert'
+        ? shiftDropdownsForInsert(shifted.dropdowns, axis, index)
+        : shiftDropdownsForDelete(shifted.dropdowns, axis, index);
+    if (!shifted.dropdowns) delete shifted.dropdowns;
+    return shifted;
+  };
+
+  const assignmentsChanged = (shifted: HeaderOverrides): boolean =>
+    JSON.stringify(canonicalHeaderOverrides(shifted)) !== JSON.stringify(canonicalHeaderOverrides(headerOverrides));
+
   const insertRowAbove = (row: number) => {
     if (readOnly) return;
     // The header sets follow their content down. Inserting above
@@ -743,17 +800,17 @@ export default function GridEditor({
     // so the resolved header rows are materialized shifted down —
     // the old header row stays a header row instead of silently
     // stopping being one, and the new empty row 1 is not a header.
-    let shifted = shiftHeaderOverrides(headerOverrides, 'row', row, 'insert');
+    let shifted = shiftedAssignments('row', row, 'insert');
     if (row === 0 && headerOverrides.rows === undefined && headerOverrides.row === undefined && headerRows.length > 0) {
       shifted = { ...shifted, rows: headerRows.map((headerRow) => headerRow + 1), row: headerRows[0] + 1 };
     }
-    const headersChanged =
-      JSON.stringify(canonicalHeaderOverrides(shifted)) !== JSON.stringify(canonicalHeaderOverrides(headerOverrides));
+    const headersChanged = assignmentsChanged(shifted);
     // Focus and selection follow the original content one row down;
     // the menu closes without refocusing the old coordinates, so the
     // new empty row is never transiently announced.
     pendingFocus.current = true;
     gridHasFocus.current = true;
+    setHeaderBaseline(null);
     applyChange(insertGridRowAbove(value, row), {
       headerOverrides: headersChanged ? shifted : undefined,
       selection: {
@@ -767,11 +824,11 @@ export default function GridEditor({
 
   const insertColumnLeft = (column: number) => {
     if (readOnly) return;
-    const shifted = shiftHeaderOverrides(headerOverrides, 'column', column, 'insert');
-    const headersChanged =
-      JSON.stringify(canonicalHeaderOverrides(shifted)) !== JSON.stringify(canonicalHeaderOverrides(headerOverrides));
+    const shifted = shiftedAssignments('column', column, 'insert');
+    const headersChanged = assignmentsChanged(shifted);
     pendingFocus.current = true;
     gridHasFocus.current = true;
+    setHeaderBaseline(null);
     applyChange(insertGridColumnLeft(value, column), {
       headerOverrides: headersChanged ? shifted : undefined,
       selection: {
@@ -898,6 +955,7 @@ export default function GridEditor({
           anchor: { row: 0, column: 0 },
           active: { row: rowCount - 1, column: columnCount - 1 },
         };
+        setHeaderBaseline(null);
         setSelection(full);
         announceGrid(`Entire grid selected. ${describeSelection(full)}.`);
         return;
@@ -937,7 +995,7 @@ export default function GridEditor({
           : event.key === 'Home'
             ? 'home'
             : 'end';
-        applySelection(moveToEdge(selection, edge, bounds, NO_MERGED_CELLS, extend), extend);
+        applySelection(moveToEdge(selection, edge, bounds, NO_MERGED_CELLS, extend), extend, { bothHeaders: control });
         break;
       }
       case 'PageUp':
@@ -960,6 +1018,7 @@ export default function GridEditor({
           if (!readOnly) {
             const next = copyGrid(value);
             next.rows.push(next.columns.map(() => ''));
+            setHeaderBaseline({ row, column });
             applyChange(next, {
               selection: { anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } },
             });
@@ -1005,6 +1064,7 @@ export default function GridEditor({
           const next = copyGrid(value);
           next.columns.push(`Column ${columnCount + 1}`);
           for (const cellsRow of next.rows) cellsRow.push('');
+          setHeaderBaseline({ row, column });
           applyChange(next, {
             selection: { anchor: { row, column: columnCount }, active: { row, column: columnCount } },
           });
@@ -1126,17 +1186,18 @@ export default function GridEditor({
   };
 
   const renderCell = (text: string, row: number, column: number) => {
-    // A header cell is a native th with scope, the table semantics
-    // Chromium computes header association from, and every data cell
-    // points at the header cells that head it through its headers
-    // attribute — the same identification the spreadsheet grid gives
-    // its headers. In a multi-table grid scope is withheld (it would
-    // over-associate across the blank separator) and the computed
-    // headers are described instead. The description adds "Column
-    // header" or "Row header" after the cell's own name. The editing
-    // cell renders as a td until commit, so the editor and its caret
-    // never remount; the focus effect restores focus after any other
-    // td/th remount.
+    // A header cell is a native th with a header role but no scope,
+    // and every cell describes the headers that head it through
+    // aria-describedby — the mechanism that spoke in the December 29,
+    // 2026 retest, where native scope association did not —
+    // changed-only for the active cell, both axes for every other
+    // cell. No scope, no headers attribute, so nothing double-speaks.
+    // The description adds "Column header" or "Row header" after the
+    // cell's own name. The editing cell renders as a td until commit,
+    // so the editor and its caret never remount; the focus effect
+    // restores focus after any other td/th remount, and the editor
+    // textarea inherits the cell's description, as the spreadsheet
+    // editor input does.
     const isEditing = !readOnly && editing?.row === row && editing.column === column;
     const identity = isEditing ? null : headerCellIdentityIn(headerContext, row, column, headerCellIdPrefix);
     const flags = headerFlagsIn(headerContext, row, column);
@@ -1144,7 +1205,13 @@ export default function GridEditor({
       [
         flags.columnHeader ? columnHeaderId : '',
         flags.rowHeader ? rowHeaderId : '',
-        ...headerDescriptionIdsIn(headerContext, row, column, headerCellIdPrefix, cellText),
+        ...headerDescriptionIdsIn(
+          headerContext,
+          row,
+          column,
+          headerCellIdPrefix,
+          position.row === row && position.column === column ? headerBaseline : null,
+        ),
       ]
         .filter(Boolean)
         .join(' ') || undefined;
@@ -1160,10 +1227,8 @@ export default function GridEditor({
     return (
       <CellTag
         key={column}
-        scope={identity?.scope}
         role={identity ? identity.role : 'gridcell'}
         id={identity?.id}
-        headers={headersForCellIn(headerContext, row, column, headerCellIdPrefix)}
         className={identity ? 'spreadsheet-header-cell' : undefined}
         aria-colindex={column + 1}
         aria-selected={isCellInSelection(selection, row, column)}
@@ -1187,6 +1252,11 @@ export default function GridEditor({
             event.target === event.currentTarget &&
             (selection.active.row !== row || selection.active.column !== column)
           ) {
+            // Focus arrived from outside the navigation model: the
+            // cell already describes both headers, and keeping the
+            // baseline null leaves that description unchanged under
+            // the focus that just landed.
+            setHeaderBaseline(null);
             setSelection({ anchor: { row, column }, active: { row, column } });
           }
         }}
@@ -1195,7 +1265,9 @@ export default function GridEditor({
           const next = event.shiftKey
             ? { anchor: selection.anchor, active: { row, column } }
             : { anchor: { row, column }, active: { row, column } };
-          applySelection(next, event.shiftKey);
+          // A click is a fresh arrival: both headers, already in
+          // the DOM before the synchronous focus below.
+          applySelection(next, event.shiftKey, { bothHeaders: true });
           cells.current.get(key(row, column))?.focus();
         }}
         onDoubleClick={() => beginEdit(row, column)}
@@ -1206,6 +1278,7 @@ export default function GridEditor({
             autoFocus
             rows={2}
             aria-label={`Edit row ${row === 0 ? 'header' : row}, column ${column + 1}`}
+            aria-describedby={describedBy}
             value={editing.text}
             onChange={(event) => setEditing({ ...editing, text: event.target.value })}
             onBlur={() => {
@@ -1260,16 +1333,21 @@ export default function GridEditor({
         Arrow keys move between cells; Shift+Arrow selects more cells. Typing or F2 edits a cell; Enter saves an edit
         and moves to the first column of the next row, Shift+Enter adds a line, Escape cancels. Tab moves to the next
         cell. Delete clears the selected cells. Ctrl+S saves the grid. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Z
-        undoes. Space in a header cell sorts by that header. Alt+Shift+C adds or removes the current row as a header row;
-        Alt+Shift+R adds or removes the current column as a header column. Shift+F10 opens the cell menu, which sets headers and
-        inserts rows and columns.
+        undoes. Space in a header cell sorts by that header. Alt+Shift+C adds or removes the current row as a header
+        row; Alt+Shift+R adds or removes the current column as a header column. Shift+F10 opens the cell menu, which
+        sets headers and inserts rows and columns.
       </p>
       <div
         onFocusCapture={() => {
           gridHasFocus.current = true;
         }}
         onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocus.current = false;
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            gridHasFocus.current = false;
+            // Focus left the grid: the next entry is a first focus
+            // and describes both headers.
+            setHeaderBaseline(null);
+          }
         }}
       >
         <table
@@ -1392,10 +1470,9 @@ export default function GridEditor({
               // The header sets follow their content: deleting a row
               // above a header shifts it up; deleting a header row
               // removes just that entry.
-              const shifted = shiftHeaderOverrides(headerOverrides, 'row', deletedRow, 'delete');
-              const headersChanged =
-                JSON.stringify(canonicalHeaderOverrides(shifted)) !==
-                JSON.stringify(canonicalHeaderOverrides(headerOverrides));
+              const shifted = shiftedAssignments('row', deletedRow, 'delete');
+              const headersChanged = assignmentsChanged(shifted);
+              setHeaderBaseline(null);
               applyChange(next, {
                 headerOverrides: headersChanged ? shifted : undefined,
                 selection: {
@@ -1428,10 +1505,9 @@ export default function GridEditor({
               const next = copyGrid(value);
               next.columns.splice(deletedColumn, 1);
               for (const cellsRow of next.rows) cellsRow.splice(deletedColumn, 1);
-              const shifted = shiftHeaderOverrides(headerOverrides, 'column', deletedColumn, 'delete');
-              const headersChanged =
-                JSON.stringify(canonicalHeaderOverrides(shifted)) !==
-                JSON.stringify(canonicalHeaderOverrides(headerOverrides));
+              const shifted = shiftedAssignments('column', deletedColumn, 'delete');
+              const headersChanged = assignmentsChanged(shifted);
+              setHeaderBaseline(null);
               applyChange(next, {
                 headerOverrides: headersChanged ? shifted : undefined,
                 selection: {

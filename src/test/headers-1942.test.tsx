@@ -145,8 +145,9 @@ describe('multiple tables in the spreadsheet', () => {
     expect(month).not.toHaveAttribute('scope');
     // First table data describes the first table's headers.
     expect(describedText(screen.getByLabelText('1200, B2'))).toBe('Column header: Cost, Row header: Rent');
-    // The blank separator row has no headers.
-    expect(describedText(screen.getByLabelText('empty, B3'))).toBe('');
+    // The blank separator row has no headers; it describes its
+    // coordinates instead, so crossing it is never silent.
+    expect(describedText(screen.getByLabelText('empty, B3'))).toBe('Column B, Row 3');
     // A header cell describes only its perpendicular header.
     expect(describedText(screen.getByLabelText('Total, B4'))).toBe('Column header, Row header: Month');
   });

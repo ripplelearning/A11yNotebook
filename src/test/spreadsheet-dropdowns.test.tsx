@@ -71,7 +71,6 @@ async function expectConfirmation(message: string) {
   expect(region).toHaveAttribute('aria-live', 'polite');
 }
 
-
 function openMenu(cell: HTMLElement) {
   fireEvent.click(cell);
   fireEvent.keyDown(cell, { key: 'F10', shiftKey: true });
@@ -101,12 +100,13 @@ describe('spreadsheet header structure', () => {
         .getAllByRole('rowheader')
         .map((cell) => cell.getAttribute('aria-label')),
     ).toEqual(['Rent, A2', 'Food, A3']);
-    // Header cells are native th elements with scope: the semantics
-    // Chromium computes header association from.
+    // Header cells are native th elements with header roles but no
+    // scope, and no cell carries a headers attribute: header speech
+    // is the aria-describedby mechanism on every sheet.
     expect(grid.querySelectorAll('th')).toHaveLength(5);
+    expect(grid.querySelectorAll('th[scope]')).toHaveLength(0);
+    expect(grid.querySelectorAll('[headers]')).toHaveLength(0);
     expect(screen.getByLabelText('Status, B1').tagName).toBe('TH');
-    expect(screen.getByLabelText('Status, B1')).toHaveAttribute('scope', 'col');
-    expect(screen.getByLabelText('Rent, A2')).toHaveAttribute('scope', 'row');
     // Every cell, header cells included, carries its spreadsheet
     // coordinate as aria-colindex; rows carry aria-rowindex.
     expect(screen.getByLabelText('Status, B1')).toHaveAttribute('aria-colindex', '2');
@@ -166,7 +166,7 @@ describe('insert row above and column to the left', () => {
       Budget: { rows: [2], row: 2, dropdowns: { '2:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
     expect(screen.getByLabelText('Rent, A3').tagName).toBe('TH');
-    expect(screen.getByLabelText('Rent, A3')).toHaveAttribute('scope', 'col');
+    expect(screen.getByLabelText('Rent, A3')).not.toHaveAttribute('scope');
     // Undo restores the cells, the assignments, and the selection.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());

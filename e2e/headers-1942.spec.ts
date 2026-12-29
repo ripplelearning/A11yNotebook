@@ -15,7 +15,7 @@ import {
 
 /**
  * 1.9.42 Area A keyboard specs: multiple tables per sheet (header
- * rows separated by a blank row), native th/scope headers, polite
+ * rows separated by a blank row), describedby headers, polite
  * delayed focus-first confirmations with the sequence asserted, and
  * insert focus following the original content. Whether NVDA speaks
  * the headers and confirmations stays Tristen's manual retest; these
@@ -69,10 +69,9 @@ test('spreadsheet: second table header row, described headers, confirmation sequ
     await expect(page.locator('table caption')).toContainText('Budget — 5 rows', { timeout: 30000 });
     await expect(cell(page, 'Item, A1')).toBeFocused({ timeout: 30000 });
 
-    // Two tables from the start: header cells are native th, but
-    // scope is withheld so the first table's headers cannot claim
-    // the second table's cells; describedby names each cell's own
-    // headers instead.
+    // Two tables from the start: header cells are native th with no
+    // scope, so the first table's headers cannot claim the second
+    // table's cells; describedby names each cell's own headers.
     const grid = page.getByRole('grid', { name: 'Budget — 5 rows' });
     await expect(grid.locator('th')).not.toHaveCount(0);
     await expect(grid.locator('th[scope]')).toHaveCount(0);
@@ -126,12 +125,13 @@ test('spreadsheet: second table header row, described headers, confirmation sequ
       expect(setEntry.time - clearEntry.time).toBeGreaterThanOrEqual(400);
     }
 
-    // Multi-table: scope withheld, each cell described by its own
-    // table's headers, separator row headerless.
+    // Multi-table: no scope anywhere, each cell described by its
+    // own table's headers, separator row described by coordinates.
     await expect(grid.locator('th[scope]')).toHaveCount(0);
+    await expect(grid.locator('[headers]')).toHaveCount(0);
     expect(await cellDescription(page, '1500, B5')).toContain('Column header: Total');
     expect(await cellDescription(page, '1200, B2')).toContain('Column header: Cost');
-    expect(await cellDescription(page, 'empty, B3')).toBe('');
+    expect(await cellDescription(page, 'empty, B3')).toBe('Column B, Row 3');
 
     // Insert row above the January row: focus follows the content.
     await page.keyboard.press('ArrowRight');
