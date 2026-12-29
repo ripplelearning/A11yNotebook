@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.43')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.44')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -240,6 +240,24 @@ describe('release notes by version', () => {
     expect(allItems(sections).join('\n')).not.toContain('Spreadsheet cells can now have dropdown lists');
   });
 
+  it('1.9.43 re-fixes column headers a third time with described headers, changed-only, and fixes Grid dropdown shift and the Ctrl+S already-saved race: two new items and three changes', () => {
+    const sections = getReleaseNotesForVersion('1.9.43');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(5);
+    expect(allItems(sections).join('\n')).toContain('Only the header that changed is described when you move');
+    expect(allItems(sections).join('\n')).toContain('An empty header speaks its cell coordinates');
+    expect(allItems(sections).join('\n')).toContain('Dropdowns in a Cognitive Tools Grid now move with their cells');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: column headers, third attempt');
+    expect(allItems(sections).join('\n')).toContain('native header association did not reach NVDA speech');
+    expect(allItems(sections).join('\n')).toContain('described-header mechanism that passed the 1.9.42 multiple-table retest');
+    expect(allItems(sections).join('\n')).toContain('speech is not claimed verified');
+    expect(allItems(sections).join('\n')).toContain('every row shifts right, including rows below the focused cell');
+    expect(allItems(sections).join('\n')).toContain('no insert-logic change was needed');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: Grid Ctrl+S already-saved announcement');
+    expect(allItems(sections).join('\n')).toContain('announces already saved with no second write');
+    expect(allItems(sections).join('\n')).not.toContain('A sheet can now hold more than one table');
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -259,11 +277,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(153);
+    expect(items).toHaveLength(158);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toContain(
-      'Sorting a Cognitive Tools Grid is now gated to the single-table shape',
+      'Re-fix: Grid Ctrl+S already-saved announcement',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

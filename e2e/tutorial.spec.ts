@@ -80,15 +80,14 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.42 re-fixes the 1.9.41
-    // retest findings and adds multiple tables, dropdown Default Value
-    // and native validation, Grid Ctrl+S, and Enter parity.
-    await expect(whatsNew.getByText(/A sheet can now hold more than one table/)).toBeVisible();
-    await expect(whatsNew.getByText(/Dropdown lists are now written into/)).toBeVisible();
-    await expect(whatsNew.getByText(/Ctrl\+S now saves in Cognitive Tools/)).toBeVisible();
-    await expect(whatsNew.getByText(/Enter now moves to the first column of the next row/)).toBeVisible();
-    await expect(whatsNew.getByText(/Re-fix: column headers/)).toBeVisible();
-    await expect(whatsNew.getByText(/Re-fix: confirmations that were not heard/)).toBeVisible();
+    // Only the running version's entries: 1.9.43 re-fixes column
+    // headers a third time with described headers, changed-only,
+    // and fixes Grid dropdown shift and the Ctrl+S race.
+    await expect(whatsNew.getByText(/Only the header that changed is described/)).toBeVisible();
+    await expect(whatsNew.getByText(/Dropdowns in a Cognitive Tools Grid now move/)).toBeVisible();
+    await expect(whatsNew.getByText(/Re-fix: column headers, third attempt/)).toBeVisible();
+    await expect(whatsNew.getByText(/every row shifts right/)).toBeVisible();
+    await expect(whatsNew.getByText(/Re-fix: Grid Ctrl\+S already-saved announcement/)).toBeVisible();
     await expect(whatsNew.getByText(/Templates have their own screen/)).toHaveCount(0);
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
