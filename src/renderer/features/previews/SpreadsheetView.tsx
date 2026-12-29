@@ -23,7 +23,6 @@ import {
   headerDescriptionIdsIn,
   headerDescriptionSpans,
   headerFlagsIn,
-  headersForCellIn,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -124,6 +123,18 @@ export default function SpreadsheetView({
   const [sheetIndex, setSheetIndex] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
+  // The cell focus came from, for changed-only header speech: the
+  // active cell's aria-describedby names only the header axis that
+  // changed since this baseline, while every other cell describes
+  // both axes, so a click or programmatic focus landing on it hears
+  // both. Null means focus is arriving fresh (opening, first focus
+  // into the grid, a click, Ctrl+Home/Ctrl+End, a menu or dialog
+  // return) and both headers describe. Navigation sets the baseline
+  // and the selection in the same batch, so the new description is
+  // committed to the DOM before the focus effect moves focus; a
+  // description updated after focus lands would be read stale or
+  // not at all. See headerDescriptionIdsIn.
+  const [headerBaseline, setHeaderBaseline] = useState<GridPosition | null>(null);
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
   // How the open edit started: typing a character commits on an arrow
@@ -164,8 +175,7 @@ export default function SpreadsheetView({
   const columnHeaderId = `${headerDescriptionId}-column-header`;
   const rowHeaderId = `${headerDescriptionId}-row-header`;
   const dropdownDescriptionId = `${headerDescriptionId}-dropdown`;
-  // Ids for the sheet's own header cells, so a data cell can point at
-  // them with its headers attribute.
+  // Ids for the sheet's own header cells and their description spans.
   const headerCellIdPrefix = `${headerDescriptionId}-header-cell`;
   const workbookRef = useRef<SpreadsheetWorkbook | null>(null);
   workbookRef.current = workbook;
@@ -327,6 +337,7 @@ export default function SpreadsheetView({
         setWorkbook(loaded);
         setSheetIndex(0);
         setSelection(FIRST_CELL);
+        setHeaderBaseline(null);
         setEditing(null);
         editingRef.current = null;
         setEditOrigin(null);
@@ -445,7 +456,7 @@ export default function SpreadsheetView({
   // Header identity of the grid as a whole: when it changes, header
   // cells remount between td and th, and the focus effect below
   // restores focus to the active cell after the commit.
-  const headerIdentityKey = `${headerContext.headerRows.join(',')}|${headerContext.headerColumns.join(',')}|${headerContext.scopeSafe}`;
+  const headerIdentityKey = `${headerContext.headerRows.join(',')}|${headerContext.headerColumns.join(',')}`;
   const modelColumnCount = sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0;
   const modelRowCount = sheet ? sheet.rows.length : 0;
   // The displayed grid is the sheet's own size, raised to the
@@ -497,6 +508,7 @@ export default function SpreadsheetView({
       return;
     }
     setSelection(FIRST_CELL);
+    setHeaderBaseline(null);
     setEditing(null);
     editingRef.current = null;
     setEditOrigin(null);
@@ -537,13 +549,33 @@ export default function SpreadsheetView({
   }, [editing]);
 
   const applySelection = useCallback(
-    (next: GridSelection, announceRange: boolean): GridSelection => {
+    (
+      next: GridSelection,
+      announceRange: boolean,
+      options: { bothHeaders?: boolean; from?: GridPosition } = {},
+    ): GridSelection => {
       const normalized = normalizeSelectionValue(next);
+      // Changed-only header speech: record where focus is coming
+      // from in the same batch as the selection, so the target
+      // cell's description is correct in the DOM before the focus
+      // effect lands focus on it. A move that stays put (an arrow
+      // at the edge) leaves the baseline alone, so the focused
+      // cell's description never mutates under it. Fresh arrivals
+      // (click, Ctrl+Home/Ctrl+End, select-all) describe both
+      // headers instead.
+      if (options.bothHeaders) {
+        setHeaderBaseline(null);
+      } else if (
+        normalized.active.row !== selection.active.row ||
+        normalized.active.column !== selection.active.column
+      ) {
+        setHeaderBaseline(options.from ?? { ...selection.active });
+      }
       setSelection(normalized);
       if (announceRange && selectionCellCount(normalized) > 1) announce(describeSelection(normalized));
       return normalized;
     },
-    [announce, normalizeSelectionValue],
+    [announce, normalizeSelectionValue, selection.active],
   );
 
   /**
@@ -587,6 +619,8 @@ export default function SpreadsheetView({
   };
 
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
+    // Returning from the menu is a fresh arrival: both headers.
+    setHeaderBaseline(null);
     setCellMenu({ row, column, x, y });
     setSelection({ anchor: { row, column }, active: { row, column } });
   };
@@ -764,6 +798,7 @@ export default function SpreadsheetView({
     if (step.sheetIndex !== sheetIndex) skipSheetSelectionResetRef.current = true;
     setSheetIndex(step.sheetIndex);
     restoreHeaderOverrides(step.headerOverridesBySheet);
+    setHeaderBaseline(null);
     setSelection(step.selection);
     setDirty(true);
     pendingFocusRef.current = true;
@@ -787,6 +822,7 @@ export default function SpreadsheetView({
     if (step.sheetIndex !== sheetIndex) skipSheetSelectionResetRef.current = true;
     setSheetIndex(step.sheetIndex);
     restoreHeaderOverrides(step.headerOverridesBySheet);
+    setHeaderBaseline(null);
     setSelection(step.selection);
     setDirty(true);
     pendingFocusRef.current = true;
@@ -997,6 +1033,7 @@ export default function SpreadsheetView({
       endColumn,
     };
     pendingFocusRef.current = true;
+    setHeaderBaseline(null);
     setSelection({ anchor: { row: startRow, column: startColumn }, active: { row: endRow, column: endColumn } });
     announce(
       truncated
@@ -1182,6 +1219,7 @@ export default function SpreadsheetView({
       if (!changed) pushUndoStep();
       growRow();
       announce(`Row ${rowCount + 1} added.`);
+      setHeaderBaseline({ row, column });
       setSelection({ anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } });
       return true;
     }
@@ -1199,6 +1237,7 @@ export default function SpreadsheetView({
         growRow();
         announce(`Row ${move.row + 1} added.`);
       }
+      setHeaderBaseline({ row, column });
       setSelection({ anchor: move, active: move });
       return true;
     }
@@ -1214,7 +1253,7 @@ export default function SpreadsheetView({
               false,
             ).active
           : move;
-    applySelection({ anchor: next, active: next }, false);
+    applySelection({ anchor: next, active: next }, false, { from: { row, column } });
     return changed;
   };
   commitEditForSaveRef.current = () => commitEdit('stay');
@@ -1396,6 +1435,7 @@ export default function SpreadsheetView({
         const full = applySelection(
           { anchor: { row: 0, column: 0 }, active: { row: rowCount - 1, column: columnCount - 1 } },
           false,
+          { bothHeaders: true },
         );
         announce(`Entire sheet selected. ${describeSelection(full)}.`);
         return;
@@ -1443,7 +1483,7 @@ export default function SpreadsheetView({
           : event.key === 'Home'
             ? 'home'
             : 'end';
-        applySelection(moveToEdge(selection, edge, bounds, merged, extend), extend);
+        applySelection(moveToEdge(selection, edge, bounds, merged, extend), extend, { bothHeaders: control });
         break;
       }
       case 'PageUp':
@@ -1472,6 +1512,7 @@ export default function SpreadsheetView({
           growRow();
           announce(`Row ${rowCount + 1} added.`);
           pendingFocusRef.current = true;
+          setHeaderBaseline({ ...selection.active });
           setSelection({
             anchor: { row: rowCount, column: 0 },
             active: { row: rowCount, column: 0 },
@@ -1523,6 +1564,7 @@ export default function SpreadsheetView({
           growColumn();
           announce(`Column ${columnLabel(columnCount)} added.`);
           pendingFocusRef.current = true;
+          setHeaderBaseline({ ...selection.active });
           setSelection({
             anchor: { row, column: columnCount },
             active: { row, column: columnCount },
@@ -1631,7 +1673,10 @@ export default function SpreadsheetView({
     const next = event.shiftKey
       ? { anchor: selection.anchor, active: { row, column } }
       : { anchor: { row, column }, active: { row, column } };
-    applySelection(next, event.shiftKey);
+    // A click is a fresh arrival: both headers. The target cell
+    // already describes both before this handler runs, so the
+    // synchronous focus below never lands on a stale description.
+    applySelection(next, event.shiftKey, { bothHeaders: true });
     cellRefs.current.get(`${row}:${column}`)?.focus();
   };
 
@@ -1662,6 +1707,7 @@ export default function SpreadsheetView({
   };
 
   const deleteRow = () => {
+    setHeaderBaseline(null);
     const deletedIndex = Math.min(selection.active.row, Math.max(0, (sheet?.rows.length ?? 1) - 1));
     const deleted = deletedIndex + 1;
     if (
@@ -1679,6 +1725,7 @@ export default function SpreadsheetView({
   };
 
   const deleteColumn = () => {
+    setHeaderBaseline(null);
     const rows = sheet?.rows ?? [];
     const deleted =
       rows.length && rows.some((row) => row.length > 0)
@@ -1789,6 +1836,7 @@ export default function SpreadsheetView({
     });
     if (!inserted) return;
     shiftAssignments('row', row, 'insert');
+    setHeaderBaseline(null);
     setSelection({
       anchor: { row: row + 1, column: selection.active.column },
       active: { row: row + 1, column: selection.active.column },
@@ -1821,6 +1869,7 @@ export default function SpreadsheetView({
     });
     if (!inserted) return;
     shiftAssignments('column', column, 'insert');
+    setHeaderBaseline(null);
     setSelection({
       anchor: { row: selection.active.row, column: column + 1 },
       active: { row: selection.active.row, column: column + 1 },
@@ -1831,6 +1880,8 @@ export default function SpreadsheetView({
   };
 
   const focusCell = (row: number, column: number) => {
+    // A dialog or dropdown-list return is a fresh arrival.
+    setHeaderBaseline(null);
     pendingFocusRef.current = true;
     setSelection({ anchor: { row, column }, active: { row, column } });
     cellRefs.current.get(`${row}:${column}`)?.focus();
@@ -1893,10 +1944,10 @@ export default function SpreadsheetView({
   if (!workbook || !sheet) return <p>Loading spreadsheet…</p>;
 
   const getCellText = (row: number, column: number): string => sheet.rows[row]?.[column]?.text ?? '';
-  // Multi-table sheets describe each cell's computed headers instead
-  // of relying on scope, which would over-associate across the blank
-  // separator; single-table sheets render none of these spans. See
-  // buildHeaderContext.
+  // Every sheet describes each cell's computed headers through
+  // aria-describedby instead of relying on native scope association,
+  // which did not speak column headers in the December 29, 2026
+  // retest while this describedby path did. See buildHeaderContext.
   const headerSpans = headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, getCellText);
 
   return (
@@ -1985,7 +2036,13 @@ export default function SpreadsheetView({
           gridHasFocusRef.current = true;
         }}
         onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) gridHasFocusRef.current = false;
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            gridHasFocusRef.current = false;
+            // Focus left the grid: the next entry is a first focus
+            // and describes both headers, not a changed-only subset
+            // measured from a cell the user left long ago.
+            setHeaderBaseline(null);
+          }
         }}
       >
         {/*
@@ -2074,13 +2131,16 @@ export default function SpreadsheetView({
                     // stays exactly "[contents], C1", and the
                     // description adds "Column header" or "Row header"
                     // after it. It is also a real columnheader or
-                    // rowheader, and every data cell points at the
-                    // header cells that head it through its headers
-                    // attribute, so a screen reader announces the
-                    // header text — "Rent", not just the word "Column
-                    // header" — on entering the cell. The letter header
-                    // row and row-number column stay aria-hidden above,
-                    // so their letters and numbers never add a second
+                    // rowheader, and every cell describes the headers
+                    // that head it through aria-describedby — the
+                    // mechanism that spoke in the December 29, 2026
+                    // retest, where native scope association did not —
+                    // changed-only for the active cell, both axes for
+                    // every other cell, dropdown text after the
+                    // headers. No scope, no headers attribute, so
+                    // nothing double-speaks. The letter header row and
+                    // row-number column stay aria-hidden above, so
+                    // their letters and numbers never add a second
                     // readout on top of the coordinate the cell's own
                     // label already carries.
                     const flags = headerFlagsIn(headerContext, rowIndex, columnIndex);
@@ -2105,7 +2165,7 @@ export default function SpreadsheetView({
                           rowIndex,
                           columnIndex,
                           headerCellIdPrefix,
-                          getCellText,
+                          isActive ? headerBaseline : null,
                         ),
                         hasDropdown ? dropdownDescriptionId : '',
                       ]
@@ -2119,7 +2179,6 @@ export default function SpreadsheetView({
                     const identity = isEditing
                       ? null
                       : headerCellIdentityIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
-                    const headers = headersForCellIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
                     const contents = isEditing ? (
                       <input
                         ref={editorRef}
@@ -2138,21 +2197,15 @@ export default function SpreadsheetView({
                       else cellRefs.current.delete(`${rowIndex}:${columnIndex}`);
                     };
                     if (identity) {
-                      // Native th + scope: the table semantics
-                      // Chromium computes header association from,
-                      // so a screen reader announces the header text
-                      // on entering a cell it heads. Scope is
-                      // withheld in a multi-table sheet, where it
-                      // would over-associate across the separator
-                      // and the computed headers are described
-                      // instead. See buildHeaderContext.
+                      // A native th with a header role, but no
+                      // scope: header speech comes from the
+                      // describedby above on every sheet. See
+                      // buildHeaderContext.
                       return (
                         <th
                           key={columnIndex}
                           role={identity.role}
-                          scope={identity.scope}
                           id={identity.id}
-                          headers={headers}
                           tabIndex={isActive ? 0 : -1}
                           aria-selected={inSelection}
                           aria-label={cellLabel}
@@ -2175,7 +2228,6 @@ export default function SpreadsheetView({
                       <td
                         key={columnIndex}
                         role="gridcell"
-                        headers={headers}
                         tabIndex={isActive ? 0 : -1}
                         aria-selected={inSelection}
                         aria-label={cellLabel}

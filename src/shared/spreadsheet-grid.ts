@@ -171,11 +171,7 @@ export function movePage(
 ): GridSelection {
   const current = resolvePosition(merged, selection.active.row, selection.active.column);
   const step = Math.max(1, pageSize);
-  const clamped = clampPosition(
-    current.row + (direction === 'down' ? step : -step),
-    current.column,
-    bounds,
-  );
+  const clamped = clampPosition(current.row + (direction === 'down' ? step : -step), current.column, bounds);
   const next = resolvePosition(merged, clamped.row, clamped.column);
   return {
     anchor: extend ? selection.anchor : next,
@@ -418,9 +414,8 @@ export function resolveHeaders(
 
 /**
  * Everything header rendering and resolution need for one sheet: the
- * header sets in force, which rows and columns are blank separators
- * between tables, and whether native `th` + `scope` association is
- * exact for this sheet.
+ * header sets in force and which rows and columns are blank
+ * separators between tables.
  *
  * A blank row or column (no text anywhere in it, and not itself an
  * assigned header — an assigned empty interior row is a header, not a
@@ -430,23 +425,23 @@ export function resolveHeaders(
  * separator cells have no headers, a header cell has only its
  * perpendicular header, and an intersection cell has neither.
  *
- * `scopeSafe` is false when `scope` would over-associate: more than
- * one header row or column, or a blank separator with more table
- * below or right of a header. Chromium computes header association
- * from `th` + `scope` and ignores the `headers` attribute, and
- * `scope` has no range limit, so in a multi-table sheet a lower
- * table's cells would also associate with the upper table's headers.
- * Multi-table sheets therefore render header cells as `th` WITHOUT
- * `scope` and give each cell its computed headers as an
- * aria-describedby naming them ("Column header: Rent"), which speaks
- * exactly the segment's headers. Single-table sheets keep native
- * `th` + `scope` plus the `headers` attribute, and no describedby
- * header text, so headers never double-speak.
+ * Header speech is the aria-describedby mechanism on every sheet,
+ * single-table and multi-table alike: each cell's computed headers
+ * are described ("Column header: Cost, Row header: Rent"), and
+ * header cells render as `th` with a columnheader/rowheader role but
+ * WITHOUT `scope`, and no cell carries a `headers` attribute. The
+ * December 29, 2026 retest was a clean A/B inside one build: the
+ * multi-table describedby path spoke its headers and the
+ * single-table native `th` + `scope` path did not speak column
+ * headers in row 2 and below, for the third release. Withholding
+ * scope and headers everywhere also prevents double-speak where
+ * native association does work, and keeps Windows and Mac behavior
+ * the same. See headerDescriptionIdsIn for the changed-only rule
+ * that keeps a move from repeating the header that did not change.
  */
 export interface HeaderContext {
   headerRows: number[];
   headerColumns: number[];
-  scopeSafe: boolean;
   isBlankRow: (row: number) => boolean;
   isBlankColumn: (column: number) => boolean;
 }
@@ -470,26 +465,7 @@ export function buildHeaderContext(
     if (column < 0 || column >= width) return true;
     return !rows.some((row) => hasText(row[column]));
   };
-  let scopeSafe = headerRows.length <= 1 && headerColumns.length <= 1;
-  if (scopeSafe && headerRows.length === 1) {
-    for (let row = headerRows[0] + 1; row < rows.length; row += 1) {
-      if (!isBlankRow(row)) continue;
-      // A separator below the header with more table under it: scope
-      // would carry the header across the blank row into that table.
-      for (let below = row + 1; below < rows.length; below += 1) {
-        if (!isBlankRow(below)) scopeSafe = false;
-      }
-    }
-  }
-  if (scopeSafe && headerColumns.length === 1) {
-    for (let column = headerColumns[0] + 1; column < width; column += 1) {
-      if (!isBlankColumn(column)) continue;
-      for (let right = column + 1; right < width; right += 1) {
-        if (!isBlankColumn(right)) scopeSafe = false;
-      }
-    }
-  }
-  return { headerRows, headerColumns, scopeSafe, isBlankRow, isBlankColumn };
+  return { headerRows, headerColumns, isBlankRow, isBlankColumn };
 }
 
 /** Whether this cell is in a header row, a header column, or both. */
@@ -522,11 +498,7 @@ export function headerFlags(
  * header row's cells are column headers, a header column's cells are
  * row headers, and an intersection cell is both.
  */
-export function headerDescriptionIn(
-  context: HeaderContext,
-  row: number,
-  column: number,
-): string | undefined {
+export function headerDescriptionIn(context: HeaderContext, row: number, column: number): string | undefined {
   const flags = headerFlagsIn(context, row, column);
   if (flags.columnHeader && flags.rowHeader) return 'Column header, Row header';
   if (flags.columnHeader) return 'Column header';
@@ -563,28 +535,24 @@ export function headerCellId(kind: 'column' | 'row', index: number, idPrefix: st
 }
 
 /**
- * The native header identity of a cell: header-row cells render as
- * `<th scope="col">`, header-column cells as `<th scope="row">`, and
- * an intersection (corner) cell as `<th scope="col">`. Native table
- * semantics are what Chromium uses to compute the header association
- * a screen reader announces; a td with a header role never enrolls
- * in that scan, which is why column headers were not spoken before
- * 1.9.42. In a multi-table sheet the scope is withheld (see
- * HeaderContext.scopeSafe) and the computed headers are described
- * instead. Null for an ordinary data cell.
+ * The header identity of a cell: header-row cells render as a `th`
+ * with the columnheader role, header-column cells as a `th` with the
+ * rowheader role, and an intersection (corner) cell as a columnheader.
+ * No `scope` is emitted on any sheet: header speech comes from the
+ * aria-describedby mechanism (see buildHeaderContext), and scope
+ * would double-speak where native association works. Null for an
+ * ordinary data cell.
  */
 export function headerCellIdentityIn(
   context: HeaderContext,
   row: number,
   column: number,
   idPrefix: string,
-): { scope: 'col' | 'row' | undefined; role: 'columnheader' | 'rowheader'; id: string } | null {
+): { role: 'columnheader' | 'rowheader'; id: string } | null {
   const flags = headerFlagsIn(context, row, column);
   if (!flags.columnHeader && !flags.rowHeader) return null;
-  const role = flags.columnHeader ? 'columnheader' : 'rowheader';
   return {
-    scope: context.scopeSafe ? (flags.columnHeader ? 'col' : 'row') : undefined,
-    role,
+    role: flags.columnHeader ? 'columnheader' : 'rowheader',
     id: headerCellCoordinateId(row, column, idPrefix),
   };
 }
@@ -652,85 +620,128 @@ export function computedHeadersForCell(
   return { columnHeader: nearestRow(), rowHeader: nearestColumn() };
 }
 
-/**
- * The `headers` value for a cell: the ids of the header cells that
- * head it, for the engines that honor the attribute (Firefox,
- * Safari). Undefined in a multi-table sheet, where the computed
- * headers are described instead so they cannot double-speak, and
- * undefined when the cell has no headers.
- */
-export function headersForCellIn(
-  context: HeaderContext,
-  row: number,
-  column: number,
-  idPrefix: string,
-): string | undefined {
-  if (!context.scopeSafe) return undefined;
-  const computed = computedHeadersForCell(context, row, column);
-  const ids: string[] = [];
-  if (computed.columnHeader) ids.push(headerCellCoordinateId(computed.columnHeader.row, column, idPrefix));
-  if (computed.rowHeader) ids.push(headerCellCoordinateId(row, computed.rowHeader.column, idPrefix));
-  return ids.length > 0 ? ids.join(' ') : undefined;
-}
-
-/** Single-header form of headersForCellIn, kept for compatibility. */
-export function headersForCell(
-  row: number,
-  column: number,
-  headerRow: number | undefined,
-  headerColumn: number | undefined,
-  idPrefix: string,
-): string | undefined {
-  const ids: string[] = [];
-  if (headerRow !== undefined && row !== headerRow) {
-    ids.push(headerCellId('column', column, idPrefix));
-  }
-  if (headerColumn !== undefined && column !== headerColumn) {
-    ids.push(
-      row === headerRow
-        ? headerCellId('column', headerColumn, idPrefix)
-        : headerCellId('row', row, idPrefix),
-    );
-  }
-  return ids.length > 0 ? ids.join(' ') : undefined;
-}
-
 function headerDescriptionSpanId(kind: 'column' | 'row', row: number, column: number, idPrefix: string): string {
   return `${idPrefix}-desc-${kind}-${row}-${column}`;
 }
 
+function coordinateDescriptionSpanId(kind: 'column' | 'row', index: number, idPrefix: string): string {
+  return `${idPrefix}-desc-${kind}-coordinate-${index}`;
+}
+
 /**
- * The aria-describedby ids naming a cell's computed headers in a
- * multi-table sheet, where scope is withheld: one id per header with
- * text, pointing at the spans headerDescriptionSpans renders. Empty
- * in a single-table sheet, where native scope association speaks the
- * headers and a description would double-speak them.
+ * What one axis of a cell's description says: its computed header
+ * cell, or — for a data cell whose header association is withheld
+ * (a blank separator between it and the header, a separator cell
+ * itself, or a cell above/left of the first header) while headers
+ * exist on that axis — the cell's own coordinate on that axis
+ * ("Column C" / "Row 3"), so crossing a separator or moving in the
+ * segment right of a freshly inserted blank column still speaks
+ * where the cell sits instead of going silent. Header cells get no
+ * coordinate fallback: perpendicular header only, as
+ * computedHeadersForCell resolves it. An axis with no headers at
+ * all (explicit none, or a grid with no header column assigned)
+ * describes nothing on that axis.
+ */
+type AxisDescription = { kind: 'header'; position: GridPosition } | { kind: 'coordinate'; index: number } | undefined;
+
+function axisDescriptions(
+  context: HeaderContext,
+  row: number,
+  column: number,
+): { column: AxisDescription; row: AxisDescription } {
+  const flags = headerFlagsIn(context, row, column);
+  const computed = computedHeadersForCell(context, row, column);
+  const isHeaderCell = flags.columnHeader || flags.rowHeader;
+  return {
+    column: computed.columnHeader
+      ? { kind: 'header', position: computed.columnHeader }
+      : !isHeaderCell && context.headerRows.length > 0
+        ? { kind: 'coordinate', index: column }
+        : undefined,
+    row: computed.rowHeader
+      ? { kind: 'header', position: computed.rowHeader }
+      : !isHeaderCell && context.headerColumns.length > 0
+        ? { kind: 'coordinate', index: row }
+        : undefined,
+  };
+}
+
+function sameAxisDescription(a: AxisDescription, b: AxisDescription): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  return a.kind === 'header' && b.kind === 'header'
+    ? a.position.row === b.position.row && a.position.column === b.position.column
+    : a.kind === 'coordinate' && b.kind === 'coordinate' && a.index === b.index;
+}
+
+/**
+ * The aria-describedby ids naming a cell's headers, on every sheet:
+ * column axis first, then row axis, pointing at the spans
+ * headerDescriptionSpans renders. An empty header cell still
+ * describes, by its own coordinate ("Column header: B1"), so a move
+ * under a blank header is never silent about which column it is in.
+ *
+ * Changed-only speech: `previous` is the cell focus came from, or
+ * null/undefined when focus is arriving fresh (first focus into the
+ * grid, opening, a click, a jump the caller marks as fresh) — then
+ * both axes describe. On a move, an axis describes only when it
+ * changed: moving across speaks the new column header only, moving
+ * down the new row header only, a diagonal move both. An axis also
+ * describes when its header identity changed under the same
+ * coordinate — moving down into a second table speaks its new
+ * column header, moving across into a side-by-side table its new
+ * row header, and crossing a blank separator speaks the coordinate
+ * fallback that replaced the withheld header. Entering the data
+ * from a header cell does not repeat the header just heard: moving
+ * right from a row header speaks the column header only, moving
+ * down from a column header the row header only. The caller must
+ * have this description in the DOM before focus lands on the cell,
+ * or the screen reader reads a stale or missing description; the
+ * views render every non-active cell with both axes and the active
+ * cell against its baseline, and move focus only after that commit.
  */
 export function headerDescriptionIdsIn(
   context: HeaderContext,
   row: number,
   column: number,
   idPrefix: string,
-  getText: (row: number, column: number) => string,
+  previous?: GridPosition | null,
 ): string[] {
-  if (context.scopeSafe) return [];
-  const computed = computedHeadersForCell(context, row, column);
+  const current = axisDescriptions(context, row, column);
+  const before = previous ? axisDescriptions(context, previous.row, previous.column) : undefined;
+  const includeColumn =
+    current.column !== undefined &&
+    (!previous ||
+      previous.column !== column ||
+      (before?.column !== undefined && !sameAxisDescription(before.column, current.column)));
+  const includeRow =
+    current.row !== undefined &&
+    (!previous || previous.row !== row || (before?.row !== undefined && !sameAxisDescription(before.row, current.row)));
   const ids: string[] = [];
-  if (computed.columnHeader && getText(computed.columnHeader.row, column).trim() !== '') {
-    ids.push(headerDescriptionSpanId('column', computed.columnHeader.row, column, idPrefix));
+  if (includeColumn && current.column) {
+    ids.push(
+      current.column.kind === 'header'
+        ? headerDescriptionSpanId('column', current.column.position.row, column, idPrefix)
+        : coordinateDescriptionSpanId('column', column, idPrefix),
+    );
   }
-  if (computed.rowHeader && getText(row, computed.rowHeader.column).trim() !== '') {
-    ids.push(headerDescriptionSpanId('row', row, computed.rowHeader.column, idPrefix));
+  if (includeRow && current.row) {
+    ids.push(
+      current.row.kind === 'header'
+        ? headerDescriptionSpanId('row', row, current.row.position.column, idPrefix)
+        : coordinateDescriptionSpanId('row', row, idPrefix),
+    );
   }
   return ids;
 }
 
 /**
- * The visually hidden spans a multi-table sheet renders so each
- * cell's describedby can name its segment's headers: "Column header:
- * Rent" for every header-row cell with text, "Row header: January"
- * for every header-column cell with text. Empty in a single-table
- * sheet.
+ * The visually hidden spans every sheet renders so each cell's
+ * describedby can name its segment's headers: "Column header: Cost"
+ * for every header-row cell, "Row header: January" for every
+ * header-column cell — by coordinate ("Column header: B1") when the
+ * header cell is empty — plus one coordinate span per column
+ * ("Column C") and per row ("Row 3") for the withheld-association
+ * fallback axisDescriptions describes.
  */
 export function headerDescriptionSpans(
   context: HeaderContext,
@@ -739,22 +750,36 @@ export function headerDescriptionSpans(
   idPrefix: string,
   getText: (row: number, column: number) => string,
 ): { id: string; text: string }[] {
-  if (context.scopeSafe) return [];
   const spans: { id: string; text: string }[] = [];
   for (const headerRow of context.headerRows) {
     for (let column = 0; column < columnCount; column += 1) {
       const text = getText(headerRow, column).trim();
-      if (text !== '') {
-        spans.push({ id: headerDescriptionSpanId('column', headerRow, column, idPrefix), text: `Column header: ${text}` });
-      }
+      spans.push({
+        id: headerDescriptionSpanId('column', headerRow, column, idPrefix),
+        text: `Column header: ${text || cellReference(headerRow, column)}`,
+      });
     }
   }
   for (const headerColumn of context.headerColumns) {
     for (let row = 0; row < rowCount; row += 1) {
       const text = getText(row, headerColumn).trim();
-      if (text !== '') {
-        spans.push({ id: headerDescriptionSpanId('row', row, headerColumn, idPrefix), text: `Row header: ${text}` });
-      }
+      spans.push({
+        id: headerDescriptionSpanId('row', row, headerColumn, idPrefix),
+        text: `Row header: ${text || cellReference(row, headerColumn)}`,
+      });
+    }
+  }
+  if (context.headerRows.length > 0) {
+    for (let column = 0; column < columnCount; column += 1) {
+      spans.push({
+        id: coordinateDescriptionSpanId('column', column, idPrefix),
+        text: `Column ${columnLabel(column)}`,
+      });
+    }
+  }
+  if (context.headerColumns.length > 0) {
+    for (let row = 0; row < rowCount; row += 1) {
+      spans.push({ id: coordinateDescriptionSpanId('row', row, idPrefix), text: `Row ${row + 1}` });
     }
   }
   return spans;
@@ -777,9 +802,7 @@ export function toggleHeaderAssignment(
   resolved: number[],
 ): { overrides: HeaderOverrides; added: boolean; result: number[] } {
   const added = !resolved.includes(index);
-  const result = added
-    ? [...resolved, index].sort((a, b) => a - b)
-    : resolved.filter((value) => value !== index);
+  const result = added ? [...resolved, index].sort((a, b) => a - b) : resolved.filter((value) => value !== index);
   const next = canonicalHeaderOverrides(overrides);
   if (axis === 'row') {
     next.rows = result;
@@ -819,9 +842,7 @@ export function headerAssignmentAnnouncement(
   if (result.length === 0) return `${first} There are no ${noun}s.`;
   if (result.length === 1) {
     const only = axis === 'row' ? `Row ${label(result[0])}` : `Column ${label(result[0])}`;
-    return added && result[0] === index
-      ? `${subject} is now the ${noun}.`
-      : `${first} ${only} is the ${noun}.`;
+    return added && result[0] === index ? `${subject} is now the ${noun}.` : `${first} ${only} is the ${noun}.`;
   }
   const list = axis === 'row' ? `rows ${joinLabels(result.map(label))}` : `columns ${joinLabels(result.map(label))}`;
   return `${first} ${axis === 'row' ? 'Header rows' : 'Header columns'} are ${list}.`;
@@ -914,10 +935,7 @@ export function describeSelection(selection: GridSelection): string {
  * by newlines. Empty cells serialize as empty fields so the shape
  * round-trips.
  */
-export function serializeRange(
-  selection: GridSelection,
-  getText: (row: number, column: number) => string,
-): string {
+export function serializeRange(selection: GridSelection, getText: (row: number, column: number) => string): string {
   const range = normalizeSelection(selection);
   const lines: string[] = [];
   for (let row = range.startRow; row <= range.endRow; row += 1) {

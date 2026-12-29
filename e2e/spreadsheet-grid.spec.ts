@@ -87,17 +87,6 @@ async function cellDescription(page: Page, name: string): Promise<string> {
   return texts.join(', ');
 }
 
-/** The header cells a cell points at, by their text, in headers-attribute order. */
-async function cellHeaders(page: Page, name: string): Promise<string[]> {
-  const headers = await cell(page, name).getAttribute('headers');
-  if (!headers) return [];
-  const texts: string[] = [];
-  for (const id of headers.split(' ')) {
-    texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
-  }
-  return texts;
-}
-
 /**
  * Ctrl+Home/Ctrl+End are grid-local keys, not registry commands, so they
  * are pressed literally — but on macOS the app reads the Command key
@@ -378,16 +367,15 @@ test('letter and number headers are not announced, and the header row and column
     await expect(grid.locator('thead')).toContainText('B');
     // The first row and column with text are the headers.
     expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
-    expect(await cellDescription(page, '1200, B1')).toBe('Column header');
-    expect(await cellDescription(page, 'Food, A2')).toBe('Row header');
-    expect(await cellDescription(page, '300, B2')).toBe('');
-    // Each data cell points at the header cells that head it, so the
+    expect(await cellDescription(page, '1200, B1')).toBe('Column header, Row header: Rent');
+    expect(await cellDescription(page, 'Food, A2')).toBe('Row header, Column header: Rent');
+    // Each data cell describes the headers that head it, so the
     // screen reader announces the header text on entering the cell.
-    expect(await cellHeaders(page, '300, B2')).toEqual(['1200', 'Food']);
-    expect(await cellHeaders(page, '1500, B3, formula')).toEqual(['1200', 'Total']);
-    expect(await cellHeaders(page, '1200, B1')).toEqual(['Rent']);
-    expect(await cellHeaders(page, 'Food, A2')).toEqual(['Rent']);
-    expect(await cellHeaders(page, 'Rent, A1')).toEqual([]);
+    // No scope and no headers attribute anywhere.
+    expect(await cellDescription(page, '300, B2')).toBe('Column header: 1200, Row header: Food');
+    expect(await cellDescription(page, '1500, B3, formula')).toBe('Column header: 1200, Row header: Total');
+    await expect(grid.locator('th[scope]')).toHaveCount(0);
+    await expect(grid.locator('[headers]')).toHaveCount(0);
     // Shift+F10 opens the cell menu for the focused cell — and only
     // that menu, not the app's own context menu underneath.
     const b2 = cell(page, '300, B2');
@@ -470,9 +458,9 @@ test('a header re-assignment survives closing and reopening the file', async () 
     expect(await cellDescription(page, '300, B2')).toBe('Column header, Row header: Food');
     expect(await cellDescription(page, 'Rent, A1')).toBe('Column header, Row header');
     expect(await cellDescription(page, '1200, B1')).toBe('Column header, Row header: Rent');
-    // Two header rows: scope is withheld and headers are described,
-    // so the headers attribute is absent.
-    expect(await cellHeaders(page, '1200, B1')).toEqual([]);
+    // Two header rows: headers are described and neither scope nor
+    // the headers attribute appears.
+    await expect(page.getByRole('grid', { name: 'Budget — 3 rows' }).locator('th[scope], [headers]')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

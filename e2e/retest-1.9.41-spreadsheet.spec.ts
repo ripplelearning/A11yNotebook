@@ -35,8 +35,8 @@ import {
  * speaks the polite confirmation after the cell readout, and whether
  * it announces the header text on entering a cell. These tests assert
  * the mechanisms those depend on — the live regions' exact text,
- * focus staying on the cell, native th/scope header cells, the
- * headers attribute, and the accessible description. (Updated for
+ * focus staying on the cell, native th header cells with no scope,
+ * and the accessible description. (Updated for
  * 1.9.42: confirmations are polite and delayed with focus first,
  * headers are native th elements, assigning adds a header, pressing
  * again removes it, insert focus follows the original content, the
@@ -105,17 +105,6 @@ async function cellDescription(page: Page, name: string): Promise<string> {
     texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
   }
   return texts.join(', ');
-}
-
-/** The header cells a cell points at, by text, in headers-attribute order. */
-async function cellHeaders(page: Page, name: string): Promise<string[]> {
-  const headers = await cell(page, name).getAttribute('headers');
-  if (!headers) return [];
-  const texts: string[] = [];
-  for (const id of headers.split(' ')) {
-    texts.push((await page.locator(`[id="${id}"]`).textContent()) ?? '');
-  }
-  return texts;
 }
 
 /**
@@ -243,15 +232,15 @@ test('H1/H2/H3: Alt+Shift+C/R toggle row 1 and column A with polite confirmation
     expect(await cellDescription(page, 'Item, A1')).toBe('Column header, Row header');
 
     // H3 structure: the only columnheaders/rowheaders are the sheet's
-    // own native th elements with scope (visual letters/numbers are
-    // aria-hidden presentation), and each data cell points at its
-    // headers, so arrowing across meets the column header and
-    // arrowing down the row header.
+    // own native th elements with no scope and no headers attribute
+    // (visual letters/numbers are aria-hidden presentation), and each
+    // cell describes its headers changed-only, so arrowing across
+    // meets the column header and arrowing down the row header.
     const grid = page.getByRole('grid', { name: 'Budget — 3 rows' });
     await expect(grid.locator('thead')).toHaveAttribute('aria-hidden', 'true');
     await expect(grid.locator('th')).toHaveCount(5);
-    await expect(grid.locator('th[scope="col"]')).toHaveCount(3);
-    await expect(grid.locator('th[scope="row"]')).toHaveCount(2);
+    await expect(grid.locator('th[scope]')).toHaveCount(0);
+    await expect(grid.locator('[headers]')).toHaveCount(0);
     await expect(grid.getByRole('columnheader')).toHaveCount(3);
     await expect(grid.getByRole('rowheader')).toHaveCount(2);
     await expect(grid).toHaveAttribute('aria-rowcount', '3');
@@ -262,19 +251,16 @@ test('H1/H2/H3: Alt+Shift+C/R toggle row 1 and column A with polite confirmation
     await expect(b1).toBeFocused();
     await expect(b1).toHaveAttribute('aria-colindex', '2');
     expect(await cellDescription(page, 'Status, B1')).toBe('Column header');
-    expect(await cellHeaders(page, 'Status, B1')).toEqual(['Item']);
 
     await page.keyboard.press('ArrowDown');
     const b2 = page.getByRole('gridcell', { name: 'Open, B2', exact: true });
     await expect(b2).toBeFocused();
-    expect(await cellHeaders(page, 'Open, B2')).toEqual(['Status', 'Rent']);
-    expect(await cellDescription(page, 'Open, B2')).toBe('');
+    expect(await cellDescription(page, 'Open, B2')).toBe('Row header: Rent');
 
     await page.keyboard.press('ArrowLeft');
     const a2 = page.getByRole('rowheader', { name: 'Rent, A2', exact: true });
     await expect(a2).toBeFocused();
-    expect(await cellDescription(page, 'Rent, A2')).toBe('Row header');
-    expect(await cellHeaders(page, 'Rent, A2')).toEqual(['Item']);
+    expect(await cellDescription(page, 'Rent, A2')).toBe('Row header, Column header: Item');
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -404,7 +390,7 @@ test('D1-D4: create a dropdown keyboard-only, hear it described, choose with Alt
     await page.keyboard.press('ArrowLeft');
     await expect(b2).toBeFocused();
     expect(await cellDescription(page, 'Open, B2, has dropdown')).toBe(
-      'Has a dropdown. Press Alt+Down Arrow to choose a value.',
+      'Column header: Status, Has a dropdown. Press Alt+Down Arrow to choose a value.',
     );
 
     // D3: Alt+Down opens the list on the current value, arrows move
@@ -522,7 +508,7 @@ test('D5/D7/D8: typing or F2 opens the list, Backspace keeps the dropdown, Delet
     await chooseMenuItem(page, 'Remove dropdown');
     await expectConfirmation(page, 'Dropdown removed from cell B2.');
     await expect(cell(page, 'empty, B2')).toBeFocused();
-    expect(await cellDescription(page, 'empty, B2')).toBe('');
+    expect(await cellDescription(page, 'empty, B2')).toBe('Column header: Status, Row header: Rent');
     await page.keyboard.press('Alt+ArrowDown');
     await expectConfirmation(page, 'Cell B2 has no dropdown. Use the cell context menu to create one.');
     await expect(page.getByRole('listbox')).toHaveCount(0);

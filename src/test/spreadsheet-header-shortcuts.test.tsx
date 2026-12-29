@@ -173,7 +173,8 @@ describe('Alt+Shift header shortcuts in the spreadsheet', () => {
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { rows: [] },
     });
-    expect(cellDescription('1200, B1')).toBeUndefined();
+    // No header rows remain, but column A still heads the rows.
+    expect(cellDescription('1200, B1')).toBe('Row header: Rent');
   });
 
   it('plain Shift+C still types a capital, and Alt+C or Ctrl+Alt+Shift+C assign nothing', async () => {

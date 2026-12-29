@@ -132,10 +132,10 @@ describe('spreadsheet grid', () => {
     const a1 = screen.getByLabelText('Rent, A1');
     expect(a1).toHaveAttribute('tabindex', '0');
     // The corner cell is the column header for column A: a native
-    // th with scope, the semantics Chromium computes header
-    // association from.
+    // th with a header role and no scope; header speech is the
+    // aria-describedby mechanism.
     expect(a1.tagName).toBe('TH');
-    expect(a1).toHaveAttribute('scope', 'col');
+    expect(a1).not.toHaveAttribute('scope');
     expect(screen.getByLabelText('300, B2').getAttribute('role')).toBe('gridcell');
     expect(screen.getByLabelText('1200, B1')).toHaveAttribute('tabindex', '-1');
     expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
@@ -714,14 +714,6 @@ describe('spreadsheet headers', () => {
       .join(', ');
   }
 
-  /** The header cells a cell points at, by their text, in headers-attribute order. */
-  function cellHeaders(name: string): string[] {
-    const cell = screen.getByLabelText(name);
-    const ids = cell.getAttribute('headers');
-    if (!ids) return [];
-    return ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? '');
-  }
-
   it('hides the letter header row and row-number column from assistive technology, and exposes the sheet’s own headers', async () => {
     stubVault();
     renderSheet();
@@ -738,41 +730,36 @@ describe('spreadsheet headers', () => {
     // cell is the column header for column A.
     expect(within(grid).getAllByRole('columnheader')).toHaveLength(3);
     expect(within(grid).getAllByRole('rowheader')).toHaveLength(2);
-    // Native-semantics contract: header cells are th elements with
-    // scope, data cells are td, and every headers id resolves to a th.
+    // Header contract: header cells are th elements with header
+    // roles and no scope, data cells are td, and no cell carries a
+    // headers attribute — describedby names the headers instead.
     for (const header of within(grid).getAllByRole('columnheader')) {
       expect(header.tagName).toBe('TH');
-      expect(header).toHaveAttribute('scope', 'col');
+      expect(header).not.toHaveAttribute('scope');
     }
     for (const header of within(grid).getAllByRole('rowheader')) {
       expect(header.tagName).toBe('TH');
-      expect(header).toHaveAttribute('scope', 'row');
+      expect(header).not.toHaveAttribute('scope');
     }
     expect(screen.getByLabelText('300, B2').tagName).toBe('TD');
-    for (const cell of within(grid).getAllByRole('gridcell')) {
-      for (const id of (cell.getAttribute('headers') ?? '').split(' ').filter(Boolean)) {
-        expect(document.getElementById(id)?.tagName).toBe('TH');
-      }
-    }
-    // A body cell carries no header description: its announcement is
-    // exactly "[contents], C1".
-    expect(cellDescription('300, B2')).toBeUndefined();
+    expect(grid.querySelectorAll('[headers]')).toHaveLength(0);
+    // A body cell describes both its headers, column then row.
+    expect(cellDescription('300, B2')).toBe('Column header: 1200, Row header: Food');
     expect(screen.getByLabelText('300, B2')).toHaveAttribute('aria-label', '300, B2');
   });
 
-  it('points each data cell at the header cells that head it, so the header text is announced on entering the cell', async () => {
+  it('describes each data cell with the headers that head it, so the header text is announced on entering the cell', async () => {
     stubVault();
     renderSheet();
     await screen.findByLabelText('Rent, A1');
-    // A data cell points at its column header, then its row header.
-    expect(cellHeaders('300, B2')).toEqual(['1200', 'Food']);
-    expect(cellHeaders('1500, B3, formula')).toEqual(['1200', 'Total']);
-    // A header-row cell points at the corner for its row header, and
-    // a header-column cell at the corner for its column header.
-    expect(cellHeaders('1200, B1')).toEqual(['Rent']);
-    expect(cellHeaders('Food, A2')).toEqual(['Rent']);
-    // The corner heads both directions, so it points nowhere.
-    expect(cellHeaders('Rent, A1')).toEqual([]);
+    // A data cell describes its column header, then its row header.
+    expect(cellDescription('300, B2')).toBe('Column header: 1200, Row header: Food');
+    expect(cellDescription('1500, B3, formula')).toBe('Column header: 1200, Row header: Total');
+    // A header cell describes only its perpendicular header, after
+    // its own flag; the corner describes neither.
+    expect(cellDescription('1200, B1')).toBe('Column header, Row header: Rent');
+    expect(cellDescription('Food, A2')).toBe('Row header, Column header: Rent');
+    expect(cellDescription('Rent, A1')).toBe('Column header, Row header');
   });
 
   it('detects the first text row and column as headers and identifies them to the screen reader', async () => {
@@ -781,12 +768,12 @@ describe('spreadsheet headers', () => {
     await screen.findByLabelText('Rent, A1');
     // Header row 1, header column A: the corner cell is both.
     expect(cellDescription('Rent, A1')).toBe('Column header, Row header');
-    expect(cellDescription('1200, B1')).toBe('Column header');
-    expect(cellDescription('Note, C1')).toBe('Column header');
-    expect(cellDescription('Food, A2')).toBe('Row header');
-    expect(cellDescription('Total, A3')).toBe('Row header');
-    expect(cellDescription('300, B2')).toBeUndefined();
-    expect(cellDescription('1500, B3, formula')).toBeUndefined();
+    expect(cellDescription('1200, B1')).toBe('Column header, Row header: Rent');
+    expect(cellDescription('Note, C1')).toBe('Column header, Row header: Rent');
+    expect(cellDescription('Food, A2')).toBe('Row header, Column header: Rent');
+    expect(cellDescription('Total, A3')).toBe('Row header, Column header: Rent');
+    expect(cellDescription('300, B2')).toBe('Column header: 1200, Row header: Food');
+    expect(cellDescription('1500, B3, formula')).toBe('Column header: 1200, Row header: Total');
     // Header cells are bold as well as announced.
     expect(screen.getByLabelText('Rent, A1')).toHaveClass('spreadsheet-header-cell');
     expect(screen.getByLabelText('300, B2')).not.toHaveClass('spreadsheet-header-cell');
@@ -843,9 +830,9 @@ describe('spreadsheet headers', () => {
     expect(reset).toHaveAttribute('aria-disabled', 'false');
     fireEvent.click(reset);
     await expectConfirmation('Automatic headers restored.');
-    expect(cellDescription('Note, C1')).toBe('Column header');
-    expect(cellDescription('empty, C2')).toBeUndefined();
-    expect(cellDescription('Food, A2')).toBe('Row header');
+    expect(cellDescription('Note, C1')).toBe('Column header, Row header: Rent');
+    expect(cellDescription('empty, C2')).toBe('Column header: Note, Row header: Food');
+    expect(cellDescription('Food, A2')).toBe('Row header, Column header: Rent');
   });
 
   it('Escape closes the cell menu and returns focus to the cell', async () => {
@@ -888,10 +875,11 @@ describe('spreadsheet headers', () => {
     // The stored assignment is in force from the open: row 2 is the
     // header row, column A is still the automatic header column.
     await screen.findByLabelText('Rent, A1');
-    expect(cellDescription('300, B2')).toBe('Column header');
+    expect(cellDescription('300, B2')).toBe('Column header, Row header: Food');
     expect(cellDescription('Rent, A1')).toBe('Row header');
-    // B1 is above the stored header row, so only its row header heads it.
-    expect(cellHeaders('1200, B1')).toEqual(['Rent']);
+    // B1 is above the stored header row: its row header heads it,
+    // and the column axis falls back to its coordinate.
+    expect(cellDescription('1200, B1')).toBe('Column B, Row header: Rent');
     // Re-assigning the header column saves the whole per-sheet map.
     const c1 = screen.getByLabelText('Note, C1');
     fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
@@ -913,8 +901,8 @@ describe('spreadsheet headers', () => {
     expect(cellDescription('empty, C2')).toBe('Column header, Row header');
     expect(cellDescription('Food, A2')).toBe('Column header');
     // B1 is above the header row and left of the header column, so
-    // neither heads it.
-    expect(cellHeaders('1200, B1')).toEqual([]);
+    // neither heads it; both axes fall back to coordinates.
+    expect(cellDescription('1200, B1')).toBe('Column B, Row 1');
   });
 });
 

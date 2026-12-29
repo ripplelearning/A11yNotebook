@@ -10,7 +10,6 @@ import {
   headerCellIdentityIn,
   headerDescriptionIdsIn,
   headerDescriptionSpans,
-  headersForCellIn,
   resetHeaderOverrides,
   resolveHeaderSets,
   shiftHeaderOverrides,
@@ -25,7 +24,6 @@ import {
   headerCellIdentity,
   headerDescription,
   headerFlags,
-  headersForCell,
   isCellInSelection,
   moveActive,
   moveBlock,
@@ -280,20 +278,6 @@ describe('header detection', () => {
     expect(headerCellId('column', 2, 'grid')).toBe('grid-column-header-2');
     expect(headerCellId('row', 2, 'grid')).toBe('grid-row-header-2');
   });
-
-  it('points each data cell at the header cells that head it, through the corner for the other direction', () => {
-    // A data cell points at its column header and its row header.
-    expect(headersForCell(1, 1, 0, 0, 'grid')).toBe('grid-column-header-1 grid-row-header-1');
-    expect(headersForCell(2, 0, 0, 0, 'grid')).toBe('grid-column-header-0');
-    expect(headersForCell(0, 2, 0, 0, 'grid')).toBe('grid-column-header-0');
-    // The corner heads both directions, so it points nowhere.
-    expect(headersForCell(0, 0, 0, 0, 'grid')).toBeUndefined();
-    // With no header column, only the column header is pointed at.
-    expect(headersForCell(1, 1, 0, undefined, 'grid')).toBe('grid-column-header-1');
-    expect(headersForCell(0, 1, 0, undefined, 'grid')).toBeUndefined();
-    // With no headers at all, nothing is pointed at.
-    expect(headersForCell(1, 1, undefined, undefined, 'grid')).toBeUndefined();
-  });
 });
 
 describe('multiple tables per sheet', () => {
@@ -349,7 +333,6 @@ describe('multiple tables per sheet', () => {
 
   it('resolves each cell to the nearest header in its own segment', () => {
     const context = buildHeaderContext(twoTables, { rows: [0, 4], columns: [0] });
-    expect(context.scopeSafe).toBe(false);
     // First table data: row 1 and column A head it.
     expect(computedHeadersForCell(context, 1, 1)).toEqual({
       columnHeader: { row: 0, column: 1 },
@@ -370,37 +353,43 @@ describe('multiple tables per sheet', () => {
     expect(computedHeadersForCell(context, 4, 0)).toEqual({});
   });
 
-  it('keeps scope for a single table and withholds it when scope would over-associate', () => {
+  it('describes headers on single- and multi-table sheets alike, with no scope identity', () => {
+    // The December 29, 2026 retest A/B: describedby spoke, native
+    // scope association did not. Header identity therefore carries
+    // role and id only — no scope on any sheet — and every data
+    // cell describes its computed headers.
     const single = buildHeaderContext(twoTables.slice(0, 3), {});
-    expect(single.scopeSafe).toBe(true);
     expect(headerCellIdentityIn(single, 0, 1, 'g')).toEqual({
-      scope: 'col',
       role: 'columnheader',
       id: 'g-header-0-1',
     });
     expect(headerCellIdentityIn(single, 1, 0, 'g')).toEqual({
-      scope: 'row',
       role: 'rowheader',
       id: 'g-header-1-0',
     });
-    expect(headerCellIdentityIn(single, 0, 0, 'g')?.scope).toBe('col');
-    expect(headersForCellIn(single, 1, 1, 'g')).toBe('g-header-0-1 g-header-1-0');
-    // One header row but a second table below a blank row: scope
-    // would carry row 1 headers into it, so it is withheld and the
-    // computed headers are described instead.
-    const over = buildHeaderContext(twoTables, { rows: [0], columns: [0] });
-    expect(over.scopeSafe).toBe(false);
-    expect(headerCellIdentityIn(over, 0, 1, 'g')?.scope).toBeUndefined();
-    expect(headersForCellIn(over, 1, 1, 'g')).toBeUndefined();
+    expect(headerCellIdentityIn(single, 0, 0, 'g')).toEqual({ role: 'columnheader', id: 'g-header-0-0' });
     const getText = (row: number, column: number) => twoTables[row]?.[column]?.text ?? '';
-    expect(headerDescriptionIdsIn(over, 1, 1, 'g', getText)).toEqual(['g-desc-column-0-1', 'g-desc-row-1-0']);
-    expect(headerDescriptionIdsIn(over, 5, 1, 'g', getText)).toEqual(['g-desc-row-5-0']);
+    expect(headerDescriptionIdsIn(single, 1, 1, 'g', null)).toEqual(['g-desc-column-0-1', 'g-desc-row-1-0']);
+    const singleSpans = headerDescriptionSpans(single, 3, 2, 'g', getText);
+    expect(singleSpans).toContainEqual({ id: 'g-desc-column-0-1', text: 'Column header: Cost' });
+    expect(singleSpans).toContainEqual({ id: 'g-desc-row-1-0', text: 'Row header: Rent' });
+    // One header row but a second table below a blank row: the
+    // lower table's cells describe the coordinate fallback for the
+    // withheld column association, never the first table's header
+    // across the separator.
+    const over = buildHeaderContext(twoTables, { rows: [0], columns: [0] });
+    expect(headerDescriptionIdsIn(over, 1, 1, 'g', null)).toEqual(['g-desc-column-0-1', 'g-desc-row-1-0']);
+    expect(headerDescriptionIdsIn(over, 5, 1, 'g', null)).toEqual(['g-desc-column-coordinate-1', 'g-desc-row-5-0']);
+    // The blank separator row describes its coordinates.
+    expect(headerDescriptionIdsIn(over, 3, 1, 'g', null)).toEqual([
+      'g-desc-column-coordinate-1',
+      'g-desc-row-coordinate-3',
+    ]);
     const spans = headerDescriptionSpans(over, 6, 2, 'g', getText);
     expect(spans).toContainEqual({ id: 'g-desc-column-0-1', text: 'Column header: Cost' });
     expect(spans).toContainEqual({ id: 'g-desc-row-1-0', text: 'Row header: Rent' });
-    // Single-table sheets render no description spans: scope speaks.
-    expect(headerDescriptionSpans(single, 3, 2, 'g', getText)).toEqual([]);
-    expect(headerDescriptionIdsIn(single, 1, 1, 'g', getText)).toEqual([]);
+    expect(spans).toContainEqual({ id: 'g-desc-column-coordinate-1', text: 'Column B' });
+    expect(spans).toContainEqual({ id: 'g-desc-row-coordinate-3', text: 'Row 4' });
   });
 
   it('treats an assigned empty interior row as a header, not a separator', () => {
@@ -437,7 +426,6 @@ describe('multiple tables per sheet', () => {
       ['Rent', '1200', '', 'January', '1500'],
     ]);
     const context = buildHeaderContext(grid, { rows: [0], columns: [0, 3] });
-    expect(context.scopeSafe).toBe(false);
     expect(computedHeadersForCell(context, 1, 4)).toEqual({
       columnHeader: { row: 0, column: 4 },
       rowHeader: { row: 1, column: 3 },
@@ -460,7 +448,12 @@ describe('multiple tables per sheet', () => {
     expect(none.overrides).toEqual({ rows: [] });
     expect(resolveHeaderSets(twoTables, none.overrides).headerRows).toEqual([]);
     // Dropdowns ride along.
-    const withDropdowns = toggleHeaderAssignment({ dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } } }, 'column', 1, [0]);
+    const withDropdowns = toggleHeaderAssignment(
+      { dropdowns: { '1:1': { options: ['Open'], defaultValue: 'Select' } } },
+      'column',
+      1,
+      [0],
+    );
     expect(withDropdowns.overrides).toEqual({
       columns: [0, 1],
       column: 0,
@@ -511,6 +504,134 @@ describe('multiple tables per sheet', () => {
   });
 });
 
+describe('changed-only header descriptions', () => {
+  const cells = (grid: string[][]) => grid.map((row) => row.map((text) => ({ text })));
+  const budget = cells([
+    ['Item', 'Cost', 'Note'],
+    ['Rent', '1200', 'x'],
+    ['Food', '300', 'y'],
+  ]);
+  const context = buildHeaderContext(budget, {});
+  const described = (
+    ctx: ReturnType<typeof buildHeaderContext>,
+    grid: ReturnType<typeof cells>,
+    row: number,
+    column: number,
+    previous: { row: number; column: number } | null,
+  ): string[] => {
+    const spans = new Map(
+      headerDescriptionSpans(ctx, grid.length, grid[0]?.length ?? 0, 'g', (r, c) => grid[r]?.[c]?.text ?? '').map(
+        (span) => [span.id, span.text],
+      ),
+    );
+    return headerDescriptionIdsIn(ctx, row, column, 'g', previous).map((id) => spans.get(id) ?? `missing:${id}`);
+  };
+  const at = (row: number, column: number) => ({ row, column });
+
+  it('speaks only the header that changed: across, down, diagonal, first focus', () => {
+    // Across: new column header only.
+    expect(described(context, budget, 1, 2, at(1, 1))).toEqual(['Column header: Note']);
+    expect(described(context, budget, 1, 1, at(1, 0))).toEqual(['Column header: Cost']);
+    // Down: new row header only.
+    expect(described(context, budget, 2, 1, at(1, 1))).toEqual(['Row header: Food']);
+    // Diagonal: both changed.
+    expect(described(context, budget, 2, 2, at(1, 1))).toEqual(['Column header: Note', 'Row header: Food']);
+    // First focus / fresh arrival: both.
+    expect(described(context, budget, 1, 1, null)).toEqual(['Column header: Cost', 'Row header: Rent']);
+    // No move: nothing changed.
+    expect(described(context, budget, 1, 1, at(1, 1))).toEqual([]);
+    // Entering the data from a header does not repeat that header.
+    expect(described(context, budget, 1, 1, at(0, 1))).toEqual(['Row header: Rent']);
+    expect(described(context, budget, 1, 1, at(1, 0))).toEqual(['Column header: Cost']);
+    // Moving along a header line: the perpendicular header is
+    // unchanged, so only the flag span in the view describes it.
+    expect(described(context, budget, 0, 1, at(0, 0))).toEqual([]);
+    expect(described(context, budget, 1, 0, at(0, 0))).toEqual([]);
+    // A header cell arriving fresh describes its perpendicular header.
+    expect(described(context, budget, 0, 1, null)).toEqual(['Row header: Item']);
+    expect(described(context, budget, 1, 0, null)).toEqual(['Column header: Item']);
+    expect(described(context, budget, 0, 0, null)).toEqual([]);
+  });
+
+  it('speaks the header cell coordinate for an empty header', () => {
+    const emptyColumn = cells([
+      ['Item', ''],
+      ['Rent', '1200'],
+    ]);
+    const columnContext = buildHeaderContext(emptyColumn, {});
+    expect(described(columnContext, emptyColumn, 1, 1, null)).toEqual(['Column header: B1', 'Row header: Rent']);
+    expect(described(columnContext, emptyColumn, 1, 1, at(1, 0))).toEqual(['Column header: B1']);
+    const emptyRow = cells([
+      ['Item', 'Cost'],
+      ['', '1200'],
+    ]);
+    const rowContext = buildHeaderContext(emptyRow, {});
+    expect(described(rowContext, emptyRow, 1, 1, null)).toEqual(['Column header: Cost', 'Row header: A2']);
+    expect(described(rowContext, emptyRow, 1, 1, at(0, 1))).toEqual(['Row header: A2']);
+  });
+
+  it('speaks a new segment header identity even on a single-axis jump', () => {
+    const twoTables = cells([
+      ['Item', 'Cost'],
+      ['Rent', '1200'],
+      ['', ''],
+      ['Month', 'Total'],
+      ['January', '1500'],
+    ]);
+    const multi = buildHeaderContext(twoTables, { rows: [0, 3], columns: [0] });
+    // Same column, second table: both headers are new identities.
+    expect(described(multi, twoTables, 4, 1, at(1, 1))).toEqual(['Column header: Total', 'Row header: January']);
+    // Down through the separator: coordinates on the separator row,
+    // then the second table's row header entering its header row.
+    expect(described(multi, twoTables, 2, 1, at(1, 1))).toEqual(['Column B', 'Row 3']);
+    expect(described(multi, twoTables, 3, 1, at(2, 1))).toEqual(['Row header: Month']);
+    expect(described(multi, twoTables, 4, 1, at(3, 1))).toEqual(['Row header: January']);
+    const sideBySide = cells([
+      ['Item', 'Cost', '', 'Month', 'Total'],
+      ['Rent', '1200', '', 'January', '1500'],
+    ]);
+    const side = buildHeaderContext(sideBySide, { rows: [0], columns: [0, 3] });
+    // Same row, side-by-side table: both headers are new identities.
+    expect(described(side, sideBySide, 1, 4, at(1, 1))).toEqual(['Column header: Total', 'Row header: January']);
+  });
+
+  it('withholds association across an inserted blank column and speaks coordinates instead', () => {
+    // The shape after Insert column to the left of Cost: the blank
+    // column B is a separator, so cells in column C keep their
+    // column header but lose the row header association until the
+    // blank column is filled or assigned. The row coordinate speaks
+    // instead, so moving there is never silent about the row.
+    const inserted = cells([
+      ['Item', '', 'Cost'],
+      ['Rent', '', '1200'],
+      ['Food', '', '300'],
+    ]);
+    const ctx = buildHeaderContext(inserted, {});
+    expect(described(ctx, inserted, 1, 2, null)).toEqual(['Column header: Cost', 'Row 2']);
+    expect(described(ctx, inserted, 1, 1, at(1, 0))).toEqual(['Column B']);
+    expect(described(ctx, inserted, 1, 2, at(1, 1))).toEqual(['Column header: Cost']);
+    expect(described(ctx, inserted, 2, 2, at(1, 2))).toEqual(['Row 3']);
+    // Filling the blank column ends the separation: the row header
+    // association returns.
+    const filled = cells([
+      ['Item', 'Qty', 'Cost'],
+      ['Rent', '1', '1200'],
+    ]);
+    const filledContext = buildHeaderContext(filled, {});
+    expect(described(filledContext, filled, 1, 2, null)).toEqual(['Column header: Cost', 'Row header: Rent']);
+  });
+
+  it('describes nothing on an axis with no headers', () => {
+    const none = buildHeaderContext(budget, { rows: [], columns: [] });
+    expect(described(none, budget, 1, 1, null)).toEqual([]);
+    const rowOnly = buildHeaderContext(budget, { rows: [0], columns: [] });
+    expect(described(rowOnly, budget, 1, 1, null)).toEqual(['Column header: Cost']);
+    // Down with no row-header axis: the column header did not
+    // change, so nothing describes.
+    expect(described(rowOnly, budget, 2, 1, at(1, 1))).toEqual([]);
+  });
+});
+
 describe('tab-separated copy and paste', () => {
   const grid: string[][] = [
     ['Rent', '1200', ''],
@@ -541,11 +662,7 @@ describe('tab-separated copy and paste', () => {
       ['Rent', '1200'],
       ['Food', '300'],
     ]);
-    expect(parseTabSeparated('A\t\tC\n\nD\tE\tF')).toEqual([
-      ['A', '', 'C'],
-      [''],
-      ['D', 'E', 'F'],
-    ]);
+    expect(parseTabSeparated('A\t\tC\n\nD\tE\tF')).toEqual([['A', '', 'C'], [''], ['D', 'E', 'F']]);
     expect(parseTabSeparated('Only')).toEqual([['Only']]);
   });
 
