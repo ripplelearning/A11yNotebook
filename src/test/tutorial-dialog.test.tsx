@@ -65,15 +65,15 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.41 re-fixes the 1.9.40
-    // retest findings and adds dropdowns, insert row/column, and Grid
-    // keyboard parity.
-    expect(screen.getByText(/Spreadsheet cells can now have dropdown lists/)).toBeInTheDocument();
-    expect(screen.getByText(/Insert row above and Insert column to the left/)).toBeInTheDocument();
-    expect(screen.getByText(/full spreadsheet keyboard parity/)).toBeInTheDocument();
-    expect(screen.getByText(/Ctrl\+N in Favorites opens Add Favorites/)).toBeInTheDocument();
-    expect(screen.getByText(/Re-fix: spreadsheet header assignment/)).toBeInTheDocument();
-    expect(screen.getByText(/every import now has an editable File name textbox/)).toBeInTheDocument();
+    // Only the running version's entries: 1.9.42 re-fixes the 1.9.41
+    // retest findings and adds multiple tables, dropdown Default Value
+    // and native validation, Grid Ctrl+S, and Enter parity.
+    expect(screen.getByText(/A sheet can now hold more than one table/)).toBeInTheDocument();
+    expect(screen.getByText(/Dropdown lists are now written into/)).toBeInTheDocument();
+    expect(screen.getByText(/Ctrl\+S now saves in Cognitive Tools/)).toBeInTheDocument();
+    expect(screen.getByText(/Enter now moves to the first column of the next row/)).toBeInTheDocument();
+    expect(screen.getByText(/Re-fix: column headers/)).toBeInTheDocument();
+    expect(screen.getByText(/Re-fix: confirmations that were not heard/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
@@ -82,9 +82,9 @@ describe('Tutorial dialog', () => {
 
   it("shows only the current version's entries in What's New mode", () => {
     render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
-    expect(screen.getByText(/Spreadsheet cells can now have dropdown lists/)).toBeInTheDocument();
-    expect(screen.getByText(/Insert row above and Insert column to the left/)).toBeInTheDocument();
-    expect(screen.getByText(/Re-fix: spreadsheet header assignment/)).toBeInTheDocument();
+    expect(screen.getByText(/A sheet can now hold more than one table/)).toBeInTheDocument();
+    expect(screen.getByText(/Dropdown lists are now written into/)).toBeInTheDocument();
+    expect(screen.getByText(/Re-fix: column headers/)).toBeInTheDocument();
     expect(screen.queryByText(/Templates have their own screen/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import {
   assetTypes,
   cognitiveAssetInfoForPath,
@@ -415,7 +415,12 @@ export default function AssetsWorkspace({
       commitChanged = committed.changed;
       content = serializeGridMarkdown(committed.value);
     }
-    if (!dirty && !commitChanged) {
+    // Content equality is the ground truth for "already saved": a
+    // dirty flag can lag a just-finished save (or an edit that was
+    // typed back to the saved text), and re-writing identical
+    // content would announce "saved" for a clean Ctrl+S.
+    if ((!dirty && !commitChanged) || content === asset.content) {
+      if (dirty) setDirty(false);
       announce(`${name} is already saved.`);
       return;
     }
@@ -424,7 +429,11 @@ export default function AssetsWorkspace({
 
   // Register save-current for the app's Ctrl+S; re-registered every
   // render so the closure always sees the current asset and edits.
-  useEffect(() => {
+  // A layout effect, so the fresh closure is in place before paint
+  // and before the app syncs the Save menu's enabled state from the
+  // same render — a Ctrl+S in between must not run a stale closure
+  // that still thinks the asset is dirty.
+  useLayoutEffect(() => {
     if (!assetSaveRef) return;
     assetSaveRef.current = saveCurrent;
     return () => {

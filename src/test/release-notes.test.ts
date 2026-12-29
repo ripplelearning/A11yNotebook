@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.42')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.43')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -215,6 +215,31 @@ describe('release notes by version', () => {
     expect(allItems(sections).join('\n')).not.toContain('Templates have their own screen');
   });
 
+  it("1.9.42 re-fixes the 1.9.41 retest findings and adds multiple tables, Default Value, native validation, Grid Ctrl+S, and Enter parity: six new items and five changes", () => {
+    const sections = getReleaseNotesForVersion('1.9.42');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(11);
+    expect(allItems(sections).join('\n')).toContain('more than one table');
+    expect(allItems(sections).join('\n')).toContain('Row 5 is no longer a header row');
+    expect(allItems(sections).join('\n')).toContain('Default Value');
+    expect(allItems(sections).join('\n')).toContain('Leaving it blank uses “Select”');
+    expect(allItems(sections).join('\n')).toContain('Backspace on a dropdown cell clears the chosen value and keeps the dropdown');
+    expect(allItems(sections).join('\n')).toContain('Delete removes the dropdown itself');
+    expect(allItems(sections).join('\n')).toContain('native data validation');
+    expect(allItems(sections).join('\n')).toContain('hidden lists sheet');
+    expect(allItems(sections).join('\n')).toContain('CSV has no native form');
+    expect(allItems(sections).join('\n')).toContain('other programs show the cell blank until a value is chosen');
+    expect(allItems(sections).join('\n')).toContain('Ctrl+S now saves in Cognitive Tools');
+    expect(allItems(sections).join('\n')).toContain('Enter now moves to the first column of the next row consistently');
+    expect(allItems(sections).join('\n')).toContain('copies its header assignments and dropdowns with it');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: column headers');
+    expect(allItems(sections).join('\n')).toContain('native table header cells with column or row scope');
+    expect(allItems(sections).join('\n')).toContain('speech is not claimed verified');
+    expect(allItems(sections).join('\n')).toContain('polite, delayed announcement queued after focus returns to the cell');
+    expect(allItems(sections).join('\n')).toContain('“Inserted row above” and “Inserted column to the left”');
+    expect(allItems(sections).join('\n')).not.toContain('Spreadsheet cells can now have dropdown lists');
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -234,11 +259,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(142);
+    expect(items).toHaveLength(153);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
-    expect(items[items.length - 1]).toBe(
-      'Re-fix: Ctrl+1, Ctrl+2, Ctrl+3, and Ctrl+4 view focus now lands reliably even when the view’s rows arrive late, as could happen in Tasks.',
+    expect(items[items.length - 1]).toContain(
+      'Sorting a Cognitive Tools Grid is now gated to the single-table shape',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

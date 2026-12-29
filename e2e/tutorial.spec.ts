@@ -80,15 +80,15 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.41 re-fixes the 1.9.40
-    // retest findings and adds dropdowns, insert row/column, and Grid
-    // keyboard parity.
-    await expect(whatsNew.getByText(/Spreadsheet cells can now have dropdown lists/)).toBeVisible();
-    await expect(whatsNew.getByText(/Insert row above and Insert column to the left/)).toBeVisible();
-    await expect(whatsNew.getByText(/full spreadsheet keyboard parity/)).toBeVisible();
-    await expect(whatsNew.getByText(/Ctrl\+N in Favorites opens Add Favorites/)).toBeVisible();
-    await expect(whatsNew.getByText(/Re-fix: spreadsheet header assignment/)).toBeVisible();
-    await expect(whatsNew.getByText(/every import now has an editable File name textbox/)).toBeVisible();
+    // Only the running version's entries: 1.9.42 re-fixes the 1.9.41
+    // retest findings and adds multiple tables, dropdown Default Value
+    // and native validation, Grid Ctrl+S, and Enter parity.
+    await expect(whatsNew.getByText(/A sheet can now hold more than one table/)).toBeVisible();
+    await expect(whatsNew.getByText(/Dropdown lists are now written into/)).toBeVisible();
+    await expect(whatsNew.getByText(/Ctrl\+S now saves in Cognitive Tools/)).toBeVisible();
+    await expect(whatsNew.getByText(/Enter now moves to the first column of the next row/)).toBeVisible();
+    await expect(whatsNew.getByText(/Re-fix: column headers/)).toBeVisible();
+    await expect(whatsNew.getByText(/Re-fix: confirmations that were not heard/)).toBeVisible();
     await expect(whatsNew.getByText(/Templates have their own screen/)).toHaveCount(0);
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
