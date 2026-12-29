@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   insertGridColumnLeft,
   insertGridRowAbove,
@@ -563,8 +563,10 @@ export default function GridEditor({
   };
 
   // The host's save commits through here; re-registered every render
-  // so the closure always sees the current edit and grid.
-  useEffect(() => {
+  // so the closure always sees the current edit and grid. A layout
+  // effect for the same reason as the workspace's save registration:
+  // no Ctrl+S may run a stale commit closure.
+  useLayoutEffect(() => {
     if (!commitEditRef) return;
     commitEditRef.current = () => commitEdit('stay');
     return () => {

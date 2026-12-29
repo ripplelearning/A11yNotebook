@@ -82,6 +82,31 @@ describe('Grid Ctrl+S (save-current)', () => {
     expect(vault.saveAsset).not.toHaveBeenCalled();
   });
 
+  it('announces already saved when the edit was typed back to the saved text', async () => {
+    const { vault, announce, onDirty, assetSaveRef } = setupWorkspace();
+    const beta = await openGrid();
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'F2' });
+    const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    fireEvent.change(editor, { target: { value: 'Gamma' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    const gamma = screen.getByRole('gridcell', { name: 'Gamma' });
+    act(() => gamma.focus());
+    fireEvent.keyDown(gamma, { key: 'F2' });
+    const editorAgain = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    fireEvent.change(editorAgain, { target: { value: 'Beta' } });
+    fireEvent.keyDown(editorAgain, { key: 'Enter' });
+    // The dirty flag is set, but the content equals the saved file:
+    // Ctrl+S must say already saved, not rewrite identical content.
+    expect(onDirty).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      await assetSaveRef.current!();
+    });
+    expect(announce).toHaveBeenCalledWith('Grid "Plan" is already saved.');
+    expect(vault.saveAsset).not.toHaveBeenCalled();
+    expect(onDirty).toHaveBeenLastCalledWith(false);
+  });
+
   it('saves a dirty grid and announces the existing saved message', async () => {
     const { vault, announce, onDirty, assetSaveRef } = setupWorkspace();
     const beta = await openGrid();

@@ -600,6 +600,32 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  {
+    version: '1.9.42',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'A sheet can now hold more than one table: assigning a header row or column below or beyond a blank separator row or column adds it and keeps the existing headers, so each table keeps its own headers. Empty interior rows and columns can be assigned as headers. Pressing Alt+Shift+C or Alt+Shift+R again on a header row or column removes that header, with an announcement such as “Row 5 is no longer a header row. Row 1 is the header row.” The context menu names the toggle, and Reset returns all tables to automatic headers.',
+          'Spreadsheet dropdowns now have a Default Value: it is the first field in the Create/Edit dropdown dialog and receives focus first, and it is shown and spoken for the cell while no option has been chosen, for example “Status, B2, has dropdown”. Leaving it blank uses “Select”. Backspace on a dropdown cell clears the chosen value and keeps the dropdown, showing the Default Value again; Delete removes the dropdown itself as well as its value. Both work over a selected range and can be undone.',
+          'Dropdown lists are now written into .xlsx and .a11ysheet files as native data validation, so they also work in Excel and Google Sheets — every list, including long lists and options containing commas or quotes, which are stored on a hidden lists sheet in the file. .ods files carry native validation for LibreOffice. Limits, plainly: CSV has no native form, so CSV lists remain inside A11yNotebook only; .xls lists stay in A11yNotebook until the file is saved as .xlsx; Excel does not read the .ods in-list validation and Google Sheets’ .ods import of it is uncertain; and the Default Value label has no native equivalent, so other programs show the cell blank until a value is chosen, while the label is kept in A11yNotebook’s sidecar data and restored on reopen here. A dropdown removed or edited in Excel or Google Sheets stays removed or edited when the file is reopened here.',
+          'Ctrl+S now saves in Cognitive Tools, including Grid sheets: an open cell edit is committed first, and saving announces the result — including an explicit message when the grid is already saved or cannot be saved yet, instead of silence.',
+          'Enter now moves to the first column of the next row consistently, whether you are navigating or finishing an edit, in both spreadsheets and Cognitive Tools Grid sheets. Enter in the last row adds a row and lands in its first cell. Shift+Enter still adds a line inside a Grid cell, and in a spreadsheet still commits and moves up.',
+          'Copying a spreadsheet or Grid file inside the library now copies its header assignments and dropdowns with it, including every file under a copied folder. Copying in from outside the library does not carry that sidecar data, because it lives with the source library.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Re-fix: column headers. In 1.9.41 row headers were spoken while navigating but column headers were not, in spreadsheets or Cognitive Tools Grid sheets. Header cells are now native table header cells with column or row scope, the markup screen readers use to associate a cell with its headers. On a sheet with more than one table, each cell instead names exactly its own table’s headers, so headers from another table are not spoken and nothing is spoken twice. This still needs screen-reader retest of this shipped build; speech is not claimed verified.',
+          'Re-fix: confirmations that were not heard. Header assignment and removal, Insert row above / Insert column to the left, and dropdown created, updated, and removed confirmations were often not spoken in 1.9.41. They now use a polite, delayed announcement queued after focus returns to the cell, so the confirmation follows the cell readout instead of racing it. The chosen dropdown value announcement is unchanged.',
+          'Re-fix: Insert row above and Insert column to the left. Focus now stays with the cell you invoked the command from, which shifts down or right, instead of landing in the new empty row or column, and the announcements are simply “Inserted row above” and “Inserted column to the left”, in spreadsheets and Grid sheets alike. Undo and redo land on the right cell, and inserting above Grid row 1 keeps the old headers as a header row.',
+          'Re-fix: saving a spreadsheet with Ctrl+S while a cell edit is open now commits the edit first and saves the committed sheet, instead of possibly saving before the edit landed. Creating, editing, or removing a dropdown also marks the workbook changed, so Ctrl+S writes the file.',
+          'Sorting a Cognitive Tools Grid is now gated to the single-table shape: while row 1 is not the only header row, or there are multiple header columns, Space-sort and the Sort buttons announce that sorting is unavailable because it could move another table, instead of scrambling both tables. Resetting Grid headers no longer wipes dropdowns shared with the spreadsheet view.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**
