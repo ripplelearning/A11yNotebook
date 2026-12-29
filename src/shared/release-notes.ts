@@ -626,6 +626,26 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  {
+    version: '1.9.43',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Only the header that changed is described when you move: moving across describes the new column header, moving down describes the new row header, and moving diagonally describes both. First focus, opening a sheet or Grid, clicking a cell, Ctrl+Home, Ctrl+End, and returning from a menu or dialog describe both headers. An empty header speaks its cell coordinates instead of going silent, for example “Column B” or “Row 2”.',
+          'Dropdowns in a Cognitive Tools Grid now move with their cells: inserting or deleting a row or column shifts the dropdown definitions stored with the Grid the same way the cell values shift, matching spreadsheets, instead of leaving a dropdown behind on the cell that moved into its old position.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Re-fix: column headers, third attempt. In 1.9.40, 1.9.41, and 1.9.42, native header association did not reach NVDA speech: row headers were spoken while navigating in row 2 and below, but column headers still were not, in spreadsheets or Cognitive Tools Grid sheets. Every cell now describes its computed headers through the described-header mechanism that passed the 1.9.42 multiple-table retest, on single-table and multiple-table sheets and Grids alike, with the native association withheld so nothing is spoken twice. This still needs screen-reader retest of this shipped build; speech is not claimed verified.',
+          'Grid Insert column to the left: regression tests now pin that every row shifts right, including rows below the focused cell, with exact undo and redo, and that the shifted shape is what gets saved. The tests proved the cell data already shifted in every row, so no insert-logic change was needed; Grid dropdowns now shift with insert and delete as well.',
+          'Re-fix: Grid Ctrl+S already-saved announcement. Pressing Ctrl+S again in the tail of a Grid save, after the file was written but while the post-save refresh was still finishing, could announce that it was busy or write again and announce “saved” instead of “already saved”. That Ctrl+S now announces already saved with no second write, while a Ctrl+S during a save with unsaved changes still announces that it is busy.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**
