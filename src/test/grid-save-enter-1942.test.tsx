@@ -26,7 +26,7 @@ afterEach(() => {
   delete window.a11yNotebook;
 });
 
-function setupWorkspace(options: { recoveryDraft?: boolean } = {}) {
+function setupWorkspace(options: { recoveryDraft?: boolean; refresh?: () => Promise<void> } = {}) {
   const vault = vaultExtensions();
   vault.readAsset.mockResolvedValue({ path: 'Plan.grid.md', type: 'markdown-grid', content: GRID_SOURCE });
   const readAssetDraft = vi.fn(async () => ({
@@ -53,7 +53,7 @@ function setupWorkspace(options: { recoveryDraft?: boolean } = {}) {
     <AssetsWorkspace
       paths={['Plan.grid.md']}
       initialPath="Plan.grid.md"
-      refresh={vi.fn(async () => undefined)}
+      refresh={options.refresh ?? vi.fn(async () => undefined)}
       announce={announce}
       onDirty={onDirty}
       onBusy={vi.fn()}
@@ -158,6 +158,40 @@ describe('Grid Ctrl+S (save-current)', () => {
     });
     expect(announce).toHaveBeenCalledWith('Cannot save Grid "Plan" yet: restore or discard the recovered draft first.');
     expect(vault.saveAsset).not.toHaveBeenCalled();
+  });
+
+  it('announces already saved for a Ctrl+S in the tail of a save, while the refresh still holds busy', async () => {
+    // The write lands, then refresh hangs: busy stays true and the
+    // dirty flag has cleared. A second Ctrl+S here heard "it is
+    // busy" (or wrote again) on Ubuntu CI; it is clean and must
+    // say already saved, with no second write.
+    let releaseRefresh: () => void = () => undefined;
+    const refresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRefresh = resolve;
+        }),
+    );
+    const { vault, announce, assetSaveRef } = setupWorkspace({ refresh });
+    const beta = await openGrid();
+    act(() => beta.focus());
+    fireEvent.keyDown(beta, { key: 'Delete' });
+    let firstSave: Promise<void> | undefined;
+    act(() => {
+      firstSave = assetSaveRef.current!();
+    });
+    await waitFor(() => expect(vault.saveAsset).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    await act(async () => {
+      await assetSaveRef.current!();
+    });
+    expect(announce).toHaveBeenCalledWith('Grid "Plan" is already saved.');
+    expect(vault.saveAsset).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releaseRefresh();
+      await firstSave;
+    });
+    expect(announce).toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 
   it('announces cannot-save while a save is already in flight', async () => {

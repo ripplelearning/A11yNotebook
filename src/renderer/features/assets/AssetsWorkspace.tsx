@@ -125,6 +125,13 @@ export default function AssetsWorkspace({
   // editor text is local to the grid until it commits and the grid
   // state here still holds the cell's old text.
   const gridCommitRef = useRef<(() => { value: GridData; changed: boolean }) | null>(null);
+  // The last content this workspace actually wrote, by path. A
+  // Ctrl+S landing in the tail of a save — after the write, while
+  // the refresh and draft re-read still hold busy — must hear
+  // "already saved", not "busy" or a second write: the dirty flag
+  // and the asset snapshot in the save closure can both lag the
+  // write, but this ref is set the moment the write lands.
+  const lastSavedRef = useRef<{ path: string; content: string } | null>(null);
   const pendingAssetFileFocus = useRef('');
   // After creating an asset, focus lands on the Asset file select
   // naming the new file — but only once that file has loaded, since
@@ -350,6 +357,7 @@ export default function AssetsWorkspace({
     if (asset.type === 'flashcards') setReviewReady(false);
     try {
       await window.a11yNotebook!.vault.saveAsset(asset.path, content, asset.content);
+      lastSavedRef.current = { path: asset.path, content };
       if (session.current !== saveGeneration) return;
       setAsset({ ...asset, content });
       setDirty(false);
@@ -401,10 +409,6 @@ export default function AssetsWorkspace({
       announce(`Cannot save ${name} yet: restore or discard the recovered draft first.`);
       return;
     }
-    if (busy) {
-      announce(`Cannot save ${name} yet: it is busy.`);
-      return;
-    }
     // Commit an open grid cell edit before saving, and save the
     // committed grid: the workspace grid state still holds the
     // cell's old text until the commit lands.
@@ -418,10 +422,25 @@ export default function AssetsWorkspace({
     // Content equality is the ground truth for "already saved": a
     // dirty flag can lag a just-finished save (or an edit that was
     // typed back to the saved text), and re-writing identical
-    // content would announce "saved" for a clean Ctrl+S.
-    if ((!dirty && !commitChanged) || content === asset.content) {
+    // content would announce "saved" for a clean Ctrl+S. This check
+    // runs before the busy check, against the last content actually
+    // written as well as the asset snapshot: a Ctrl+S in the tail
+    // of a save, while the refresh still holds busy, is clean and
+    // must say so instead of "busy" (the December 29, 2026 Ubuntu
+    // CI failure of the Grid Ctrl+S end-to-end test, twice, and on
+    // main before it).
+    const lastSaved = lastSavedRef.current;
+    if (
+      (!dirty && !commitChanged) ||
+      content === asset.content ||
+      (lastSaved?.path === asset.path && content === lastSaved.content)
+    ) {
       if (dirty) setDirty(false);
       announce(`${name} is already saved.`);
+      return;
+    }
+    if (busy) {
+      announce(`Cannot save ${name} yet: it is busy.`);
       return;
     }
     await save(content);
