@@ -148,6 +148,15 @@ export default function AssetsWorkspace({
   // and the asset snapshot in the save closure can both lag the
   // write, but this ref is set the moment the write lands.
   const lastSavedRef = useRef<{ path: string; content: string } | null>(null);
+  // The save currently in flight, if any. A Ctrl+S landing while
+  // the write itself is still crossing to disk — after the file
+  // changed, before this workspace hears the write landed — has
+  // content identical to the in-flight content: it announces
+  // "already saved" and marks the flight, so the save's own
+  // "saved" does not supersede that wording when it lands. Without
+  // this, the final wording depended on which side of the write's
+  // completion the press fell (Ubuntu CI, December 30, 2026).
+  const inFlightSaveRef = useRef<{ path: string; content: string; tailAnnounced: boolean } | null>(null);
   const pendingAssetFileFocus = useRef('');
   // After creating an asset, focus lands on the Asset file select
   // naming the new file — but only once that file has loaded, since
@@ -369,6 +378,8 @@ export default function AssetsWorkspace({
     if (!asset || busy || recovery?.draft) return;
     session.current += 1;
     const saveGeneration = session.current;
+    const flight = { path: asset.path, content, tailAnnounced: false };
+    inFlightSaveRef.current = flight;
     setBusy(true);
     if (asset.type === 'flashcards') setReviewReady(false);
     try {
@@ -386,8 +397,10 @@ export default function AssetsWorkspace({
       // final wording depended on refresh timing. Announced here, a
       // tail Ctrl+S queues its "already saved" after this message and
       // is the last word, every time.
-      const info = cognitiveAssetInfoForPath(asset.path);
-      announceSave(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
+      if (!flight.tailAnnounced) {
+        const info = cognitiveAssetInfoForPath(asset.path);
+        announceSave(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
+      }
       if (asset.type === 'flashcards') {
         setDeckSource(content);
         setSchedules(await window.a11yNotebook!.vault.getFlashcardSchedules(asset.path));
@@ -412,6 +425,7 @@ export default function AssetsWorkspace({
         // A failed protected-store read must not turn into plaintext draft persistence.
       }
     } finally {
+      if (inFlightSaveRef.current === flight) inFlightSaveRef.current = null;
       if (session.current === saveGeneration) setBusy(false);
     }
   };
@@ -468,7 +482,13 @@ export default function AssetsWorkspace({
       return;
     }
     if (busy) {
-      announceSave(`Cannot save ${name} yet: it is busy.`);
+      const flight = inFlightSaveRef.current;
+      if (flight && flight.path === asset.path && flight.content === content) {
+        flight.tailAnnounced = true;
+        announceSave(`${name} is already saved.`);
+      } else {
+        announceSave(`Cannot save ${name} yet: it is busy.`);
+      }
       return;
     }
     await save(content);

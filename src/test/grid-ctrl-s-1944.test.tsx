@@ -135,7 +135,12 @@ describe('Grid save confirmations (1.9.44 Area C)', () => {
     expect(announceSaveConfirmation.mock.calls).toEqual([['Grid "Plan" saved.'], ['Grid "Plan" is already saved.']]);
   });
 
-  it('announces cannot-save while a save with unsaved changes is in flight', async () => {
+  it('announces already saved for a Ctrl+S during the write itself, and saved does not supersede it', async () => {
+    // The write is still in flight: the content being written is
+    // the current content, so the second press is already saved.
+    // The first save must not then announce "saved" over it — that
+    // ordering made the final wording depend on which side of the
+    // write's completion the press fell (Ubuntu CI, 12/30/2026).
     const { vault, announceSaveConfirmation, assetSaveRef } = setupWorkspace();
     const beta = await openGrid();
     let releaseSave: () => void = () => undefined;
@@ -152,20 +157,16 @@ describe('Grid save confirmations (1.9.44 Area C)', () => {
       firstSave = assetSaveRef.current!();
     });
     await waitFor(() => expect(vault.saveAsset).toHaveBeenCalledTimes(1));
-    // A second edit cannot land while busy (the editor is read-only),
-    // so the in-flight content is the current content: this press is
-    // clean against the last written content only after the write
-    // lands. While the write itself is still in flight it must say
-    // cannot-save, never silence.
     await act(async () => {
       await assetSaveRef.current!();
     });
-    expect(announceSaveConfirmation).toHaveBeenCalledWith('Cannot save Grid "Plan" yet: it is busy.');
+    expect(announceSaveConfirmation.mock.calls).toEqual([['Grid "Plan" is already saved.']]);
     await act(async () => {
       releaseSave();
       await firstSave;
     });
-    expect(announceSaveConfirmation).toHaveBeenLastCalledWith('Grid "Plan" saved.');
+    expect(announceSaveConfirmation.mock.calls).toEqual([['Grid "Plan" is already saved.']]);
+    expect(vault.saveAsset).toHaveBeenCalledTimes(1);
   });
 });
 

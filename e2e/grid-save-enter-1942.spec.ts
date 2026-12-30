@@ -10,6 +10,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  saveConfirmation,
   seedLibrary,
   statusLine,
   switchView,
@@ -78,11 +79,6 @@ function gridCell(page: Page, name: string) {
     .getByRole('gridcell', { name, exact: true })
     .or(editor.getByRole('columnheader', { name, exact: true }))
     .or(editor.getByRole('rowheader', { name, exact: true }));
-}
-
-/** The app-level save confirmation region (saved / already saved / cannot save). */
-function saveConfirmation(page: Page) {
-  return page.getByTestId('save-confirmation');
 }
 
 /** A spreadsheet cell by its accessible name, spanning header roles. */
@@ -164,6 +160,9 @@ test('Grid Ctrl+S: clean announces already saved, dirty saves, open edit commits
     await expect
       .poll(() => readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8'), { timeout: 30000 })
       .toContain('| Delta | 5 | York |');
+    await expect
+      .poll(async () => (await nativeMenuItemState(app, 'save-current-note')).enabled, { timeout: 30000 })
+      .toBe(false);
     await pressShortcut(page, 'Control+S');
     await expect(saveConfirmation(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
 

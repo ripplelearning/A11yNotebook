@@ -12,6 +12,7 @@ import {
   openNotebook,
   pressShortcut,
   seedLibrary,
+  saveConfirmation,
   statusLine,
   waitForApp,
   type SeedPaths,
@@ -583,7 +584,7 @@ test('D9: a dropdown and its chosen value survive save, close, and reopen', asyn
     // persists in the library sidecar, written fire-and-forget, so
     // poll for it.
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const sidecar = path.join(paths.libraryDir, '.a11ynotebook', 'spreadsheet-headers.json');
     await expect
       .poll(
