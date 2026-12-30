@@ -1706,48 +1706,106 @@ export default function SpreadsheetView({
       announce('Column added at the end of the sheet.');
   };
 
-  const deleteRow = () => {
-    setHeaderBaseline(null);
-    const deletedIndex = Math.min(selection.active.row, Math.max(0, (sheet?.rows.length ?? 1) - 1));
-    const deleted = deletedIndex + 1;
-    if (
-      updateWorkbook((next) => {
-        const targetSheet = next.sheets[sheetIndex];
-        if (!targetSheet || !targetSheet.rows.length) return false;
-        targetSheet.rows.splice(deletedIndex, 1);
-        targetSheet.mergedCells = shiftMergedCells(targetSheet.mergedCells, 'row', deletedIndex, 'delete');
-        return true;
-      })
-    ) {
-      shiftAssignments('row', deletedIndex, 'delete');
-      announce(`Row ${deleted} deleted.`);
+  /**
+   * Delete the given row, from the cell menu or the toolbar. Header
+   * assignments, dropdowns, and merged ranges shift with their
+   * content (a header or dropdown on the deleted row goes with it);
+   * the undo step updateWorkbook records holds the data, the
+   * assignments, and the selection from before the delete, so Ctrl+Z
+   * restores all three and redo reapplies the delete. Selection
+   * lands on the cell below, which shifts up into the deleted row's
+   * place — or the cell above when the last row is deleted — and
+   * from the menu focus follows it there, so its readout speaks
+   * before the polite confirmation. The only row in the sheet
+   * cannot be deleted, and neither can a displayed row past the
+   * sheet's data (a blank sheet shows 50 by 50): both say so and
+   * change nothing, instead of deleting some other row.
+   */
+  const deleteRowAt = (row: number, column: number, fromMenu: boolean) => {
+    if (modelRowCount <= 1 || row >= modelRowCount) {
+      if (fromMenu) closeCellMenu();
+      announceConfirmation(
+        modelRowCount === 0
+          ? 'This sheet has no rows with data to delete.'
+          : modelRowCount === 1
+            ? 'Cannot delete the only row in the sheet.'
+            : `Row ${row + 1} has no data, so it cannot be deleted.`,
+      );
+      return;
     }
+    const wasHeader = headerContext.headerRows.includes(row);
+    const deleted = updateWorkbook((next) => {
+      const targetSheet = next.sheets[sheetIndex];
+      if (!targetSheet || row >= targetSheet.rows.length) return false;
+      targetSheet.rows.splice(row, 1);
+      targetSheet.mergedCells = shiftMergedCells(targetSheet.mergedCells, 'row', row, 'delete');
+      return true;
+    });
+    if (!deleted) return;
+    shiftAssignments('row', row, 'delete');
+    // The widest remaining row bounds the landing column: deleting
+    // the widest row can shrink the displayed grid under the cell
+    // the menu was opened from. A merged range shifted by the
+    // delete can also cover the landing cell; resolve to its anchor.
+    const remainingWidth = (sheet?.rows ?? [])
+      .filter((_, index) => index !== row)
+      .reduce((max, entry) => Math.max(max, entry.length), 0);
+    const landing = resolvePosition(
+      buildMergedCellMap(shiftMergedCells(sheet?.mergedCells ?? [], 'row', row, 'delete')),
+      Math.min(row, modelRowCount - 2),
+      Math.min(column, Math.max(0, Math.max(remainingWidth, minDisplay.columns) - 1)),
+    );
+    setHeaderBaseline(null);
+    setSelection({ anchor: landing, active: landing });
+    if (fromMenu) {
+      pendingFocusRef.current = true;
+      closeCellMenu(null);
+    }
+    announceConfirmation(`Deleted row ${row + 1}${wasHeader ? ', which was a header row' : ''}.`);
   };
 
-  const deleteColumn = () => {
-    setHeaderBaseline(null);
-    const rows = sheet?.rows ?? [];
-    const deleted =
-      rows.length && rows.some((row) => row.length > 0)
-        ? Math.min(selection.active.column, Math.max(...rows.map((row) => row.length)) - 1)
-        : selection.active.column;
-    if (
-      updateWorkbook((next) => {
-        const targetSheet = next.sheets[sheetIndex];
-        const targetRows = targetSheet?.rows;
-        if (!targetSheet || !targetRows || !targetRows.some((row) => row.length > 0)) return false;
-        for (const row of targetRows) row.splice(deleted, 1);
-        targetSheet.mergedCells = shiftMergedCells(targetSheet.mergedCells, 'column', deleted, 'delete');
-        targetSheet.columnWidths = targetSheet.columnWidths
-          .filter((entry) => entry.index !== deleted)
-          .map((entry) => (entry.index > deleted ? { ...entry, index: entry.index - 1 } : entry));
-        return true;
-      })
-    ) {
-      shiftAssignments('column', deleted, 'delete');
-      announce(`Column ${columnLabel(deleted)} deleted.`);
+  /** Delete the given column; see deleteRowAt. Selection lands right, or left at the edge. */
+  const deleteColumnAt = (column: number, row: number, fromMenu: boolean) => {
+    if (modelColumnCount <= 1 || column >= modelColumnCount) {
+      if (fromMenu) closeCellMenu();
+      announceConfirmation(
+        modelColumnCount === 0
+          ? 'This sheet has no columns with data to delete.'
+          : modelColumnCount === 1
+            ? 'Cannot delete the only column in the sheet.'
+            : `Column ${columnLabel(column)} has no data, so it cannot be deleted.`,
+      );
+      return;
     }
+    const wasHeader = headerContext.headerColumns.includes(column);
+    const deleted = updateWorkbook((next) => {
+      const targetSheet = next.sheets[sheetIndex];
+      if (!targetSheet) return false;
+      for (const entry of targetSheet.rows) entry.splice(column, 1);
+      targetSheet.mergedCells = shiftMergedCells(targetSheet.mergedCells, 'column', column, 'delete');
+      targetSheet.columnWidths = targetSheet.columnWidths
+        .filter((entry) => entry.index !== column)
+        .map((entry) => (entry.index > column ? { ...entry, index: entry.index - 1 } : entry));
+      return true;
+    });
+    if (!deleted) return;
+    shiftAssignments('column', column, 'delete');
+    const landing = resolvePosition(
+      buildMergedCellMap(shiftMergedCells(sheet?.mergedCells ?? [], 'column', column, 'delete')),
+      Math.min(row, Math.max(modelRowCount, minDisplay.rows) - 1),
+      Math.min(column, Math.max(modelColumnCount - 1, minDisplay.columns) - 1),
+    );
+    setHeaderBaseline(null);
+    setSelection({ anchor: landing, active: landing });
+    if (fromMenu) {
+      pendingFocusRef.current = true;
+      closeCellMenu(null);
+    }
+    announceConfirmation(`Deleted column ${columnLabel(column)}${wasHeader ? ', which was a header column' : ''}.`);
   };
+
+  const deleteRow = () => deleteRowAt(selection.active.row, selection.active.column, false);
+  const deleteColumn = () => deleteColumnAt(selection.active.column, selection.active.row, false);
 
   /**
    * Shift merged ranges for an inserted or deleted row/column. An
@@ -2021,10 +2079,10 @@ export default function SpreadsheetView({
         <button type="button" onClick={addColumn}>
           Add column
         </button>{' '}
-        <button type="button" onClick={deleteRow} disabled={!sheet.rows.length}>
+        <button type="button" onClick={deleteRow} disabled={modelRowCount <= 1}>
           Delete row {selection.active.row + 1}
         </button>{' '}
-        <button type="button" onClick={deleteColumn} disabled={modelColumnCount === 0}>
+        <button type="button" onClick={deleteColumn} disabled={modelColumnCount <= 1}>
           Delete column {columnLabel(selection.active.column)}
         </button>
       </p>
@@ -2269,6 +2327,12 @@ export default function SpreadsheetView({
           </button>
           <button type="button" role="menuitem" onClick={() => insertColumnLeft(cellMenu.column)}>
             <span>Insert column to the left</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => deleteRowAt(cellMenu.row, cellMenu.column, true)}>
+            <span>Delete row</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => deleteColumnAt(cellMenu.column, cellMenu.row, true)}>
+            <span>Delete column</span>
           </button>
           {dropdownOptionsAt(headerOverrides.dropdowns, cellMenu.row, cellMenu.column) ? (
             <>
