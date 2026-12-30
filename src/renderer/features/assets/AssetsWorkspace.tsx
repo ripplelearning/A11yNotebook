@@ -50,10 +50,24 @@ interface Props {
   onCurrentAsset?: (asset: { path: string; type: string } | null) => void;
   /**
    * The app's Ctrl+S (save-current-note) calls the save-current
-   * function registered here while the Cognitive Tools tab is
-   * active, mirroring the spreadsheet save ref.
+   * function registered here whenever an asset is open in this
+   * workspace, whichever tab is showing: a Grid opened from Notes
+   * and Files stays mounted (hidden) when another view is selected,
+   * and Ctrl+S must still save it instead of falling through in
+   * silence (December 30, 2026 retest).
    */
   assetSaveRef?: MutableRefObject<(() => Promise<void>) | null>;
+  /**
+   * Save confirmations (saved / already saved / cannot save) go
+   * through the app's polite confirmation announcer — cleared
+   * immediately, set after ~450 ms — not the 50 ms status announcer,
+   * whose pending message a later command cancels and whose
+   * stale-write guard drops when another status write lands first.
+   * The app renders that region outside this workspace, so it still
+   * announces while the workspace is hidden behind another view.
+   * Falls back to `announce` when no confirmation announcer is wired.
+   */
+  announceSaveConfirmation?: (message: string) => void;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -92,7 +106,9 @@ export default function AssetsWorkspace({
   defaultSaveLocation = '',
   onCurrentAsset,
   assetSaveRef,
+  announceSaveConfirmation,
 }: Props) {
+  const announceSave = announceSaveConfirmation ?? announce;
   const [path, setPath] = useState(initialPath ?? '');
   const [asset, setAsset] = useState<VaultAsset | null>(null);
   const [outline, setOutline] = useState<OutlineNode[]>([]);
@@ -362,6 +378,16 @@ export default function AssetsWorkspace({
       setAsset({ ...asset, content });
       setDirty(false);
       setRestoredConflict(false);
+      // Announce the moment the write lands, before the refresh and
+      // draft re-read below hold busy through the tail of the save.
+      // Announcing after that tail was the intermittent wrong-wording
+      // race: a Ctrl+S in the tail queued "already saved" first, then
+      // this save's late "saved" superseded it before delivery, so the
+      // final wording depended on refresh timing. Announced here, a
+      // tail Ctrl+S queues its "already saved" after this message and
+      // is the last word, every time.
+      const info = cognitiveAssetInfoForPath(asset.path);
+      announceSave(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
       if (asset.type === 'flashcards') {
         setDeckSource(content);
         setSchedules(await window.a11yNotebook!.vault.getFlashcardSchedules(asset.path));
@@ -372,11 +398,13 @@ export default function AssetsWorkspace({
       if (session.current !== saveGeneration) return;
       if (nextRecovery) setRecovery(nextRecovery);
       setCheckpointStatus('');
-      const info = cognitiveAssetInfoForPath(asset.path);
-      announce(info ? `${info.typeLabel} "${info.name}" saved.` : 'Cognitive asset saved.');
     } catch (failure) {
       if (session.current !== saveGeneration) return;
       setError((failure as Error).message);
+      const info = cognitiveAssetInfoForPath(asset.path);
+      announceSave(
+        info ? `Could not save ${info.typeLabel} "${info.name}".` : 'Could not save this cognitive asset.',
+      );
       try {
         const nextRecovery = await window.a11yNotebook!.vault.readAssetDraft?.(asset.path);
         if (nextRecovery && session.current === saveGeneration) setRecovery({ ...nextRecovery, draft: null });
@@ -389,24 +417,24 @@ export default function AssetsWorkspace({
   };
 
   /**
-   * Ctrl+S in Cognitive Tools. Every outcome is announced through
-   * the polite status announcer — never silence: the existing saved
-   * message after a write, an explicit already-saved when there is
-   * nothing to write, and an explicit cannot-save while busy or
-   * while a recovered draft is waiting. The announcer delays its
-   * message past any focus move, and committing an open grid edit
-   * returns focus to the cell first, so the confirmation follows
-   * the cell readout instead of racing it.
+   * Ctrl+S for the open asset, from whichever view is showing.
+   * Every outcome is announced through the polite confirmation
+   * announcer (~450 ms, see the prop) — never silence: the existing
+   * saved message after a write, an explicit already-saved when
+   * there is nothing to write, and an explicit cannot-save while
+   * busy or while a recovered draft is waiting. Committing an open
+   * grid edit returns focus to the cell first, so the confirmation
+   * queues behind the cell readout instead of racing it.
    */
   const saveCurrent = async (): Promise<void> => {
     if (!asset) {
-      announce(busy ? 'Cannot save yet: it is busy.' : 'Cannot save: choose a cognitive tool first.');
+      announceSave(busy ? 'Cannot save yet: it is busy.' : 'Cannot save: choose a cognitive tool first.');
       return;
     }
     const info = cognitiveAssetInfoForPath(asset.path);
     const name = info ? `${info.typeLabel} "${info.name}"` : 'This cognitive asset';
     if (recovery?.draft) {
-      announce(`Cannot save ${name} yet: restore or discard the recovered draft first.`);
+      announceSave(`Cannot save ${name} yet: restore or discard the recovered draft first.`);
       return;
     }
     // Commit an open grid cell edit before saving, and save the
@@ -436,11 +464,11 @@ export default function AssetsWorkspace({
       (lastSaved?.path === asset.path && content === lastSaved.content)
     ) {
       if (dirty) setDirty(false);
-      announce(`${name} is already saved.`);
+      announceSave(`${name} is already saved.`);
       return;
     }
     if (busy) {
-      announce(`Cannot save ${name} yet: it is busy.`);
+      announceSave(`Cannot save ${name} yet: it is busy.`);
       return;
     }
     await save(content);

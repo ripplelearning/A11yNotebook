@@ -56,6 +56,7 @@ import TutorialDialog, { readTutorialState, writeTutorialState } from './compone
 import FindDialog, { type FindMatchJump } from './components/FindDialog';
 import { findGridFocusTarget, findViewGridFocusTarget } from './grid-focus';
 import { createStatusAnnouncer, type StatusAnnouncer } from './status-announcer';
+import { useConfirmationAnnouncer } from './utils/use-assertive-announcer';
 import { createSettingsPersister, type SettingsPersister } from './settings-persist';
 import { addedToFavoritesMessage, favoriteGridSuffix, sortFavorites } from '../shared/favorites';
 import { stageBrowseFavorites, type FavoriteBrowseItem } from '../shared/favorite-browse';
@@ -485,9 +486,10 @@ export default function App() {
   // (save-current-note) calls it when the attachment tab is active.
   const spreadsheetSaveRef = useRef<(() => Promise<void>) | null>(null);
   // The Cognitive Tools workspace's save-current function, when it is
-  // mounted: Ctrl+S (save-current-note) calls it when the assets tab
-  // is active, so a Grid (or outline, mind map, or deck) saves from
-  // the keyboard like a note or spreadsheet does.
+  // mounted: Ctrl+S (save-current-note) calls it whenever an asset is
+  // open, whichever view is showing, so a Grid (or outline, mind map,
+  // or deck) opened from Notes and Files saves from the keyboard
+  // like a note or spreadsheet does.
   const assetSaveRef = useRef<(() => Promise<void>) | null>(null);
   // The open spreadsheet's sheet-switching API, when one is open: the
   // spreadsheet-next-sheet and spreadsheet-previous-sheet commands call
@@ -659,6 +661,20 @@ export default function App() {
     );
   }
   const announceStatus = announceStatusRef.current;
+  // Save confirmations (Grid and spreadsheet saved / already saved /
+  // cannot save) use the polite confirmation announcer — cleared
+  // immediately, set after ~450 ms — in its own always-mounted
+  // region below, not the 50 ms status announcer: handleCommand
+  // cancels a pending status announcement at the start of every
+  // command (so a second Ctrl+S could cancel the first save's
+  // confirmation), the status announcer's stale-write guard drops
+  // its message when another status write lands in the delay, and
+  // 50 ms races the focused cell's readout. The region lives here,
+  // outside the Cognitive Tools workspace, so a Grid saved while
+  // Notes and Files is showing still announces — a live region
+  // inside the hidden workspace would never be spoken.
+  const { confirmationMessage: saveConfirmationMessage, announceConfirmation: announceSaveConfirmation } =
+    useConfirmationAnnouncer();
   const focusAnnouncementTimer = useRef<ReturnType<typeof setTimeout>>();
   const announceFocusMode = (message: string) => {
     // Delay past the focus move in toggleFocusMode: a live-region update
@@ -7749,11 +7765,28 @@ export default function App() {
   ): Promise<void> => {
     const note = openNotes.find((item) => item.id === selectedTab);
     if (!note) {
-      if (selectedTab === 'assets' && window.a11yNotebook && assetSaveRef.current) {
-        await assetSaveRef.current();
-      } else if (selectedTab === 'attachment' && window.a11yNotebook && spreadsheetSaveRef.current) {
+      // Route by what is open, not only by the selected tab. The
+      // Cognitive Tools workspace stays mounted (hidden) behind
+      // other views, so a Grid opened from Notes and Files is still
+      // open while Notes and Files is showing: gating on
+      // selectedTab === 'assets' made Ctrl+S there fall through in
+      // silence, with no save at all (December 30, 2026 retest).
+      // The attachment preview unmounts off its tab, so its save
+      // refs are only registered while it shows; they keep priority
+      // on that tab, and the open asset takes every other view.
+      if (selectedTab === 'attachment' && window.a11yNotebook && spreadsheetSaveRef.current) {
         await spreadsheetSaveRef.current();
       } else if (selectedTab === 'attachment' && window.a11yNotebook && ocrSaveRef.current) {
+        await ocrSaveRef.current();
+      } else if (
+        window.a11yNotebook &&
+        assetSaveRef.current &&
+        (selectedTab === 'assets' || currentAssetRef.current || assetDirty || assetBusy)
+      ) {
+        await assetSaveRef.current();
+      } else if (window.a11yNotebook && spreadsheetSaveRef.current) {
+        await spreadsheetSaveRef.current();
+      } else if (window.a11yNotebook && ocrSaveRef.current) {
         await ocrSaveRef.current();
       }
       return;
@@ -10265,12 +10298,13 @@ export default function App() {
     if (id === 'edit-note-metadata')
       return !currentNote && !(selectedTab === 'attachment' && attachment);
     if (id === 'save-current-note') {
-      // In Cognitive Tools the command saves the open asset, so it is
-      // enabled while the asset has unsaved changes. Ctrl+S still
-      // reaches the workspace when it is clean (the keyboard path
-      // does not check this), which is how the already-saved
-      // announcement is heard.
-      if (selectedTab === 'assets') return !assetDirty;
+      // With an asset open the command saves it from whichever view
+      // is showing (see saveActiveNote), so it is enabled while the
+      // asset has unsaved changes. Ctrl+S still reaches the
+      // workspace when it is clean (the keyboard path does not check
+      // this), which is how the already-saved announcement is heard.
+      if (!currentNote && (selectedTab === 'assets' || currentAssetRef.current || assetDirty || assetBusy))
+        return !assetDirty;
       return !currentNote || (currentNote.content === currentNote.saved && !currentNoteEditLocked);
     }
     if (id === 'close-current-tab')
@@ -10762,6 +10796,20 @@ export default function App() {
         {focusAnnouncement}
       </p>
 
+      {/* Save confirmations, always mounted like the region above so
+          the clear-then-set text change announces every time,
+          including repeats and saves made while the Cognitive Tools
+          workspace is hidden behind another view. */}
+      <p
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="save-confirmation"
+      >
+        {saveConfirmationMessage}
+      </p>
+
       {showCommandButtons && (
         <nav className="menu-bar" aria-label="Main menu">
           {menuGroups.map((group) => {
@@ -10994,6 +11042,7 @@ export default function App() {
                     // focus move back to the cell, and a plain write
                     // then is spoken over by the focused cell.
                     announce={announceStatus}
+                    announceSaveConfirmation={announceSaveConfirmation}
                     assetSaveRef={assetSaveRef}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
@@ -11218,6 +11267,7 @@ export default function App() {
                   spreadsheetSaveRef={spreadsheetSaveRef}
                   spreadsheetSheetRef={spreadsheetSheetRef}
                   ocrSaveRef={ocrSaveRef}
+                  announceSaveConfirmation={announceSaveConfirmation}
                   pdfBookmarkRef={pdfBookmarkRef}
                   onSpreadsheetFileCreated={() => {
                     void refreshVault();

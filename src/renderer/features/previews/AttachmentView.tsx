@@ -31,6 +31,8 @@ interface Props {
   onSpreadsheetFileCreated?: (relativePath: string) => void;
   /** The open PDF reader registers its bookmark API here; see DocumentReader. */
   pdfBookmarkRef?: MutableRefObject<PdfBookmarkApi | null>;
+  /** Save confirmations for the spreadsheet preview; see SpreadsheetView. */
+  announceSaveConfirmation?: (message: string) => void;
 }
 
 export default function AttachmentView({
@@ -48,6 +50,7 @@ export default function AttachmentView({
   ocrSaveRef,
   onSpreadsheetFileCreated,
   pdfBookmarkRef,
+  announceSaveConfirmation,
 }: Props) {
   const [description, setDescription] = useState(alt);
   const image = /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(preview.path);
@@ -146,6 +149,7 @@ export default function AttachmentView({
           announce={announce}
           spreadsheetSaveRef={spreadsheetSaveRef}
           spreadsheetSheetRef={spreadsheetSheetRef}
+          announceSaveConfirmation={announceSaveConfirmation}
           onFileCreated={onSpreadsheetFileCreated}
         />
       ) : slides ? (
