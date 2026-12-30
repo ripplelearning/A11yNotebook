@@ -865,11 +865,11 @@ a:focus-visible,
   background: rgba(125, 211, 252, 0.18);
 }
 
-/* Header-row and header-column cells are bold, in addition to the
-   "Column header" / "Row header" a screen reader announces for them,
-   so the header is never style-only. */
-.table-scroll th.spreadsheet-header-cell,
-.table-scroll td.spreadsheet-header-cell {
+/* Header-row and header-column cells are bold in spreadsheets and
+   Cognitive Grids, in both header speech modes, so the header is
+   never style-only. */
+th.spreadsheet-header-cell,
+td.spreadsheet-header-cell {
   font-weight: 700;
 }
 

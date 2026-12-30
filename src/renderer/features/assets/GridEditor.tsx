@@ -14,6 +14,7 @@ import {
   buildMergedCellMap,
   canonicalHeaderOverrides,
   cellReference,
+  conciseCellLabel,
   clampPosition,
   cloneHeaderOverrides,
   describeSelection,
@@ -38,6 +39,7 @@ import {
   type GridPosition,
   type GridSelection,
   type HeaderOverrides,
+  type HeaderSpeechMode,
 } from '../../../shared/spreadsheet-grid';
 import {
   gridHeaderSheetName,
@@ -84,6 +86,13 @@ export interface GridEditorProps {
    * cell's old text and lose the edit.
    */
   commitEditRef?: MutableRefObject<(() => { value: GridData; changed: boolean }) | null>;
+  /**
+   * Header speech from Settings: 'concise' (default) folds the
+   * changed header into the focused cell's name on plain grid
+   * cells; 'standard' keeps header roles and described headers.
+   * See conciseCellLabel.
+   */
+  headerSpeech?: HeaderSpeechMode;
 }
 
 interface SortState {
@@ -131,19 +140,21 @@ export default function GridEditor({
   openRequestVersion,
   announce,
   commitEditRef,
+  headerSpeech = 'concise',
 }: GridEditorProps) {
+  const concise = headerSpeech === 'concise';
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
-  // The cell focus came from, for changed-only header speech: the
-  // active cell's aria-describedby names only the header axis that
-  // changed since this baseline, while every other cell describes
-  // both axes, so a click or programmatic focus landing on it hears
-  // both. Null means focus is arriving fresh (opening, first focus
-  // into the grid, a click, Ctrl+Home/Ctrl+End, a menu return) and
-  // both headers describe. Navigation sets the baseline and the
-  // selection in the same batch, so the new description is committed
-  // to the DOM before the focus effect moves focus; a description
+  // The cell focus came from, for changed-only header speech: in
+  // concise mode the active cell's name folds in only the header
+  // axis that changed since this baseline; in standard mode its
+  // aria-describedby names only that axis, while every other cell
+  // describes both axes. Null means focus is arriving fresh
+  // (opening, first focus into the grid, a click, Ctrl+Home/
+  // Ctrl+End, a menu return). Navigation sets the baseline and the
+  // selection in the same batch, so the new name or description is
+  // committed to the DOM before the focus effect moves focus; one
   // updated after focus lands would be read stale or not at all.
-  // See headerDescriptionIdsIn.
+  // See conciseCellLabel and headerDescriptionIdsIn.
   const [headerBaseline, setHeaderBaseline] = useState<GridPosition | null>(null);
   const [editing, setEditing] = useState<{
     row: number;
@@ -347,11 +358,12 @@ export default function GridEditor({
     if (!gridHasFocus.current && !pendingFocus.current) return;
     pendingFocus.current = false;
     cells.current.get(key(position.row, position.column))?.focus();
-    // headerIdentityKey: assigning or removing headers remounts the
+    // headerIdentityKey and headerSpeech: assigning or removing
+    // headers, or switching header speech in Settings, remounts the
     // focused cell between td and th, dropping focus. The editing
     // cell renders as a td until commit, so an open editor and its
     // caret never remount.
-  }, [selection, editing, cellMenu, position.row, position.column, headerIdentityKey]);
+  }, [selection, editing, cellMenu, position.row, position.column, headerIdentityKey, headerSpeech]);
 
   // The editor textarea takes focus when it opens, caret at the end.
   const editingRow = editing?.row;
@@ -515,9 +527,9 @@ export default function GridEditor({
     options: { bothHeaders?: boolean; from?: GridPosition } = {},
   ) => {
     // Changed-only header speech, batched with the selection so the
-    // target description is in the DOM before focus lands. A move
-    // that stays put leaves the baseline alone; fresh arrivals
-    // describe both headers.
+    // target name (concise) or description (standard) is in the DOM
+    // before focus lands. A move that stays put leaves the baseline
+    // alone; fresh arrivals take the fresh-arrival form.
     if (options.bothHeaders) {
       setHeaderBaseline(null);
     } else if (next.active.row !== selection.active.row || next.active.column !== selection.active.column) {
@@ -591,7 +603,13 @@ export default function GridEditor({
     } else {
       setSelection({ anchor: target, active: target });
     }
-    if (grew) announceGrid(grew);
+    // No "Row N added" / "Column X added" announcement: it raced
+    // the landing cell's readout and was heard instead of its
+    // header (December 30, 2026 retest). The landing name states
+    // the new row or column. The same suppression applies to the
+    // Enter and Tab growth moves below, in both header-speech
+    // modes; the Add row/Add column buttons keep their
+    // confirmations, as focus stays put there.
     return { value: changed ? next : value, changed };
   };
 
@@ -754,7 +772,7 @@ export default function GridEditor({
   };
 
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
-    // Returning from the menu is a fresh arrival: both headers.
+    // Returning from the menu is a fresh arrival.
     setHeaderBaseline(null);
     gridHasFocus.current = true;
     setSelection({ anchor: { row, column }, active: { row, column } });
@@ -765,9 +783,12 @@ export default function GridEditor({
     const menu = cellMenu;
     setCellMenu(null);
     if (menu && returnFocus) {
+      // Focus through the effect, after this commit: a menu action
+      // that changed the cell (a header toggle) must land focus on
+      // the new name or description, not read the old one
+      // synchronously and mutate under the reader.
       pendingFocus.current = true;
       gridHasFocus.current = true;
-      cells.current.get(key(menu.row, menu.column))?.focus();
     }
   };
 
@@ -1022,7 +1043,6 @@ export default function GridEditor({
             applyChange(next, {
               selection: { anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } },
             });
-            announceGrid(`Row ${rowCount + 1} added.`);
           }
           break;
         }
@@ -1068,7 +1088,6 @@ export default function GridEditor({
           applyChange(next, {
             selection: { anchor: { row, column: columnCount }, active: { row, column: columnCount } },
           });
-          announceGrid(`Column ${columnLabel(columnCount)} added.`);
           return;
         }
         event.preventDefault();
@@ -1186,42 +1205,58 @@ export default function GridEditor({
   };
 
   const renderCell = (text: string, row: number, column: number) => {
-    // A header cell is a native th with a header role but no scope,
-    // and every cell describes the headers that head it through
-    // aria-describedby — the mechanism that spoke in the December 29,
-    // 2026 retest, where native scope association did not —
-    // changed-only for the active cell, both axes for every other
-    // cell. No scope, no headers attribute, so nothing double-speaks.
-    // The description adds "Column header" or "Row header" after the
-    // cell's own name. The editing cell renders as a td until commit,
-    // so the editor and its caret never remount; the focus effect
-    // restores focus after any other td/th remount, and the editor
-    // textarea inherits the cell's description, as the spreadsheet
-    // editor input does.
+    // Standard mode: a header cell is a native th with a header
+    // role but no scope, and every cell describes the headers that
+    // head it through aria-describedby — the mechanism that spoke
+    // in the December 29, 2026 retest, where native scope
+    // association did not — changed-only for the active cell, both
+    // axes for every other cell, no scope and no headers attribute
+    // so nothing double-speaks. Concise mode: every cell is a plain
+    // gridcell with no description and no indexes; only the active
+    // cell's name is dynamic, folding in the changed header
+    // ("City, Bath, column 2") and a header's sort state, while
+    // non-active cells keep their static name for browse mode. The
+    // editing cell renders as a td until commit in both modes, so
+    // the editor and its caret never remount; the focus effect
+    // restores focus after any other td/th remount.
     const isEditing = !readOnly && editing?.row === row && editing.column === column;
-    const identity = isEditing ? null : headerCellIdentityIn(headerContext, row, column, headerCellIdPrefix);
+    const isActive = position.row === row && position.column === column;
+    const identity = concise || isEditing ? null : headerCellIdentityIn(headerContext, row, column, headerCellIdPrefix);
     const flags = headerFlagsIn(headerContext, row, column);
-    const describedBy =
-      [
-        flags.columnHeader ? columnHeaderId : '',
-        flags.rowHeader ? rowHeaderId : '',
-        ...headerDescriptionIdsIn(
-          headerContext,
-          row,
-          column,
-          headerCellIdPrefix,
-          position.row === row && position.column === column ? headerBaseline : null,
-        ),
-      ]
-        .filter(Boolean)
-        .join(' ') || undefined;
-    const ariaSort =
-      identity?.role === 'columnheader' && row === 0
+    const describedBy = concise
+      ? undefined
+      : [
+          flags.columnHeader ? columnHeaderId : '',
+          flags.rowHeader ? rowHeaderId : '',
+          ...headerDescriptionIdsIn(headerContext, row, column, headerCellIdPrefix, isActive ? headerBaseline : null),
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined;
+    const ariaSort = concise
+      ? undefined
+      : identity?.role === 'columnheader' && row === 0
         ? sort?.kind === 'column' && sort.index === column
           ? sort.direction
           : 'none'
         : identity?.role === 'rowheader' && sort?.kind === 'row' && sort.index === row
           ? sort.direction
+          : undefined;
+    const sortDirection =
+      flags.columnHeader && row === 0 && sort?.kind === 'column' && sort.index === column
+        ? sort.direction
+        : flags.rowHeader && sort?.kind === 'row' && sort.index === row
+          ? sort.direction
+          : undefined;
+    const ariaLabel =
+      concise && isActive
+        ? conciseCellLabel(headerContext, row, column, cellText, {
+            surface: 'grid',
+            previous: headerBaseline,
+            valueText: text,
+            sortDirection,
+          })
+        : row === 0
+          ? `Column ${column + 1}: ${text || 'Empty'}`
           : undefined;
     const CellTag = identity ? 'th' : 'td';
     return (
@@ -1229,10 +1264,10 @@ export default function GridEditor({
         key={column}
         role={identity ? identity.role : 'gridcell'}
         id={identity?.id}
-        className={identity ? 'spreadsheet-header-cell' : undefined}
-        aria-colindex={column + 1}
+        className={flags.columnHeader || flags.rowHeader ? 'spreadsheet-header-cell' : undefined}
+        aria-colindex={concise ? undefined : column + 1}
         aria-selected={isCellInSelection(selection, row, column)}
-        aria-label={row === 0 ? `Column ${column + 1}: ${text || 'Empty'}` : undefined}
+        aria-label={ariaLabel}
         aria-describedby={describedBy}
         aria-sort={ariaSort}
         data-row={row}
@@ -1242,6 +1277,9 @@ export default function GridEditor({
           else cells.current.delete(key(row, column));
         }}
         tabIndex={position.row === row && position.column === column ? 0 : -1}
+        onMouseDown={(event) => {
+          if (!(event.target as HTMLElement).closest('textarea, button')) event.preventDefault();
+        }}
         onFocus={(event) => {
           // Focus and selection travel together: however focus
           // arrived on this cell (click, Tab into the grid, a
@@ -1252,10 +1290,9 @@ export default function GridEditor({
             event.target === event.currentTarget &&
             (selection.active.row !== row || selection.active.column !== column)
           ) {
-            // Focus arrived from outside the navigation model: the
-            // cell already describes both headers, and keeping the
-            // baseline null leaves that description unchanged under
-            // the focus that just landed.
+            // Focus arrived from outside the navigation model:
+            // keeping the baseline null gives the cell its
+            // fresh-arrival name or description.
             setHeaderBaseline(null);
             setSelection({ anchor: { row, column }, active: { row, column } });
           }
@@ -1265,10 +1302,14 @@ export default function GridEditor({
           const next = event.shiftKey
             ? { anchor: selection.anchor, active: { row, column } }
             : { anchor: { row, column }, active: { row, column } };
-          // A click is a fresh arrival: both headers, already in
-          // the DOM before the synchronous focus below.
+          // A click is a fresh arrival. Focus lands through the
+          // effect, after the fresh-arrival name (concise) or
+          // both-headers description (standard) is committed; the
+          // mousedown default is prevented on the cell so native
+          // focus cannot read the static non-active name first.
           applySelection(next, event.shiftKey, { bothHeaders: true });
-          cells.current.get(key(row, column))?.focus();
+          pendingFocus.current = true;
+          gridHasFocus.current = true;
         }}
         onDoubleClick={() => beginEdit(row, column)}
       >
@@ -1315,17 +1356,21 @@ export default function GridEditor({
 
   return (
     <section aria-label="Grid editor">
-      <span id={columnHeaderId} className="sr-only">
-        Column header
-      </span>
-      <span id={rowHeaderId} className="sr-only">
-        Row header
-      </span>
-      {headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, cellText).map((span) => (
-        <span key={span.id} id={span.id} className="sr-only">
-          {span.text}
-        </span>
-      ))}
+      {concise ? null : (
+        <>
+          <span id={columnHeaderId} className="sr-only">
+            Column header
+          </span>
+          <span id={rowHeaderId} className="sr-only">
+            Row header
+          </span>
+          {headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, cellText).map((span) => (
+            <span key={span.id} id={span.id} className="sr-only">
+              {span.text}
+            </span>
+          ))}
+        </>
+      )}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {confirmationMessage}
       </span>
@@ -1345,7 +1390,7 @@ export default function GridEditor({
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             gridHasFocus.current = false;
             // Focus left the grid: the next entry is a first focus
-            // and describes both headers.
+            // and takes the fresh-arrival form.
             setHeaderBaseline(null);
           }
         }}
@@ -1354,8 +1399,8 @@ export default function GridEditor({
           role="grid"
           aria-label="Editable grid"
           aria-readonly={readOnly}
-          aria-rowcount={rowCount}
-          aria-colcount={columnCount}
+          aria-rowcount={concise ? undefined : rowCount}
+          aria-colcount={concise ? undefined : columnCount}
           onKeyDown={onGridKeyDown}
           onContextMenu={(event) => {
             // Right-click opens the cell menu for the cell under the
@@ -1373,13 +1418,13 @@ export default function GridEditor({
           }}
         >
           <thead>
-            <tr role="row" aria-rowindex={1}>
+            <tr role="row" aria-rowindex={concise ? undefined : 1}>
               {value.columns.map((text, column) => renderCell(text, 0, column))}
             </tr>
           </thead>
           <tbody>
             {value.rows.map((row, index) => (
-              <tr key={index} role="row" aria-rowindex={index + 2}>
+              <tr key={index} role="row" aria-rowindex={concise ? undefined : index + 2}>
                 {row.map((text, column) => renderCell(text, index + 1, column))}
               </tr>
             ))}

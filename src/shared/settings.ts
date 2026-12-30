@@ -49,6 +49,15 @@ export interface NotebookSettings {
   /** Put keyboard focus in the grid when switching to a grid view. Off by default. */
   autoFocusGridsOnViewSwitch?: boolean;
   /**
+   * How spreadsheet and Cognitive Grid cells speak their headers.
+   * 'concise' (the default for new and existing users alike) folds
+   * the changed header into the focused cell's name — "Cost, 1200,
+   * B2" — on plain grid cells. 'standard' restores standard table
+   * semantics: header cells are column/row headers and each cell
+   * describes its headers, at the cost of longer speech.
+   */
+  headerSpeech?: 'concise' | 'standard';
+  /**
    * Capitalize the first letter of a new sentence and a lone "i" as it
    * is typed, announcing the capitalized letter. On by default.
    */
@@ -131,6 +140,7 @@ export const DEFAULT_SETTINGS: NotebookSettings = {
   calendarOffline: false,
   immersiveFocusMode: false,
   autoFocusGridsOnViewSwitch: false,
+  headerSpeech: 'concise',
   autoCapitalization: true,
   autoSpellCheckWhileTyping: true,
 };
@@ -407,6 +417,9 @@ export function validateSettings(
   const immersiveFocusMode = settings.immersiveFocusMode === undefined ? false : settings.immersiveFocusMode;
   const autoFocusGridsOnViewSwitch =
     settings.autoFocusGridsOnViewSwitch === undefined ? false : settings.autoFocusGridsOnViewSwitch;
+  // Absent in every settings file written before 1.9.44: concise is
+  // the default for existing users too, not only new ones.
+  const headerSpeech = settings.headerSpeech === undefined ? 'concise' : settings.headerSpeech;
   const autoCapitalization = settings.autoCapitalization === undefined ? true : settings.autoCapitalization;
   const autoSpellCheckWhileTyping =
     settings.autoSpellCheckWhileTyping === undefined ? true : settings.autoSpellCheckWhileTyping;
@@ -463,6 +476,7 @@ export function validateSettings(
     typeof calendarOffline !== 'boolean' ||
     typeof immersiveFocusMode !== 'boolean' ||
     typeof autoFocusGridsOnViewSwitch !== 'boolean' ||
+    (headerSpeech !== 'concise' && headerSpeech !== 'standard') ||
     typeof autoCapitalization !== 'boolean' ||
     typeof autoSpellCheckWhileTyping !== 'boolean' ||
     (transcriptionModel !== undefined && transcriptionModel !== 'smaller' && transcriptionModel !== 'larger') ||
@@ -543,6 +557,7 @@ export function validateSettings(
     calendarOffline,
     immersiveFocusMode,
     autoFocusGridsOnViewSwitch,
+    headerSpeech,
     autoCapitalization,
     autoSpellCheckWhileTyping,
     transcriptionModel,

@@ -119,6 +119,26 @@ export function seedLibrary(notebooks: SeedNotebook[], baseDir?: string): SeedPa
 }
 
 /**
+ * Seed the header speech setting (1.9.44) in the user-data settings
+ * mirror, the fallback the app reads when the library has no
+ * settings file of its own. Specs written against the pre-1.9.44
+ * header markup seed 'standard'; the concise default needs no seed.
+ * The file carries only the fields validateSettings requires, so
+ * every other setting takes its default.
+ */
+export function seedHeaderSpeech(paths: SeedPaths, mode: 'concise' | 'standard'): void {
+  writeFileSync(
+    path.join(paths.userDataDir, 'settings.json'),
+    JSON.stringify(
+      { autosaveDelay: 900, theme: 'dark', fontSize: 16, shortcuts: {}, headerSpeech: mode },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+}
+
+/**
  * Launch the app. No executablePath is passed: Playwright defaults to
  * node_modules/.bin/electron, the electron package's own launcher, which
  * resolves the per-platform binary (electron.exe on Windows) and downloads

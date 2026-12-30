@@ -7,6 +7,7 @@ import {
   launchApp,
   openNotebook,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   switchView,
@@ -22,6 +23,7 @@ test('Grid creation saves .grid.md in the current notebook and root tools can mo
     { name: 'Recipes', files: [{ name: 'Plan.md', content: '# Plan\n' }] },
     { name: 'Templates', files: [{ name: 'Meeting.md', content: '# Meeting\n' }] },
   ]);
+  seedHeaderSpeech(paths, 'standard');
   writeFileSync(
     path.join(paths.libraryDir, 'Loose.grid.md'),
     '| Name | Count |\n| --- | --- |\n| Alpha | 1 |\n',
