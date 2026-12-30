@@ -53,7 +53,9 @@ test('spreadsheet: Delete row from the cell menu by keyboard, undo, redo, and sa
     await dismissTutorial(page);
     await openNotebook(page, 'Data');
     await openGridEntry(page, 'Budget.xlsx');
-    const grid = page.getByRole('grid', { name: 'Budget — 4 rows' });
+    // The grid's accessible name carries its row count, which the
+    // delete changes; match the shape, not the count.
+    const grid = page.getByRole('grid', { name: /^Budget — \d+ rows$/ });
     await expect(grid).toBeVisible({ timeout: 30000 });
     const cellAt = (row: number, column: number) => grid.locator(`[data-row="${row}"][data-column="${column}"]`);
     await expect(cellAt(0, 0)).toBeFocused({ timeout: 30000 });
