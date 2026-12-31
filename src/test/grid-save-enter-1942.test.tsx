@@ -196,7 +196,10 @@ describe('Grid Ctrl+S (save-current)', () => {
     expect(announce).toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 
-  it('announces cannot-save while a save is already in flight', async () => {
+  it('announces already saved while a save of the same content is in flight (1.9.44)', async () => {
+    // The in-flight write carries exactly the current content, so
+    // the second press is already saved, and the first save's
+    // "saved" must not supersede that wording when it lands.
     const { vault, announce, assetSaveRef } = setupWorkspace();
     const beta = await openGrid();
     let releaseSave: () => void = () => undefined;
@@ -215,12 +218,12 @@ describe('Grid Ctrl+S (save-current)', () => {
     await act(async () => {
       await assetSaveRef.current!();
     });
-    expect(announce).toHaveBeenCalledWith('Cannot save Grid "Plan" yet: it is busy.');
+    expect(announce).toHaveBeenCalledWith('Grid "Plan" is already saved.');
     await act(async () => {
       releaseSave();
       await firstSave;
     });
-    expect(announce).toHaveBeenCalledWith('Grid "Plan" saved.');
+    expect(announce).not.toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 });
 

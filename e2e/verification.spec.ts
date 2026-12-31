@@ -15,6 +15,7 @@ import {
   runPaletteCommand,
   seedHeaderSpeech,
   seedLibrary,
+  saveConfirmation,
   statusLine,
   switchView,
   waitForApp,
@@ -268,7 +269,7 @@ test('xlsx opens as an editable spreadsheet and saves back', async () => {
     await editor.fill('1300');
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
-    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     // Prove the edit reached disk: re-read the saved file with the app's
     // own parser and check the edited value.
     const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));

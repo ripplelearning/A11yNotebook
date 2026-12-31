@@ -11,8 +11,9 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  saveConfirmation,
+  seedHeaderSpeech,
   seedLibrary,
-  statusLine,
   waitForApp,
 } from './helpers';
 
@@ -23,7 +24,9 @@ import {
  * confirmation follows, undo and redo are exact, and the deleted
  * shape is what saves. Cells are located by data-row/data-column
  * and text, not accessible name, so this spec does not depend on
- * the exact cell speech format. Whether NVDA speaks the readout
+ * the exact cell speech format. Standard header speech is seeded
+ * because aria-rowcount/aria-colcount render only in that mode;
+ * concise grids omit them (1.9.44 Area A). Whether NVDA speaks the readout
  * and confirmation stays Tristen's manual retest.
  */
 
@@ -45,6 +48,7 @@ function confirmation(page: Page, text: string) {
 
 test('spreadsheet: Delete row from the cell menu by keyboard, undo, redo, and save', async () => {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -94,7 +98,7 @@ test('spreadsheet: Delete row from the cell menu by keyboard, undo, redo, and sa
 
     // The deleted shape is what saves to disk.
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     await expect
       .poll(
         () => {
@@ -119,6 +123,7 @@ const GRID_SOURCE =
 
 test('grid: Delete row and Delete column from the cell menu by keyboard, row 1 guard, undo, and save', async () => {
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: GRID_SOURCE }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -200,7 +205,7 @@ test('grid: Delete row and Delete column from the cell menu by keyboard, row 1 g
 
     // The deleted shape is what saves to disk.
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
     await expect
       .poll(() => readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8'), { timeout: 30000 })
       .toContain('| Gamma | Kent |');

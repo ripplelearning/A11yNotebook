@@ -14,6 +14,7 @@ import {
   runPaletteCommand,
   seedHeaderSpeech,
   seedLibrary,
+  saveConfirmation,
   statusLine,
   waitForApp,
   type SeedPaths,
@@ -181,7 +182,7 @@ test('F2 edits, Enter commits to the first column of the next row, Escape cancel
     await expect(cell(page, 'Rent, A1')).toBeVisible();
     // The committed edit survives a save back to disk.
     await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
-    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
     expect(saved.sheets[0].rows[0][1].text).toBe('1300');
     expect(saved.sheets[0].rows[1][1].text).toBe('300');
@@ -642,7 +643,7 @@ test('Ctrl+C, Ctrl+X, and Ctrl+V copy, cut, and paste inside the sheet', async (
     await expect(cell(page, '1200, C1')).toBeVisible();
     // The cut and paste survive a save back to disk.
     await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
-    await expect(statusLine(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
     expect(saved.sheets[0].rows[0][1].text).toBe('');
     expect(saved.sheets[0].rows[0][2].text).toBe('1200');

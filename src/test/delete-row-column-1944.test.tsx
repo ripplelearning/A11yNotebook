@@ -54,6 +54,7 @@ function renderSheet() {
       onSaveAlt={vi.fn()}
       onExternal={vi.fn()}
       announce={vi.fn()}
+      headerSpeech="standard"
       onSpreadsheetFileCreated={vi.fn()}
     />,
   );
@@ -265,7 +266,16 @@ function GridHarness({
   readOnly?: boolean;
 }) {
   const [value, setValue] = useState<GridData>(initial);
-  return <GridEditor value={value} onChange={setValue} path={path} onSave={onSave} readOnly={readOnly} />;
+  return (
+    <GridEditor
+      headerSpeech="standard"
+      value={value}
+      onChange={setValue}
+      path={path}
+      onSave={onSave}
+      readOnly={readOnly}
+    />
+  );
 }
 
 function gridMatrix(container: HTMLElement): string[][] {

@@ -10,6 +10,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  saveConfirmation,
   seedHeaderSpeech,
   seedLibrary,
   statusLine,
@@ -31,6 +32,13 @@ import {
  * Whether a screen reader speaks these confirmations stays
  * Tristen's manual retest; these specs settle focus, status text,
  * and what lands on disk.
+ *
+ * 1.9.44 Area C: a Grid opened from Notes and Files spoke nothing
+ * on Ctrl+S (December 30, 2026 retest) — routing gated on the
+ * Cognitive Tools tab while the workspace stayed mounted hidden
+ * behind Notes and Files. Save confirmations now land in the
+ * app-level confirmation region (polite, ~450 ms), not the status
+ * bar, and Ctrl+S saves the open Grid from Notes and Files too.
  */
 
 const GRID_SOURCE = '| Name | Count | City |\n| --- | --- | --- |\n| Beta | 2 | York |\n| Alpha | 1 | Bath |\n';
@@ -96,7 +104,7 @@ test('Grid Ctrl+S: clean announces already saved, dirty saves, open edit commits
     // Clean: Ctrl+S says so instead of staying silent, and the
     // native Save menu item is disabled while there is nothing to save.
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
     await expect
       .poll(async () => (await nativeMenuItemState(app, 'save-current-note')).enabled, { timeout: 30000 })
       .toBe(false);
@@ -116,7 +124,7 @@ test('Grid Ctrl+S: clean announces already saved, dirty saves, open edit commits
       .poll(async () => (await nativeMenuItemState(app, 'save-current-note')).enabled, { timeout: 30000 })
       .toBe(true);
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
     expect(readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8')).toContain(
       '| Beta | 5 | York |',
     );
@@ -135,15 +143,39 @@ test('Grid Ctrl+S: clean announces already saved, dirty saves, open edit commits
     await expect
       .poll(() => readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8'), { timeout: 30000 })
       .toContain('| Gamma | 5 | York |');
-    await expect(statusLine(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
 
-    // Clean again after the save: the Save command disables, and
+    // 1.9.44: make the grid dirty, go back to Notes and Files (the
+    // workspace stays mounted hidden), and Ctrl+S there must save
+    // the open Grid and announce it — this was the December 30,
+    // 2026 silence. A second Ctrl+S there announces already saved.
+    await gridCell(page, 'Gamma').click();
+    await page.keyboard.press('F2');
+    const gammaEditor = page.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    await gammaEditor.fill('Delta');
+    await page.keyboard.press('Enter');
+    await switchView(page, 'Control+3', async () =>
+      page.getByRole('tabpanel').getByRole('grid', { name: 'Notes and files' }).count(),
+    );
+    await pressShortcut(page, 'Control+S');
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
+    await expect
+      .poll(() => readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8'), { timeout: 30000 })
+      .toContain('| Delta | 5 | York |');
+    await expect
+      .poll(async () => (await nativeMenuItemState(app, 'save-current-note')).enabled, { timeout: 30000 })
+      .toBe(false);
+    await pressShortcut(page, 'Control+S');
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
+
+    // Clean again after the save, still in Notes and Files: the Save
+    // command disables (it tracks the open Grid, not the tab), and
     // Ctrl+S announces already saved.
     await expect
       .poll(async () => (await nativeMenuItemState(app, 'save-current-note')).enabled, { timeout: 30000 })
       .toBe(false);
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" is already saved.', { timeout: 30000 });
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);
@@ -157,13 +189,18 @@ test('spreadsheet Ctrl+S mid-edit commits first, editor Enter goes to the next r
     await openGridEntry(page, 'Budget.csv');
     await expect(sheetCell(page, 'Rent, A2')).toBeVisible({ timeout: 30000 });
 
+    // Clean: Ctrl+S announces already saved instead of the silence
+    // a clean spreadsheet used to return (1.9.44 Area C).
+    await pressShortcut(page, 'Control+S');
+    await expect(saveConfirmation(page)).toContainText('Budget.csv is already saved.', { timeout: 30000 });
+
     // Ctrl+S with the edit still open writes the typed value.
     await sheetCell(page, '1200, B2').click();
     await page.keyboard.press('F2');
     const amountEditor = page.getByRole('textbox', { name: '1200, B2' });
     await amountEditor.fill('1300');
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Saved Budget.csv.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.csv.', { timeout: 30000 });
     await expect(sheetCell(page, '1300, B2')).toBeFocused();
     expect(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.csv'), 'utf8')).toContain('Rent,1300,Open');
 
@@ -186,7 +223,7 @@ test('spreadsheet Ctrl+S mid-edit commits first, editor Enter goes to the next r
     // cannot race the landing cell readout.
     await expect(statusLine(page)).not.toContainText('Row 4 added.');
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Saved Budget.csv.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.csv.', { timeout: 30000 });
 
     // Copy the file in Notes and Files: the duplicate keeps the
     // header assignment and dropdown, re-keyed to its new name.

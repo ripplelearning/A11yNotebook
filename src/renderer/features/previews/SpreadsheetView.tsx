@@ -93,6 +93,13 @@ interface Props {
   /** Called with the new path after an .xls file is saved as .xlsx. */
   onFileCreated?: (relativePath: string) => void;
   /**
+   * Save confirmations (saved / already saved / cannot save) go
+   * through the app's polite confirmation announcer (~450 ms), not
+   * the 50 ms status announcer a later command can cancel. Falls
+   * back to `announce` when no confirmation announcer is wired.
+   */
+  announceSaveConfirmation?: (message: string) => void;
+  /**
    * Header speech from Settings: 'concise' (default) folds the
    * changed header into the focused cell's name on plain grid
    * cells; 'standard' keeps header roles and described headers.
@@ -126,8 +133,10 @@ export default function SpreadsheetView({
   spreadsheetSaveRef,
   spreadsheetSheetRef,
   onFileCreated,
+  announceSaveConfirmation,
   headerSpeech = 'concise',
 }: Props) {
+  const announceSave = announceSaveConfirmation ?? announce;
   const concise = headerSpeech === 'concise';
   const [workbook, setWorkbook] = useState<SpreadsheetWorkbook | null>(null);
   const [error, setError] = useState('');
@@ -394,7 +403,11 @@ export default function SpreadsheetView({
   }, [workbook, path, minDisplay]);
 
   const save = useCallback(async () => {
-    if (saving) return;
+    const fileName = path.split('/').at(-1);
+    // Every Ctrl+S outcome announces — never silence. A clean
+    // spreadsheet used to return here unannounced (the same silence
+    // as the Grid from Notes and Files, December 30, 2026), and a
+    // save already in flight or a workbook still loading did too.
     // Commit an open cell edit before saving, and save the committed
     // workbook: the editor text is local until it commits, so saving
     // first would write the cell's old text and lose the edit. The
@@ -402,7 +415,18 @@ export default function SpreadsheetView({
     // flag in this closure predates it.
     const commitChanged = editingRef.current ? (commitEditForSaveRef.current?.() ?? false) : false;
     const current = workbookRef.current;
-    if (!current || (!dirty && !commitChanged)) return;
+    if (!current) {
+      announceSave(`Cannot save ${fileName} yet: it has not finished loading.`);
+      return;
+    }
+    if (!dirty && !commitChanged) {
+      announceSave(`${fileName} is already saved.`);
+      return;
+    }
+    if (saving) {
+      announceSave(`Cannot save ${fileName} yet: it is busy.`);
+      return;
+    }
     setSaving(true);
     try {
       // The working dropdown definitions ride into the saved model
@@ -421,7 +445,7 @@ export default function SpreadsheetView({
       if (current.sourceFormat === 'xls') {
         const created = await window.a11yNotebook!.vault.saveSpreadsheetAsXlsx(path, toSave);
         setDirty(false);
-        announce(`Saved as ${created.split('/').at(-1)}. The original .xls file is unchanged.`);
+        announceSave(`Saved as ${created.split('/').at(-1)}. The original .xls file is unchanged.`);
         // The new .xlsx carries the lists natively; record the
         // definitions (their Default Value labels) under its path
         // too, or the labels would reset to Select on reopen.
@@ -436,10 +460,10 @@ export default function SpreadsheetView({
       } else {
         await window.a11yNotebook!.vault.saveSpreadsheet(path, toSave);
         setDirty(false);
-        announce(`Saved ${path.split('/').at(-1)}.`);
+        announceSave(`Saved ${fileName}.`);
       }
     } catch (reason) {
-      announce(
+      announceSave(
         reason instanceof Error
           ? `Could not save the spreadsheet. ${reason.message}`
           : 'Could not save the spreadsheet.',
@@ -447,7 +471,7 @@ export default function SpreadsheetView({
     } finally {
       setSaving(false);
     }
-  }, [announce, dirty, onFileCreated, path, saving]);
+  }, [announceSave, dirty, onFileCreated, path, saving]);
 
   useEffect(() => {
     if (!spreadsheetSaveRef) return;

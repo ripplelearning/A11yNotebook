@@ -197,6 +197,15 @@ export function statusLine(page: Page) {
 }
 
 /**
+ * The app-level save confirmation region: Grid and spreadsheet
+ * saved / already saved / cannot save announce here (polite,
+ * ~450 ms), not in the status bar, since 1.9.44 Area C.
+ */
+export function saveConfirmation(page: Page) {
+  return page.getByTestId('save-confirmation');
+}
+
+/**
  * Microphone picker (1.9.31): when more than one microphone is
  * available, starting dictation asks which one to use. The
  * fake-device flags list two fake inputs, so the picker appears in

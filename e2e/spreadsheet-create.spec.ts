@@ -13,6 +13,7 @@ import {
   runPaletteCommand,
   seedHeaderSpeech,
   seedLibrary,
+  saveConfirmation,
   statusLine,
   waitForApp,
 } from './helpers';
@@ -117,7 +118,7 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
     await editor.fill('42');
     await page.keyboard.press('Tab');
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Saved Budget.a11ysheet.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Saved Budget.a11ysheet.', { timeout: 30000 });
 
     // Close and relaunch against the same library. The new process has
     // no memory of the edit: if the value is still there, the file

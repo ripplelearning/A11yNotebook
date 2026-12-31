@@ -32,6 +32,8 @@ interface Props {
   onSpreadsheetFileCreated?: (relativePath: string) => void;
   /** The open PDF reader registers its bookmark API here; see DocumentReader. */
   pdfBookmarkRef?: MutableRefObject<PdfBookmarkApi | null>;
+  /** Save confirmations for the spreadsheet preview; see SpreadsheetView. */
+  announceSaveConfirmation?: (message: string) => void;
   /** Spreadsheet header speech from Settings; concise unless standard is chosen. */
   headerSpeech?: HeaderSpeechMode;
 }
@@ -51,6 +53,7 @@ export default function AttachmentView({
   ocrSaveRef,
   onSpreadsheetFileCreated,
   pdfBookmarkRef,
+  announceSaveConfirmation,
   headerSpeech,
 }: Props) {
   const [description, setDescription] = useState(alt);
@@ -150,6 +153,7 @@ export default function AttachmentView({
           announce={announce}
           spreadsheetSaveRef={spreadsheetSaveRef}
           spreadsheetSheetRef={spreadsheetSheetRef}
+          announceSaveConfirmation={announceSaveConfirmation}
           onFileCreated={onSpreadsheetFileCreated}
           headerSpeech={headerSpeech}
         />

@@ -12,7 +12,7 @@ import {
   pressShortcut,
   seedHeaderSpeech,
   seedLibrary,
-  statusLine,
+  saveConfirmation,
   switchView,
   waitForApp,
 } from './helpers';
@@ -186,7 +186,7 @@ test('grid single table: describedby headers, insert column shifts every row and
     // Save, then reopen from Notes and Files: the persisted shape is
     // the shifted one, below-row content included.
     await pressShortcut(page, 'Control+S');
-    await expect(statusLine(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
+    await expect(saveConfirmation(page)).toContainText('Grid "Plan" saved.', { timeout: 30000 });
     await expect
       .poll(() => readFileSync(path.join(paths.libraryDir, 'Recipes', 'Plan.grid.md'), 'utf8'), { timeout: 30000 })
       .toContain('| Delta |  | 4 | Hull |');
