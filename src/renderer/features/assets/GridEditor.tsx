@@ -861,6 +861,78 @@ export default function GridEditor({
     announceConfirmation('Inserted column to the left');
   };
 
+  /**
+   * Delete the given row, from the cell menu or the toolbar. Header
+   * assignments and sidecar dropdowns shift with their content (a
+   * header or dropdown on the deleted row goes with it); the undo
+   * step applyChange records holds the grid, the assignments, and
+   * the selection from before the delete, so Ctrl+Z restores all
+   * three and redo reapplies the delete. Selection lands on the
+   * cell below, which shifts up into the deleted row's place — or
+   * the cell above when the last row is deleted — and from the menu
+   * focus follows it there, so its readout speaks before the polite
+   * confirmation. Row 1 is the structural columns row and cannot be
+   * deleted, the same guard the toolbar button has always had; it
+   * says so and changes nothing. Deleting the last data row is
+   * allowed and leaves the columns row.
+   */
+  const deleteRowAt = (row: number, column: number, fromMenu: boolean) => {
+    if (readOnly) return;
+    if (row === 0) {
+      if (fromMenu) closeCellMenu();
+      announceConfirmation('Row 1 holds the column headers and cannot be deleted.');
+      return;
+    }
+    const wasHeader = headerRows.includes(row);
+    const next = copyGrid(value);
+    next.rows.splice(row - 1, 1);
+    const shifted = shiftedAssignments('row', row, 'delete');
+    const landing = { row: Math.min(row, rowCount - 2), column: Math.min(column, columnCount - 1) };
+    setHeaderBaseline(null);
+    if (fromMenu) {
+      pendingFocus.current = true;
+      gridHasFocus.current = true;
+    }
+    applyChange(next, {
+      headerOverrides: assignmentsChanged(shifted) ? shifted : undefined,
+      selection: { anchor: landing, active: landing },
+    });
+    if (fromMenu) closeCellMenu(false);
+    announceConfirmation(`Deleted row ${row + 1}${wasHeader ? ', which was a header row' : ''}.`);
+  };
+
+  /**
+   * Delete the given column; see deleteRowAt. Selection lands right,
+   * or left at the edge. The only column cannot be deleted, the
+   * same guard the toolbar button has always had. The confirmation
+   * names the column by number, as Grid speech does.
+   */
+  const deleteColumnAt = (column: number, row: number, fromMenu: boolean) => {
+    if (readOnly) return;
+    if (columnCount <= 1) {
+      if (fromMenu) closeCellMenu();
+      announceConfirmation('Cannot delete the only column in the grid.');
+      return;
+    }
+    const wasHeader = headerColumns.includes(column);
+    const next = copyGrid(value);
+    next.columns.splice(column, 1);
+    for (const cellsRow of next.rows) cellsRow.splice(column, 1);
+    const shifted = shiftedAssignments('column', column, 'delete');
+    const landing = { row: Math.min(row, rowCount - 1), column: Math.min(column, columnCount - 2) };
+    setHeaderBaseline(null);
+    if (fromMenu) {
+      pendingFocus.current = true;
+      gridHasFocus.current = true;
+    }
+    applyChange(next, {
+      headerOverrides: assignmentsChanged(shifted) ? shifted : undefined,
+      selection: { anchor: landing, active: landing },
+    });
+    if (fromMenu) closeCellMenu(false);
+    announceConfirmation(`Deleted column ${column + 1}${wasHeader ? ', which was a header column' : ''}.`);
+  };
+
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     // Ctrl+S (and Shift+Ctrl+S, save as template) still reach the
     // app's save command with the menu open; every other key stays
@@ -1380,7 +1452,7 @@ export default function GridEditor({
         cell. Delete clears the selected cells. Ctrl+S saves the grid. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Z
         undoes. Space in a header cell sorts by that header. Alt+Shift+C adds or removes the current row as a header
         row; Alt+Shift+R adds or removes the current column as a header column. Shift+F10 opens the cell menu, which
-        sets headers and inserts rows and columns.
+        sets headers and inserts and deletes rows and columns.
       </p>
       <div
         onFocusCapture={() => {
@@ -1489,6 +1561,22 @@ export default function GridEditor({
             >
               <span>Insert column to the left</span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={readOnly}
+              onClick={() => deleteRowAt(cellMenu.row, cellMenu.column, true)}
+            >
+              <span>Delete row</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={readOnly}
+              onClick={() => deleteColumnAt(cellMenu.column, cellMenu.row, true)}
+            >
+              <span>Delete column</span>
+            </button>
           </div>
         ) : null}
       </div>
@@ -1508,25 +1596,7 @@ export default function GridEditor({
           <button
             type="button"
             disabled={position.row === 0}
-            onClick={() => {
-              const deletedRow = position.row;
-              const next = copyGrid(value);
-              next.rows.splice(deletedRow - 1, 1);
-              // The header sets follow their content: deleting a row
-              // above a header shifts it up; deleting a header row
-              // removes just that entry.
-              const shifted = shiftedAssignments('row', deletedRow, 'delete');
-              const headersChanged = assignmentsChanged(shifted);
-              setHeaderBaseline(null);
-              applyChange(next, {
-                headerOverrides: headersChanged ? shifted : undefined,
-                selection: {
-                  anchor: { row: Math.max(0, deletedRow - 1), column: position.column },
-                  active: { row: Math.max(0, deletedRow - 1), column: position.column },
-                },
-              });
-              announceGrid(`Row ${deletedRow + 1} deleted.`);
-            }}
+            onClick={() => deleteRowAt(position.row, position.column, false)}
           >
             Delete selected row
           </button>
@@ -1545,23 +1615,7 @@ export default function GridEditor({
           <button
             type="button"
             disabled={columnCount <= 1}
-            onClick={() => {
-              const deletedColumn = position.column;
-              const next = copyGrid(value);
-              next.columns.splice(deletedColumn, 1);
-              for (const cellsRow of next.rows) cellsRow.splice(deletedColumn, 1);
-              const shifted = shiftedAssignments('column', deletedColumn, 'delete');
-              const headersChanged = assignmentsChanged(shifted);
-              setHeaderBaseline(null);
-              applyChange(next, {
-                headerOverrides: headersChanged ? shifted : undefined,
-                selection: {
-                  anchor: { row: position.row, column: Math.max(0, deletedColumn - 1) },
-                  active: { row: position.row, column: Math.max(0, deletedColumn - 1) },
-                },
-              });
-              announceGrid(`Column ${columnLabel(deletedColumn)} deleted.`);
-            }}
+            onClick={() => deleteColumnAt(position.column, position.row, false)}
           >
             Delete selected column
           </button>

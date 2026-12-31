@@ -158,7 +158,11 @@ test('grid single table: describedby headers, insert column shifts every row and
     await page.keyboard.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'Grid cell actions' });
     await expect(menu).toBeVisible();
+    // End reaches Delete column (the last item since 1.9.44); step
+    // up past Delete row to Insert column to the left.
     await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
     await expect(menu.getByRole('menuitem', { name: 'Insert column to the left' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);

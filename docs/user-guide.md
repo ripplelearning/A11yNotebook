@@ -1574,8 +1574,12 @@ context menu on a cell (Shift+F10, Applications key, or right-click)
 does the same: choose **Set row N as header row**, **Remove row N as
 header row**, or the column equivalents, and **Insert row above** or
 **Insert column to the left** there keeps focus on the cell you were
-on. **Reset automatic headers** clears every table's headers back to
-the first row and column with text.
+on. **Delete row** and **Delete column** there remove the row or
+column the cell is in, with headers and dropdowns shifting with
+their content, and land on the cell below or to the right — above
+or to the left at the edge of the sheet. The only row or column in
+a sheet cannot be deleted. **Reset automatic headers** clears every
+table's headers back to the first row and column with text.
 Header choices are saved with the spreadsheet, per sheet, so they are
 still in force when you close and reopen the file. Column letters
 continue past Z — AA, AB, and so on — so a column grown past the
