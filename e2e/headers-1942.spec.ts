@@ -8,6 +8,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   waitForApp,
@@ -58,6 +59,7 @@ function confirmationRegion(page: Page) {
 
 test('spreadsheet: second table header row, described headers, confirmation sequence, insert focus', async () => {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildTwoTableWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -152,6 +154,7 @@ test('spreadsheet: second table header row, described headers, confirmation sequ
 test('grid: second header row gates Space-sort, removal announces', async () => {
   const source = '| Item | Cost |\n| --- | --- |\n| Rent | 1200 |\n|  |  |\n| Month | Total |\n| January | 1500 |\n';
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: source }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));

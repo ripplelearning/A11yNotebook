@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
 import type { SpreadsheetWorkbook } from '../shared/spreadsheet';
+import type { HeaderSpeechMode } from '../shared/spreadsheet-grid';
 import {
   filterDropdownOptions,
   mergeDropdownDefinitions,
@@ -50,7 +51,7 @@ function stubVault(overrides: Record<string, unknown> = {}, book: SpreadsheetWor
   });
 }
 
-function renderSheet() {
+function renderSheet(headerSpeech?: HeaderSpeechMode) {
   const announce = vi.fn();
   const result = render(
     <AttachmentView
@@ -60,6 +61,7 @@ function renderSheet() {
       onExternal={vi.fn()}
       announce={announce}
       onSpreadsheetFileCreated={vi.fn()}
+      headerSpeech={headerSpeech}
     />,
   );
   return { announce, ...result };
@@ -77,12 +79,12 @@ function openMenu(cell: HTMLElement) {
   return screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
 }
 
-describe('spreadsheet header structure', () => {
+describe('spreadsheet header structure (standard header speech)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('exposes only the sheet headers: visual letters and numbers are presentation', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     await screen.findByLabelText('Item, A1');
     const grid = screen.getByRole('grid');
     expect(grid).toHaveAttribute('aria-rowcount', '3');
@@ -159,25 +161,44 @@ describe('insert row above and column to the left', () => {
     await expectConfirmation('Inserted row above');
     // Content moved down and focus followed it: still on the Open
     // cell, now B3, never on the new empty row.
-    expect(screen.getByLabelText('Open, B3, has dropdown')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B3, has dropdown');
+    expect(
+      screen.getByLabelText('Open, B3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Open, B3, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
     // The header row and the dropdown shifted with their cells.
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { rows: [2], row: 2, dropdowns: { '2:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
-    expect(screen.getByLabelText('Rent, A3').tagName).toBe('TH');
+    expect(screen.getByLabelText('Rent, A3').tagName).toBe('TD');
     expect(screen.getByLabelText('Rent, A3')).not.toHaveAttribute('scope');
     // Undo restores the cells, the assignments, and the selection.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
-    await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B2, has dropdown');
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText('Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+      ).toBeInTheDocument(),
+    );
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { rows: [1], row: 1, dropdowns: { '1:1': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
     // Redo lands back on the shifted cell.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Z', ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(screen.getByLabelText('Open, B3, has dropdown')).toBeInTheDocument());
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B3, has dropdown');
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText('Open, B3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+      ).toBeInTheDocument(),
+    );
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Open, B3, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
   });
 
   it('inserts a column to the left and shifts the header column and dropdowns', async () => {
@@ -193,16 +214,28 @@ describe('insert row above and column to the left', () => {
     const menu = openMenu(b2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Insert column to the left' }));
     await expectConfirmation('Inserted column to the left');
-    expect(screen.getByLabelText('Open, C2, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Open, C2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
     // Focus followed the original content to column C.
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, C2, has dropdown');
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Open, C2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { columns: [2], column: 2, dropdowns: { '1:2': { options: ['Open', 'Done'], defaultValue: 'Select' } } },
     });
     // Undo lands back on the original cell.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
-    await waitFor(() => expect(screen.getByLabelText('Open, B2, has dropdown')).toBeInTheDocument());
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B2, has dropdown');
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText('Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+      ).toBeInTheDocument(),
+    );
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
   });
 });
 
@@ -244,14 +277,10 @@ describe('cell dropdowns', () => {
     // Creating a dropdown marks the workbook dirty, so Ctrl+S writes
     // the native validation into the file.
     expect(screen.getByRole('button', { name: /Save spreadsheet/ })).toBeEnabled();
-    // The cell announces it has a dropdown, with the key to open it.
-    const cell = screen.getByLabelText('Open, B2, has dropdown');
-    const describedBy = cell.getAttribute('aria-describedby') ?? '';
-    const description = describedBy
-      .split(' ')
-      .map((id) => document.getElementById(id)?.textContent ?? '')
-      .join(', ');
-    expect(description).toContain('Has a dropdown. Press Alt+Down Arrow to choose a value.');
+    // The cell announces it has a dropdown, with the key to open
+    // it, folded into its concise name; no description follows.
+    const cell = screen.getByLabelText('Rent, Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.');
+    expect(cell).not.toHaveAttribute('aria-describedby');
     expect(document.activeElement).toBe(cell);
     // Alt+Down Arrow opens the list; typing filters by prefix.
     fireEvent.keyDown(cell, { key: 'ArrowDown', altKey: true });
@@ -278,8 +307,13 @@ describe('cell dropdowns', () => {
     fireEvent.keyDown(list, { key: 'Enter' });
     const chosen = await screen.findByText('Done selected for cell B2.');
     expect(chosen).toHaveAttribute('aria-live', 'assertive');
-    expect(screen.getByLabelText('Done, B2, has dropdown')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Done, B2, has dropdown');
+    expect(
+      screen.getByLabelText('Rent, Done, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Rent, Done, B2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
   });
 
   it('Escape cancels the list, and typing or F2 on a dropdown cell opens the list instead of editing', async () => {
@@ -295,7 +329,10 @@ describe('cell dropdowns', () => {
     const list = screen.getByRole('listbox');
     fireEvent.keyDown(list, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('aria-label', 'Open, B2, has dropdown');
+    expect(document.activeElement).toHaveAttribute(
+      'aria-label',
+      'Rent, Open, B2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
     // No custom typed value: typing opens the filtered list.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'D', shiftKey: true });
     const filtered = screen.getByRole('listbox');
@@ -326,7 +363,9 @@ describe('cell dropdowns', () => {
     // in place of "empty".
     fireEvent.click(cell);
     fireEvent.keyDown(cell, { key: 'Backspace' });
-    const cleared = await screen.findByLabelText('Select, B2, has dropdown');
+    const cleared = await screen.findByLabelText(
+      'Rent, Select, B2, has dropdown. Press Alt+Down Arrow to choose a value.',
+    );
     expect(cleared.textContent).toBe('Select');
     await expectConfirmation('Cleared B2.');
     const menu = openMenu(cleared);
@@ -345,24 +384,32 @@ describe('cell dropdowns', () => {
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { dropdowns: { '1:1': { options: ['Open', 'Closed'], defaultValue: 'Status' } } },
     });
-    expect(screen.getByLabelText('Status, B2, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Rent, Status, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
     // Delete on the already-empty dropdown cell removes the dropdown
     // itself, in one undoable step.
-    const statusCell = screen.getByLabelText('Status, B2, has dropdown');
+    const statusCell = screen.getByLabelText('Rent, Status, B2, has dropdown. Press Alt+Down Arrow to choose a value.');
     fireEvent.click(statusCell);
     fireEvent.keyDown(statusCell, { key: 'Delete' });
     await expectConfirmation('Dropdown removed from cell B2.');
-    expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Rent, empty, B2')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
     expect(screen.getByRole('button', { name: /Save spreadsheet/ })).toBeEnabled();
     // One Ctrl+Z brings the dropdown and its label back together.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
-    await waitFor(() => expect(screen.getByLabelText('Status, B2, has dropdown')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText('Rent, Status, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+      ).toBeInTheDocument(),
+    );
     // Remove from the context menu still works and announces politely.
-    const menu2 = openMenu(screen.getByLabelText('Status, B2, has dropdown'));
+    const menu2 = openMenu(
+      screen.getByLabelText('Rent, Status, B2, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    );
     fireEvent.click(within(menu2).getByRole('menuitem', { name: 'Remove dropdown' }));
     await expectConfirmation('Dropdown removed from cell B2.');
-    expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Rent, empty, B2')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
   });
 
@@ -387,11 +434,15 @@ describe('cell dropdowns', () => {
     fireEvent.keyDown(b2, { key: 'ArrowDown', shiftKey: true });
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Backspace' });
     await screen.findByLabelText('Status, B2, has dropdown');
-    expect(screen.getByLabelText('Status, B3, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Food, Status, B3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
     // Undo restores both values in one step.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await screen.findByLabelText('Open, B2, has dropdown');
-    expect(screen.getByLabelText('Done, B3, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Food, Done, B3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
     // Select A2:B3 (a plain cell and two dropdown cells) and Delete:
     // dropdowns are removed, plain cells clear, one announcement.
     const a2 = screen.getByLabelText('Rent, A2');
@@ -408,7 +459,9 @@ describe('cell dropdowns', () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });
     await screen.findByLabelText('Open, B2, has dropdown');
     expect(screen.getByLabelText('Rent, A2')).toBeInTheDocument();
-    expect(screen.getByLabelText('Done, B3, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Food, Done, B3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
   });
 
   it('a blank Default Value becomes Select, and copy carries the underlying value only', async () => {
@@ -434,7 +487,7 @@ describe('cell dropdowns', () => {
     fireEvent.change(within(dialog).getByLabelText(/Option 2/), { target: { value: 'No' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create dropdown' }));
     await expectConfirmation('Dropdown created for cell C2 with 2 options. Press Alt+Down Arrow to choose a value.');
-    const cell = screen.getByLabelText('Select, C2, has dropdown');
+    const cell = screen.getByLabelText('Rent, Select, C2, has dropdown. Press Alt+Down Arrow to choose a value.');
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: { dropdowns: { '1:2': { options: ['Yes', 'No'], defaultValue: 'Select' } } },
     });
@@ -448,7 +501,7 @@ describe('cell dropdowns', () => {
     const c3 = screen.getByLabelText('empty, C3');
     fireEvent.click(c3);
     fireEvent.keyDown(c3, { key: 'v', ctrlKey: true });
-    await screen.findByLabelText('Select, C3, has dropdown');
+    await screen.findByLabelText('Food, Select, C3, has dropdown. Press Alt+Down Arrow to choose a value.');
   });
 
   it('cut moves the dropdown and its Default Value to the pasted cell', async () => {
@@ -471,16 +524,16 @@ describe('cell dropdowns', () => {
     const cell = await screen.findByLabelText('Open, B2, has dropdown');
     fireEvent.click(cell);
     fireEvent.keyDown(cell, { key: 'x', ctrlKey: true });
-    await screen.findByLabelText('empty, B2');
+    await screen.findByLabelText('Rent, empty, B2');
     const c2 = screen.getByLabelText('empty, C2');
     fireEvent.click(c2);
     fireEvent.keyDown(c2, { key: 'v', ctrlKey: true });
-    await screen.findByLabelText('Open, C2, has dropdown');
+    await screen.findByLabelText('Rent, Open, C2, has dropdown. Press Alt+Down Arrow to choose a value.');
     // The label travelled too: Backspace shows Status, not Select.
-    const pasted = screen.getByLabelText('Open, C2, has dropdown');
+    const pasted = screen.getByLabelText('Rent, Open, C2, has dropdown. Press Alt+Down Arrow to choose a value.');
     fireEvent.click(pasted);
     fireEvent.keyDown(pasted, { key: 'Backspace' });
-    await screen.findByLabelText('Status, C2, has dropdown');
+    await screen.findByLabelText('Rent, Status, C2, has dropdown. Press Alt+Down Arrow to choose a value.');
   });
 
   it('native validation wins over a stale sidecar once the file carries dropdown storage', async () => {
@@ -553,7 +606,9 @@ describe('cell dropdowns', () => {
     fireEvent.keyDown(c2, { key: 'ArrowDown', shiftKey: true });
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'v', ctrlKey: true });
     await screen.findByLabelText('Open, C2, has dropdown');
-    expect(screen.getByLabelText('Open, C3, has dropdown')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Food, Open, C3, has dropdown. Press Alt+Down Arrow to choose a value.'),
+    ).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {
       Budget: {
         dropdowns: {

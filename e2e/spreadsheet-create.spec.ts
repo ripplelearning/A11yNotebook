@@ -11,6 +11,7 @@ import {
   openNotebook,
   pressShortcut,
   runPaletteCommand,
+  seedHeaderSpeech,
   seedLibrary,
   saveConfirmation,
   statusLine,
@@ -45,6 +46,7 @@ async function createSpreadsheet(page: Page, name: string): Promise<void> {
 test('a spreadsheet created from the dialog opens blank and shows Type Spreadsheet', async () => {
   let app: ElectronApplication | null = null;
   const paths = seedLibrary([{ name: 'Research', files: [{ name: 'Alpha.md', content: '# Alpha\n' }] }]);
+  seedHeaderSpeech(paths, 'standard');
   try {
     const launched = await launchApp(paths.userDataDir);
     app = launched.app;
@@ -90,6 +92,7 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
   test.setTimeout(240000);
   let app: ElectronApplication | null = null;
   const paths = seedLibrary([{ name: 'Research', files: [{ name: 'Alpha.md', content: '# Alpha\n' }] }]);
+  seedHeaderSpeech(paths, 'standard');
   try {
     const launched = await launchApp(paths.userDataDir);
     app = launched.app;
@@ -148,6 +151,7 @@ test('a created spreadsheet round-trips an edit through save, close, and reopen'
 test('opening a spreadsheet with Enter moves focus to the first cell', async () => {
   let app: ElectronApplication | null = null;
   const paths = seedLibrary([{ name: 'Research', files: [{ name: 'Alpha.md', content: '# Alpha\n' }] }]);
+  seedHeaderSpeech(paths, 'standard');
   try {
     const launched = await launchApp(paths.userDataDir);
     app = launched.app;

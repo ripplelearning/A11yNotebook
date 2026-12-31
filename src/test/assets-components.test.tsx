@@ -16,7 +16,7 @@ function GridHarness({ onSave = vi.fn() }: { onSave?: (source: string, format: '
       ['Alpha', '1'],
     ],
   });
-  return <GridEditor value={value} onChange={setValue} onSave={onSave} />;
+  return <GridEditor headerSpeech="standard" value={value} onChange={setValue} onSave={onSave} />;
 }
 
 describe('OutlineEditor', () => {
@@ -192,6 +192,7 @@ describe('GridEditor', () => {
     const save = vi.fn();
     render(
       <GridEditor
+        headerSpeech="standard"
         value={{ columns: ['Name'], rows: [['Alpha']] }}
         onChange={vi.fn()}
         onSave={save}
@@ -205,13 +206,15 @@ describe('GridEditor', () => {
   });
   it('allows readonly navigation but no mutation and protects the last column', () => {
     const change = vi.fn();
-    const { rerender } = render(<GridEditor value={{ columns: ['Only'], rows: [] }} onChange={change} readOnly />);
+    const { rerender } = render(
+      <GridEditor headerSpeech="standard" value={{ columns: ['Only'], rows: [] }} onChange={change} readOnly />,
+    );
     const header = screen.getByRole('columnheader');
     fireEvent.keyDown(header, { key: 'Enter' });
     fireEvent.keyDown(header, { key: ' ' });
     expect(change).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    rerender(<GridEditor value={{ columns: ['Only'], rows: [] }} onChange={change} />);
+    rerender(<GridEditor headerSpeech="standard" value={{ columns: ['Only'], rows: [] }} onChange={change} />);
     expect(screen.getByRole('button', { name: 'Delete selected column' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Delete selected row' })).toBeDisabled();
   });
@@ -233,7 +236,7 @@ describe('GridEditor', () => {
           ['Alpha', '1'],
         ],
       });
-      return <GridEditor value={value} onChange={setValue} path={path} announce={announce} />;
+      return <GridEditor headerSpeech="standard" value={value} onChange={setValue} path={path} announce={announce} />;
     }
     const announce = vi.fn();
 

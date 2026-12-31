@@ -10,6 +10,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   saveConfirmation,
   switchView,
@@ -66,6 +67,7 @@ async function descriptionOf(locator: ReturnType<typeof sheetCell>, page: Page):
 
 test('spreadsheet single table: describedby headers, changed-only moves, both on click and jump', async () => {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -115,6 +117,7 @@ const GRID_SOURCE =
 
 test('grid single table: describedby headers, insert column shifts every row and saves the shifted shape', async () => {
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: GRID_SOURCE }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -155,7 +158,11 @@ test('grid single table: describedby headers, insert column shifts every row and
     await page.keyboard.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'Grid cell actions' });
     await expect(menu).toBeVisible();
+    // End reaches Delete column (the last item since 1.9.44); step
+    // up past Delete row to Insert column to the left.
     await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
     await expect(menu.getByRole('menuitem', { name: 'Insert column to the left' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);

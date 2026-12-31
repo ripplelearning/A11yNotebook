@@ -5,6 +5,7 @@ import {
   dismissTutorial,
   launchApp,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   switchView,
@@ -50,6 +51,7 @@ interface LaunchedGrid {
  */
 async function launchGrid(): Promise<LaunchedGrid> {
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: GRID_SOURCE }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -317,12 +319,15 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
     ).toBeVisible();
 
-    // I4: Insert column to the left from the menu (End reaches the
-    // last item). Content and the header column shift right, focus
+    // I4: Insert column to the left from the menu (End reaches
+    // Delete column, the last item since 1.9.44; step up past
+    // Delete row). Content and the header column shift right, focus
     // follows Beta to column B, confirmation polite.
     await page.keyboard.press('Shift+F10');
     await expect(menu).toBeVisible();
     await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
     await expect(menu.getByRole('menuitem', { name: 'Insert column to the left' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);

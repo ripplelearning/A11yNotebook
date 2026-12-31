@@ -11,6 +11,7 @@ import {
   openNotebook,
   pressShortcut,
   saveConfirmation,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   switchView,
@@ -55,6 +56,7 @@ async function launchSeeded(): Promise<LaunchedApp> {
     { name: 'Recipes', files: [{ name: 'Plan.grid.md', content: GRID_SOURCE }] },
     { name: 'Data', files: [{ name: 'Budget.csv', content: CSV_SOURCE }] },
   ]);
+  seedHeaderSpeech(paths, 'standard');
   // A header assignment and a dropdown for the CSV, as a previous
   // session would have stored them in the sidecar.
   writeFileSync(
@@ -217,7 +219,9 @@ test('spreadsheet Ctrl+S mid-edit commits first, editor Enter goes to the next r
     await lastEditor.fill('350');
     await page.keyboard.press('Enter');
     await expect(sheetCell(page, 'empty, A4')).toBeFocused();
-    await expect(statusLine(page)).toContainText('Row 4 added.', { timeout: 30000 });
+    // 1.9.44: growth announcements are suppressed so they
+    // cannot race the landing cell readout.
+    await expect(statusLine(page)).not.toContainText('Row 4 added.');
     await pressShortcut(page, 'Control+S');
     await expect(saveConfirmation(page)).toContainText('Saved Budget.csv.', { timeout: 30000 });
 

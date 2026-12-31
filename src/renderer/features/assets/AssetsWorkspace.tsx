@@ -17,6 +17,7 @@ import {
 import type { VaultAsset } from '../../../shared/asset-bridge';
 import type { AssetDraft, AssetDraftRecovery } from '../../../shared/asset-drafts';
 import { OutlineEditor, MindMapEditor, GridEditor, FlashcardReview } from './index';
+import type { HeaderSpeechMode } from '../../../shared/spreadsheet-grid';
 
 /** One place a new cognitive tool can be saved: a notebook, a sub-section, Templates, or the library root (path ''). */
 export interface AssetSaveLocation {
@@ -68,6 +69,8 @@ interface Props {
    * Falls back to `announce` when no confirmation announcer is wired.
    */
   announceSaveConfirmation?: (message: string) => void;
+  /** Grid header speech from Settings; concise unless standard is chosen. */
+  headerSpeech?: HeaderSpeechMode;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -107,6 +110,7 @@ export default function AssetsWorkspace({
   onCurrentAsset,
   assetSaveRef,
   announceSaveConfirmation,
+  headerSpeech,
 }: Props) {
   const announceSave = announceSaveConfirmation ?? announce;
   const [path, setPath] = useState(initialPath ?? '');
@@ -785,6 +789,7 @@ export default function AssetsWorkspace({
             openRequestVersion={selectionVersion}
             announce={announce}
             commitEditRef={gridCommitRef}
+            headerSpeech={headerSpeech}
             format="markdown"
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {

@@ -785,6 +785,163 @@ export function headerDescriptionSpans(
   return spans;
 }
 
+/** How cells speak their headers; see conciseCellLabel and the Settings option. */
+export type HeaderSpeechMode = 'concise' | 'standard';
+
+export interface ConciseCellLabelOptions {
+  surface: 'spreadsheet' | 'grid';
+  /**
+   * The cell focus came from, or null/undefined for a fresh arrival
+   * (first focus, a click, a jump, a dialog return). The same
+   * baseline the standard mode's changed-only description uses.
+   */
+  previous?: GridPosition | null;
+  /** Display text when it differs from the stored text (a dropdown's Default Value label). */
+  valueText?: string;
+  /** Extra fragments after the position, e.g. 'formula' or a merged-span note. */
+  notes?: string[];
+  /** The cell has a dropdown: the instruction folds into the name. */
+  dropdown?: boolean;
+  /** Grid sort state for a header cell, folded into its name in place of aria-sort. */
+  sortDirection?: 'ascending' | 'descending';
+}
+
+/**
+ * The concise accessible name for the focused cell (the default
+ * header speech since 1.9.44): the header that changed, then the
+ * value, then where the cell sits — "Cost, 1200, B2" moving across
+ * a spreadsheet, "Food, 300, B3" moving down, "City, Bath, column
+ * 2" across a Cognitive Grid, "Delta, 4, row 4" down one. The
+ * December 30, 2026 retest found the standard name + description +
+ * native role/position stack far too verbose, in the wrong order,
+ * and sometimes stale; a single computed name cannot go stale
+ * against itself, and describedby could never put the header first.
+ * In this mode every cell is a plain gridcell with no header
+ * description and no row/column indexes, so nothing else speaks —
+ * though a screen reader may still infer a position from the table
+ * structure itself, which markup alone cannot reliably suppress.
+ *
+ * The rules, from the retest examples:
+ * - Only the axis that changed speaks its header. An axis whose
+ *   header identity changed under the same coordinate (moving into
+ *   a second table) speaks too; a header cell focus just left never
+ *   repeats, because its text was the value just heard.
+ * - A diagonal move changed both axes, so both headers speak, row
+ *   header first. A fresh arrival speaks the row header only (the
+ *   column header when there is no row header), row first per the
+ *   jump example: "Rent, 1200, B2, has dropdown. Press Alt+Down
+ *   Arrow to choose a value."
+ * - An empty header speaks no fragment at all: "1200, B2" across,
+ *   "1200, column 2" in a grid. A blank separator cell is "empty,
+ *   B3". A blank data cell keeps its changed header: "Cost, empty,
+ *   B2".
+ * - A header cell itself is its value and position, with no role
+ *   text and no perpendicular header: "Cost, B1", "Rent, A2",
+ *   "City, column 3", "Delta, row 4". The one exception is landing
+ *   on a spreadsheet row header with the row changed — Enter to
+ *   the first column of the next row above all — which is "Food,
+ *   row 3": the value is the header, so it speaks once, with the
+ *   row number instead of the coordinate. An empty or non-header
+ *   first-column landing keeps the plain form: "empty, A3".
+ * - Grid row numbers count data rows from 1 (the structural header
+ *   row is not numbered), matching the editor's "Edit row N" name;
+ *   a fresh or diagonal grid arrival states both row and column,
+ *   since neither axis is known from the move.
+ * - A dropdown's instruction folds into the name on every arrival,
+ *   and a grid header's sort state folds in as "sorted ascending"
+ *   in place of the aria-sort a plain gridcell cannot carry.
+ *
+ * Only the active cell carries this dynamic name; non-active cells
+ * keep their static name ("1200, B2", the grid cell's text) for
+ * browse mode, and the views commit the active name before focus
+ * lands so a click or jump never reads the static one.
+ */
+export function conciseCellLabel(
+  context: HeaderContext,
+  row: number,
+  column: number,
+  getText: (row: number, column: number) => string,
+  options: ConciseCellLabelOptions,
+): string {
+  const { surface, previous } = options;
+  const flags = headerFlagsIn(context, row, column);
+  const isHeaderCell = flags.columnHeader || flags.rowHeader;
+  const value = (options.valueText ?? getText(row, column)).trim() || 'empty';
+  const computed = computedHeadersForCell(context, row, column);
+  const columnHeaderText = computed.columnHeader
+    ? getText(computed.columnHeader.row, computed.columnHeader.column).trim()
+    : '';
+  const rowHeaderText = computed.rowHeader ? getText(computed.rowHeader.row, computed.rowHeader.column).trim() : '';
+  const gridRow = Math.max(row, 1);
+  const finish = (fragments: string[]): string => {
+    let label = fragments.join(', ');
+    if (options.sortDirection) label += `, sorted ${options.sortDirection}`;
+    for (const note of options.notes ?? []) label += `, ${note}`;
+    if (options.dropdown) label += ', has dropdown. Press Alt+Down Arrow to choose a value.';
+    return label;
+  };
+  if (isHeaderCell) {
+    if (
+      surface === 'spreadsheet' &&
+      flags.rowHeader &&
+      !flags.columnHeader &&
+      previous &&
+      previous.row !== row &&
+      !context.isBlankRow(row)
+    ) {
+      return finish([value, `row ${row + 1}`]);
+    }
+    const position =
+      surface === 'spreadsheet'
+        ? cellReference(row, column)
+        : flags.columnHeader || row === 0
+          ? `column ${column + 1}`
+          : `row ${gridRow}`;
+    return finish([value, position]);
+  }
+  const fresh = !previous || (previous.row === row && previous.column === column);
+  const rowChanged = Boolean(previous && previous.row !== row);
+  const columnChanged = Boolean(previous && previous.column !== column);
+  let includeColumn = false;
+  let includeRow = false;
+  if (fresh) {
+    // Row header first and only, per the jump example; the column
+    // header stands in when the cell has no row header to speak.
+    includeRow = rowHeaderText !== '';
+    includeColumn = !includeRow && columnHeaderText !== '';
+  } else if (previous) {
+    const before = axisDescriptions(context, previous.row, previous.column);
+    const current = axisDescriptions(context, row, column);
+    const columnIdentityChanged = !sameAxisDescription(before.column, current.column);
+    const rowIdentityChanged = !sameAxisDescription(before.row, current.row);
+    const leftColumnHeader =
+      computed.columnHeader !== undefined &&
+      computed.columnHeader.row === previous.row &&
+      computed.columnHeader.column === previous.column;
+    const leftRowHeader =
+      computed.rowHeader !== undefined &&
+      computed.rowHeader.row === previous.row &&
+      computed.rowHeader.column === previous.column;
+    includeColumn = columnHeaderText !== '' && (columnChanged || columnIdentityChanged) && !leftColumnHeader;
+    includeRow = rowHeaderText !== '' && (rowChanged || rowIdentityChanged) && !leftRowHeader;
+  }
+  const headers: string[] = [];
+  if (includeRow && includeColumn) headers.push(rowHeaderText, columnHeaderText);
+  else if (includeRow) headers.push(rowHeaderText);
+  else if (includeColumn) headers.push(columnHeaderText);
+  let position: string[];
+  if (surface === 'spreadsheet') {
+    position = [cellReference(row, column)];
+  } else if (fresh || (rowChanged && columnChanged)) {
+    position = [`row ${gridRow}`, `column ${column + 1}`];
+  } else if (columnChanged || (includeColumn && !rowChanged)) {
+    position = [`column ${column + 1}`];
+  } else {
+    position = [`row ${gridRow}`];
+  }
+  return finish([...headers, value, ...position]);
+}
+
 /**
  * Toggle one header row or column. Assigning ADDS to the set,
  * keeping the existing headers: the currently resolved set — which

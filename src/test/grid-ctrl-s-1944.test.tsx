@@ -40,6 +40,7 @@ function setupWorkspace(options: { refresh?: () => Promise<void> } = {}) {
       refresh={options.refresh ?? vi.fn(async () => undefined)}
       announce={announce}
       announceSaveConfirmation={announceSaveConfirmation}
+      headerSpeech="standard"
       onDirty={vi.fn()}
       onBusy={vi.fn()}
       assetSaveRef={assetSaveRef}

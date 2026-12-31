@@ -200,6 +200,7 @@ describe('Grid header assignment', () => {
     const announce = vi.fn();
     render(
       <GridEditor
+        headerSpeech="standard"
         value={{
           columns: ['Name', 'Count'],
           rows: [
@@ -229,6 +230,7 @@ describe('Grid header assignment', () => {
     const announce = vi.fn();
     render(
       <GridEditor
+        headerSpeech="standard"
         value={{ columns: ['Name'], rows: [['Alpha']] }}
         onChange={vi.fn()}
         format="markdown"

@@ -8,6 +8,9 @@ import type { GridData } from '../shared/assets';
 // parity — type-to-edit, Enter to the next row's first column, Space-first-in-a-header
 // sorts, Delete clears, Tab moves, copy/paste, undo, the cell context
 // menu with insert row/column, and focus into the grid on open.
+// 1.9.44: rendered with standard header speech, since these tests
+// query header roles and static cell names; the concise default's
+// labels are pinned in header-speech-1944.test.tsx.
 
 const INITIAL: GridData = {
   columns: ['Name', 'Count', 'City'],
@@ -31,6 +34,7 @@ function Harness({
   const [value, setValue] = useState<GridData>(initial);
   return (
     <GridEditor
+      headerSpeech="standard"
       value={value}
       onChange={setValue}
       path={path}
@@ -90,7 +94,9 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.keyDown(cell('Alpha'), { key: 'Enter' });
     // A new empty row was added and focus is in its first cell.
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 4 added.'));
+    // 1.9.44: growth announcements are suppressed so they cannot
+    // race the landing cell readout.
+    expect(announce).not.toHaveBeenCalledWith('Row 4 added.');
     expect(document.activeElement).toHaveAttribute('data-row', '3');
     expect(document.activeElement).toHaveAttribute('data-column', '0');
   });
@@ -198,7 +204,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     act(() => york.focus());
     fireEvent.keyDown(york, { key: 'Tab' });
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Column D added.'));
+    expect(announce).not.toHaveBeenCalledWith('Column D added.');
     expect(document.activeElement).toHaveAttribute('data-column', '3');
     expect(document.activeElement).toHaveAttribute('data-row', '1');
   });

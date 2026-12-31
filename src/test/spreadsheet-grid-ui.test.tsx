@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentView from '../renderer/features/previews/AttachmentView';
 import { createStatusAnnouncer, type StatusAnnouncer } from '../renderer/status-announcer';
 import { blankSpreadsheetWorkbook, type SpreadsheetWorkbook } from '../shared/spreadsheet';
+import type { HeaderSpeechMode } from '../shared/spreadsheet-grid';
 
 const workbook: SpreadsheetWorkbook = {
   sourceFormat: 'xlsx',
@@ -44,7 +45,7 @@ function stubVault(overrides: Record<string, unknown> = {}) {
   });
 }
 
-function renderSheet() {
+function renderSheet(headerSpeech?: HeaderSpeechMode) {
   const announce = vi.fn();
   const sheetRef = { current: null as { nextSheet: () => boolean; previousSheet: () => boolean } | null };
   const saveRef = { current: null as (() => Promise<void>) | null };
@@ -58,6 +59,7 @@ function renderSheet() {
       spreadsheetSaveRef={saveRef}
       spreadsheetSheetRef={sheetRef}
       onSpreadsheetFileCreated={vi.fn()}
+      headerSpeech={headerSpeech}
     />,
   );
   return { announce, sheetRef, saveRef, unmount };
@@ -131,11 +133,12 @@ describe('spreadsheet grid', () => {
     expect(await screen.findByRole('grid', { name: 'Budget — 3 rows' })).toBeInTheDocument();
     const a1 = screen.getByLabelText('Rent, A1');
     expect(a1).toHaveAttribute('tabindex', '0');
-    // The corner cell is the column header for column A: a native
-    // th with a header role and no scope; header speech is the
-    // aria-describedby mechanism.
-    expect(a1.tagName).toBe('TH');
-    expect(a1).not.toHaveAttribute('scope');
+    // Concise header speech (the default): the corner cell is a
+    // plain grid cell like every other, keeping only its bold
+    // header styling; the changed header folds into the name.
+    expect(a1.tagName).toBe('TD');
+    expect(a1).toHaveAttribute('role', 'gridcell');
+    expect(a1).toHaveClass('spreadsheet-header-cell');
     expect(screen.getByLabelText('300, B2').getAttribute('role')).toBe('gridcell');
     expect(screen.getByLabelText('1200, B1')).toHaveAttribute('tabindex', '-1');
     expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
@@ -149,13 +152,13 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(a1, { key: 'ArrowRight' });
     expect(activeCell()).toHaveAttribute('aria-label', '1200, B1');
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
-    expect(activeCell()).toHaveAttribute('aria-label', '300, B2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, 300, B2');
     fireEvent.keyDown(activeCell(), { key: 'End' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, C2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Note, empty, C2');
     fireEvent.keyDown(activeCell(), { key: 'Home' });
     expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
     fireEvent.keyDown(activeCell(), { key: 'End', ctrlKey: true });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, C3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, empty, C3');
     fireEvent.keyDown(activeCell(), { key: 'Home', ctrlKey: true });
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
     // Arrow keys stop at the edges instead of leaving the sheet.
@@ -169,7 +172,7 @@ describe('spreadsheet grid', () => {
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'PageDown' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, row 3');
     fireEvent.keyDown(activeCell(), { key: 'PageUp' });
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
     fireEvent.keyDown(activeCell(), { key: 'Tab' });
@@ -194,9 +197,9 @@ describe('spreadsheet grid', () => {
     const b1 = await screen.findByLabelText('1200, B1');
     b1.focus();
     fireEvent.keyDown(b1, { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, row 2');
     fireEvent.keyDown(activeCell(), { key: 'Enter' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, row 3');
   });
 
   it('extends a range with Shift+arrows and announces its size', async () => {
@@ -213,7 +216,7 @@ describe('spreadsheet grid', () => {
     expect(announce).toHaveBeenCalledWith('A1 to B2, 2 rows by 2 columns');
     // A plain arrow collapses the range back to one cell.
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
-    expect(screen.getByLabelText('1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('Total, 1500, B3, formula')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Rent, A1')).toHaveAttribute('aria-selected', 'false');
   });
 
@@ -297,12 +300,12 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
     fireEvent.keyDown(activeCell(), { key: 'ArrowLeft' });
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, row 3');
     fireEvent.keyDown(activeCell(), { key: 'v', ctrlKey: true });
     expect(await screen.findByLabelText('Rent, A3')).toBeInTheDocument();
-    expect(screen.getByLabelText('1200, B3')).toBeInTheDocument();
+    expect(screen.getByLabelText('Rent, 1200, B3')).toBeInTheDocument();
     expect(announce).toHaveBeenCalledWith('Pasted A3 to B3.');
-    expect(activeCell()).toHaveAttribute('aria-label', '1200, B3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Rent, 1200, B3');
     // The paste is undoable.
     fireEvent.keyDown(activeCell(), { key: 'z', ctrlKey: true });
     expect(screen.getByLabelText('Total, A3')).toBeInTheDocument();
@@ -321,7 +324,7 @@ describe('spreadsheet grid', () => {
     const c3 = screen.getByLabelText('empty, C3');
     fireEvent.click(c3);
     fireEvent.keyDown(c3, { key: 'v', ctrlKey: true });
-    expect(await screen.findByLabelText('1200, C3')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Total, 1200, C3')).toBeInTheDocument();
     expect(announce).toHaveBeenCalledWith('Pasted C3.');
   });
 
@@ -395,10 +398,11 @@ describe('spreadsheet grid', () => {
     expect(screen.getByRole('textbox')).toBe(f2Editor);
     expect(document.activeElement).toBe(f2Editor);
     // The editing cell renders as a td until commit, so the editor
-    // and its caret never remount; it is a th again afterwards.
+    // and its caret never remount; in concise mode it is a plain
+    // grid cell before, during, and after the edit.
     expect(screen.getByRole('gridcell', { name: '1200, B1' })).toBeInTheDocument();
     fireEvent.keyDown(f2Editor, { key: 'Escape' });
-    expect(screen.getByRole('columnheader', { name: '1200, B1' })).toBeInTheDocument();
+    expect(screen.getByRole('gridcell', { name: '1200, B1' })).toBeInTheDocument();
   });
 
   it('Tab and Shift+Tab in the editor save and move to the next and previous cells', async () => {
@@ -425,11 +429,11 @@ describe('spreadsheet grid', () => {
     renderSheet();
     const b2 = await screen.findByLabelText('300, B2');
     fireEvent.click(b2);
-    expect(activeCell()).toHaveAttribute('aria-label', '300, B2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, 300, B2');
     const c3 = screen.getByLabelText('empty, C3');
     fireEvent.click(c3, { shiftKey: true });
     expect(screen.getByLabelText('300, B2')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByLabelText('empty, C3')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('Total, empty, C3')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('edits with F2, commits with Enter to the first column of the next row, cancels with Escape', async () => {
@@ -445,15 +449,15 @@ describe('spreadsheet grid', () => {
     expect(screen.getByLabelText('1300, B1')).toBeInTheDocument();
     // Enter from the editor lands where navigation Enter lands:
     // the first column of the next row, not the cell below.
-    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, row 2');
     // Escape restores the prior value.
     fireEvent.keyDown(activeCell(), { key: 'F2' });
     const second = screen.getByRole('textbox');
     fireEvent.change(second, { target: { value: '9999' } });
     fireEvent.keyDown(second, { key: 'Escape' });
-    expect(screen.getByLabelText('Food, A2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Food, row 2')).toBeInTheDocument();
     expect(screen.queryByLabelText('9999, A2')).not.toBeInTheDocument();
-    expect(activeCell()).toHaveAttribute('aria-label', 'Food, A2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Food, row 2');
   });
 
   it('Enter from the editor in the last row grows a row and lands in its first cell', async () => {
@@ -467,10 +471,11 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByLabelText('1600, B3')).toBeInTheDocument();
     expect(activeCell()).toHaveAttribute('aria-label', 'empty, A4');
-    expect(announce).toHaveBeenCalledWith('Row 4 added.');
+    // No growth announcement races the landing readout (1.9.44).
+    expect(announce).not.toHaveBeenCalledWith('Row 4 added.');
     // One undo step removes the edit and the grown row's content.
     fireEvent.keyDown(activeCell(), { key: 'z', ctrlKey: true });
-    expect(screen.getByLabelText('1500, B3, formula')).toBeInTheDocument();
+    expect(screen.getByLabelText('Total, 1500, B3, formula')).toBeInTheDocument();
     expect(screen.queryByLabelText('1600, B3')).not.toBeInTheDocument();
   });
 
@@ -595,7 +600,7 @@ describe('spreadsheet grid', () => {
     expect(screen.queryByLabelText('empty, B1')).not.toBeInTheDocument();
     title.focus();
     fireEvent.keyDown(title, { key: 'ArrowDown' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'empty, row 2');
     // Right from the merged anchor has nowhere to go on a two-column sheet.
     fireEvent.keyDown(activeCell(), { key: 'ArrowUp' });
     fireEvent.keyDown(activeCell(), { key: 'ArrowRight' });
@@ -617,12 +622,12 @@ describe('spreadsheet grid', () => {
     fireEvent.keyDown(activeCell(), { key: 'ArrowLeft', ctrlKey: true });
     expect(activeCell()).toHaveAttribute('aria-label', 'Rent, A1');
     fireEvent.keyDown(activeCell(), { key: 'ArrowDown', ctrlKey: true });
-    expect(activeCell()).toHaveAttribute('aria-label', 'Total, A3');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Total, row 3');
     // From the empty C2, Ctrl+Up lands on the first filled cell above.
     fireEvent.keyDown(activeCell(), { key: 'ArrowUp' });
     fireEvent.keyDown(activeCell(), { key: 'ArrowRight' });
     fireEvent.keyDown(activeCell(), { key: 'ArrowRight' });
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, C2');
+    expect(activeCell()).toHaveAttribute('aria-label', 'Note, empty, C2');
     fireEvent.keyDown(activeCell(), { key: 'ArrowUp', ctrlKey: true });
     expect(activeCell()).toHaveAttribute('aria-label', 'Note, C1');
     // Ctrl+Shift+Arrow extends the selection across the block.
@@ -700,7 +705,7 @@ describe('spreadsheet grid', () => {
   });
 });
 
-describe('spreadsheet headers', () => {
+describe('spreadsheet headers (standard header speech)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** The header description a screen reader announces for a cell, or undefined when it has none. */
@@ -716,7 +721,7 @@ describe('spreadsheet headers', () => {
 
   it('hides the letter header row and row-number column from assistive technology, and exposes the sheet’s own headers', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     const grid = await screen.findByRole('grid', { name: 'Budget — 3 rows' });
     // The letter header row and the row-number column are visual only:
     // their thead and row-number cells are aria-hidden, so a screen
@@ -750,7 +755,7 @@ describe('spreadsheet headers', () => {
 
   it('describes each data cell with the headers that head it, so the header text is announced on entering the cell', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     await screen.findByLabelText('Rent, A1');
     // A data cell describes its column header, then its row header.
     expect(cellDescription('300, B2')).toBe('Column header: 1200, Row header: Food');
@@ -764,7 +769,7 @@ describe('spreadsheet headers', () => {
 
   it('detects the first text row and column as headers and identifies them to the screen reader', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     await screen.findByLabelText('Rent, A1');
     // Header row 1, header column A: the corner cell is both.
     expect(cellDescription('Rent, A1')).toBe('Column header, Row header');
@@ -781,7 +786,7 @@ describe('spreadsheet headers', () => {
 
   it('re-assigns the header row from the keyboard context menu', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     const b2 = await screen.findByLabelText('300, B2');
     b2.focus();
     fireEvent.keyDown(b2, { key: 'F10', shiftKey: true });
@@ -812,7 +817,7 @@ describe('spreadsheet headers', () => {
 
   it('re-assigns the header column from the right-click menu and resets to automatic', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     const c1 = await screen.findByLabelText('Note, C1');
     fireEvent.contextMenu(c1, { clientX: 40, clientY: 60 });
     const menu = screen.getByRole('menu', { name: 'Spreadsheet cell actions' });
@@ -837,7 +842,7 @@ describe('spreadsheet headers', () => {
 
   it('Escape closes the cell menu and returns focus to the cell', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'F10', shiftKey: true });
@@ -849,7 +854,7 @@ describe('spreadsheet headers', () => {
 
   it('keeps each sheet’s header re-assignment when switching sheets', async () => {
     stubVault();
-    renderSheet();
+    renderSheet('standard');
     await screen.findByLabelText('Rent, A1');
     const b2 = screen.getByLabelText('300, B2');
     fireEvent.click(b2);
@@ -871,7 +876,7 @@ describe('spreadsheet headers', () => {
       getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1 } })),
       saveSpreadsheetHeaders,
     });
-    const { unmount } = renderSheet();
+    const { unmount } = renderSheet('standard');
     // The stored assignment is in force from the open: row 2 is the
     // header row, column A is still the automatic header column.
     await screen.findByLabelText('Rent, A1');
@@ -895,7 +900,7 @@ describe('spreadsheet headers', () => {
       getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { row: 1, column: 2 } })),
       saveSpreadsheetHeaders: vi.fn(async () => undefined),
     });
-    renderSheet();
+    renderSheet('standard');
     await screen.findByLabelText('Rent, A1');
     expect(cellDescription('Note, C1')).toBe('Row header');
     expect(cellDescription('empty, C2')).toBe('Column header, Row header');
@@ -945,7 +950,7 @@ describe('spreadsheet sheet API with one sheet', () => {
 describe('blank spreadsheet note', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function renderBlank(path = 'Sheets/Blank.a11ysheet') {
+  function renderBlank(path = 'Sheets/Blank.a11ysheet', headerSpeech?: HeaderSpeechMode) {
     vi.stubGlobal('a11yNotebook', {
       vault: {
         readSpreadsheet: vi.fn(async () => blankSpreadsheetWorkbook()),
@@ -962,6 +967,7 @@ describe('blank spreadsheet note', () => {
         onExternal={vi.fn()}
         announce={announce}
         onSpreadsheetFileCreated={vi.fn()}
+        headerSpeech={headerSpeech}
       />,
     );
     return { announce, unmount: rendered.unmount };
@@ -1041,9 +1047,11 @@ describe('blank spreadsheet note', () => {
     // already right ("empty, AY1"), so the position a screen reader
     // infers from the DOM is what restarted: the letter/number header
     // row and column are hidden from assistive technology and the
-    // column is added dynamically, so every row and cell now states
-    // its own spreadsheet position and the grid states its own size.
-    renderBlank();
+    // column is added dynamically, so in standard header speech
+    // every row and cell states its own spreadsheet position and
+    // the grid states its own size. Concise mode omits the indexes
+    // (the name carries the coordinate; see header-speech-1944).
+    renderBlank('Sheets/Blank.a11ysheet', 'standard');
     const grid = await screen.findByRole('grid', { name: 'Sheet1 — 50 rows' });
     expect(grid).toHaveAttribute('aria-rowcount', '50');
     expect(grid).toHaveAttribute('aria-colcount', '50');
