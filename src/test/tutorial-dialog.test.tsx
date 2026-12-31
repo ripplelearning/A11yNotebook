@@ -65,14 +65,14 @@ describe('Tutorial dialog', () => {
     }
     expect(screen.getByRole('heading', { name: /What's new in version/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument();
-    // Only the running version's entries: 1.9.43 re-fixes column
-    // headers a third time with described headers, changed-only,
-    // and fixes Grid dropdown shift and the Ctrl+S race.
-    expect(screen.getByText(/Only the header that changed is described/)).toBeInTheDocument();
-    expect(screen.getByText(/Dropdowns in a Cognitive Tools Grid now move/)).toBeInTheDocument();
-    expect(screen.getByText(/Re-fix: column headers, third attempt/)).toBeInTheDocument();
-    expect(screen.getByText(/every row shifts right/)).toBeInTheDocument();
-    expect(screen.getByText(/Re-fix: Grid Ctrl\+S already-saved announcement/)).toBeInTheDocument();
+    // Only the running version's entries: 1.9.44 makes concise
+    // header speech the default, adds Delete row/column, and
+    // re-fixes Grid Ctrl+S from Notes and Files.
+    expect(screen.getByText(/concise header speech is now the default/)).toBeInTheDocument();
+    expect(screen.getByText(/Spreadsheet and grid header speech/)).toBeInTheDocument();
+    expect(screen.getByText(/Delete row and Delete column are now on the cell context menu/)).toBeInTheDocument();
+    expect(screen.getByText(/The growth announcement is removed/)).toBeInTheDocument();
+    expect(screen.getByText(/Re-fix: Grid Ctrl\+S from Notes and Files/)).toBeInTheDocument();
     // Nothing from an older version leaks in.
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tasks view lists tasks again/)).not.toBeInTheDocument();
@@ -81,9 +81,9 @@ describe('Tutorial dialog', () => {
 
   it("shows only the current version's entries in What's New mode", () => {
     render(<TutorialDialog whatsNewOnly onClose={vi.fn()} />);
-    expect(screen.getByText(/Only the header that changed is described/)).toBeInTheDocument();
-    expect(screen.getByText(/Dropdowns in a Cognitive Tools Grid now move/)).toBeInTheDocument();
-    expect(screen.getByText(/Re-fix: column headers, third attempt/)).toBeInTheDocument();
+    expect(screen.getByText(/concise header speech is now the default/)).toBeInTheDocument();
+    expect(screen.getByText(/Delete row and Delete column are now on the cell context menu/)).toBeInTheDocument();
+    expect(screen.getByText(/Re-fix: Grid Ctrl\+S from Notes and Files/)).toBeInTheDocument();
     expect(screen.queryByText(/Templates have their own screen/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Insert link now works/)).not.toBeInTheDocument();
     expect(screen.queryByText(/The Mac build ships again/)).not.toBeInTheDocument();

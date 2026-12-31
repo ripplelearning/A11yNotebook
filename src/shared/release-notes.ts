@@ -646,6 +646,31 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.44 re-fixes the 1.9.43 retest findings: headers were spoken
+  // but too verbosely, in the wrong order, sometimes stale. Concise
+  // header speech (her exact formats) is the default with a setting
+  // back to standard table semantics; Delete row/column joins the
+  // context menu; Grid Ctrl+S from Notes and Files is re-fixed.
+  {
+    version: '1.9.44',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Re-fix: concise header speech is now the default in spreadsheets and Cognitive Tools Grid sheets. Only the header that changed is spoken, and it is spoken first: moving across a spreadsheet row says, for example, "Cost, $1200, B2", then "Note, X, C2"; Enter to the first column of the next row says "Food, row 3"; moving across a Grid says "City, Bath, column 2" and moving down says "Delta, 4, row 4". An empty header adds no header fragment — "1200, B2" — a blank separator cell says "empty, B3", and a dropdown cell adds "has dropdown. Press Alt+Down Arrow to choose a value." after the position. The "row header" and "column header" labels and the previous cell’s header are gone from these readouts. This still needs screen-reader retest of this shipped build; speech is not claimed verified.',
+          'Settings can switch header speech back: "Spreadsheet and grid header speech" offers Concise and Standard table headers, and Standard reproduces the 1.9.43 behavior. The tradeoff, plainly: in Concise mode cells are plain grid cells, so browse-mode table navigation and screen-reader header commands lose their header markup; Standard table headers keeps that markup, with the longer speech that comes with it.',
+          'Delete row and Delete column are now on the cell context menu in both spreadsheets and Cognitive Tools Grid sheets, directly after Insert row above and Insert column to the left. Deleting shifts header assignments and dropdowns with their content, lands focus on the cell below or to the right (above or to the left at the edge), and confirms, for example, "Deleted row 3.", "Deleted column B." in a spreadsheet, or "Deleted column 2." in a Grid. Undo restores the delete in one step.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'The growth announcement is removed: Enter in the last row or Tab in the last column no longer announces "Row N added." or "Column added" over the landing cell’s readout, in either header speech mode. The landing readout states the new position; the Add row and Add column button confirmations remain.',
+          'Re-fix: Grid Ctrl+S from Notes and Files. A Grid opened from Notes and Files spoke nothing on Ctrl+S — and did not save — because saving was routed by the selected view instead of by what is open. Ctrl+S now saves the open Grid from any view, commits an open cell edit first, and announces saved, already saved, or cannot save yet instead of silence. The already-saved wording is deterministic: a Ctrl+S in the tail of a save announces already saved as the last word, with no second write.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**

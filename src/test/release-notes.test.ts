@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.44')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.45')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -258,6 +258,26 @@ describe('release notes by version', () => {
     expect(allItems(sections).join('\n')).not.toContain('A sheet can now hold more than one table');
   });
 
+  it('1.9.44 makes concise header speech the default with a standard setting, adds Delete row/column, and re-fixes Grid Ctrl+S from Notes and Files: three new items and two changes', () => {
+    const sections = getReleaseNotesForVersion('1.9.44');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(5);
+    expect(allItems(sections).join('\n')).toContain('concise header speech is now the default');
+    expect(allItems(sections).join('\n')).toContain('"Cost, $1200, B2"');
+    expect(allItems(sections).join('\n')).toContain('"Food, row 3"');
+    expect(allItems(sections).join('\n')).toContain('"City, Bath, column 2"');
+    expect(allItems(sections).join('\n')).toContain('"empty, B3"');
+    expect(allItems(sections).join('\n')).toContain('speech is not claimed verified');
+    expect(allItems(sections).join('\n')).toContain('Spreadsheet and grid header speech');
+    expect(allItems(sections).join('\n')).toContain('browse-mode table navigation');
+    expect(allItems(sections).join('\n')).toContain('Delete row and Delete column are now on the cell context menu');
+    expect(allItems(sections).join('\n')).toContain('"Deleted column B."');
+    expect(allItems(sections).join('\n')).toContain('The growth announcement is removed');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: Grid Ctrl+S from Notes and Files');
+    expect(allItems(sections).join('\n')).toContain('already-saved wording is deterministic');
+    expect(allItems(sections).join('\n')).not.toContain('Only the header that changed is described');
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -277,11 +297,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(158);
+    expect(items).toHaveLength(163);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toContain(
-      'Re-fix: Grid Ctrl+S already-saved announcement',
+      'Re-fix: Grid Ctrl+S from Notes and Files',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {

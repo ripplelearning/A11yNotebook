@@ -80,14 +80,14 @@ test("Help menu What's New shows only the last tutorial page", async () => {
     await expect(whatsNew).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: /What's new in version/ })).toBeVisible();
     await expect(whatsNew.getByRole('heading', { name: 'What changed' })).toBeVisible();
-    // Only the running version's entries: 1.9.43 re-fixes column
-    // headers a third time with described headers, changed-only,
-    // and fixes Grid dropdown shift and the Ctrl+S race.
-    await expect(whatsNew.getByText(/Only the header that changed is described/)).toBeVisible();
-    await expect(whatsNew.getByText(/Dropdowns in a Cognitive Tools Grid now move/)).toBeVisible();
-    await expect(whatsNew.getByText(/Re-fix: column headers, third attempt/)).toBeVisible();
-    await expect(whatsNew.getByText(/every row shifts right/)).toBeVisible();
-    await expect(whatsNew.getByText(/Re-fix: Grid Ctrl\+S already-saved announcement/)).toBeVisible();
+    // Only the running version's entries: 1.9.44 makes concise
+    // header speech the default, adds Delete row/column, and
+    // re-fixes Grid Ctrl+S from Notes and Files.
+    await expect(whatsNew.getByText(/concise header speech is now the default/)).toBeVisible();
+    await expect(whatsNew.getByText(/Spreadsheet and grid header speech/)).toBeVisible();
+    await expect(whatsNew.getByText(/Delete row and Delete column are now on the cell context menu/)).toBeVisible();
+    await expect(whatsNew.getByText(/The growth announcement is removed/)).toBeVisible();
+    await expect(whatsNew.getByText(/Re-fix: Grid Ctrl\+S from Notes and Files/)).toBeVisible();
     await expect(whatsNew.getByText(/Templates have their own screen/)).toHaveCount(0);
     // Nothing from an older version leaks in.
     await expect(whatsNew.getByText(/Insert link now works/)).toHaveCount(0);
