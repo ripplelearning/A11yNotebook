@@ -12,6 +12,7 @@ import {
   openNotebook,
   pressShortcut,
   runPaletteCommand,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   waitForApp,
@@ -53,6 +54,7 @@ interface LaunchedApp {
 
 async function launchGridApp(): Promise<LaunchedApp> {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -402,6 +404,7 @@ test('letter and number headers are not announced, and the header row and column
 
 test('a header re-assignment survives closing and reopening the file', async () => {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   let { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -501,6 +504,7 @@ test('Tab-grown columns past 50 keep Excel-style letters and never restart at A'
   test.setTimeout(240000);
   let app: ElectronApplication | null = null;
   const paths = seedLibrary([{ name: 'Research', files: [{ name: 'Alpha.md', content: '# Alpha\n' }] }]);
+  seedHeaderSpeech(paths, 'standard');
   try {
     const launched = await launchApp(paths.userDataDir);
     app = launched.app;
@@ -538,12 +542,16 @@ test('Tab-grown columns past 50 keep Excel-style letters and never restart at A'
     await expect(cell(page, 'empty, AY1')).toBeFocused();
     await expect(cell(page, 'empty, AY1')).toHaveAttribute('aria-colindex', '51');
     await expect(grid).toHaveAttribute('aria-colcount', '51');
-    await expect(statusLine(page)).toContainText('Column AY added.', { timeout: 30000 });
+    // 1.9.44: growth announcements are suppressed so they
+    // cannot race the landing cell readout.
+    await expect(statusLine(page)).not.toContainText('Column AY added.');
     await page.keyboard.press('Tab');
     await expect(cell(page, 'empty, AZ1')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(cell(page, 'empty, BA1')).toBeFocused();
-    await expect(statusLine(page)).toContainText('Column BA added.', { timeout: 30000 });
+    // 1.9.44: growth announcements are suppressed so they
+    // cannot race the landing cell readout.
+    await expect(statusLine(page)).not.toContainText('Column BA added.');
     // The header row spells the new letters too.
     const headers = await grid.locator('thead td').allTextContents();
     expect(headers.slice(-3)).toEqual(['AY', 'AZ', 'BA']);
@@ -557,7 +565,9 @@ test('Tab-grown columns past 50 keep Excel-style letters and never restart at A'
     await page.keyboard.press('Tab');
     await expect(cell(page, 'empty, BB1')).toBeFocused();
     await expect(cell(page, 'x, BA1')).toBeVisible();
-    await expect(statusLine(page)).toContainText('Column BB added.', { timeout: 30000 });
+    // 1.9.44: growth announcements are suppressed so they
+    // cannot race the landing cell readout.
+    await expect(statusLine(page)).not.toContainText('Column BB added.');
 
     // The Z-to-AA boundary names the same way inside the sheet.
     const z1 = cell(page, 'empty, Z1');

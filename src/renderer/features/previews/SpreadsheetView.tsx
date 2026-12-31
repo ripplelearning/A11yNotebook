@@ -15,6 +15,7 @@ import {
   cellReference,
   clampPosition,
   cloneHeaderOverrides,
+  conciseCellLabel,
   describeCell,
   describeSelection,
   hasExplicitHeaders,
@@ -39,6 +40,7 @@ import {
   type GridPosition,
   type GridSelection,
   type HeaderOverrides,
+  type HeaderSpeechMode,
 } from '../../../shared/spreadsheet-grid';
 import { isLeakedScreenReaderChord } from '../../utils/screen-reader-keys';
 import { headerAssignmentForKey } from '../../utils/grid-header-shortcut';
@@ -90,6 +92,13 @@ interface Props {
   spreadsheetSheetRef?: MutableRefObject<SpreadsheetSheetApi | null>;
   /** Called with the new path after an .xls file is saved as .xlsx. */
   onFileCreated?: (relativePath: string) => void;
+  /**
+   * Header speech from Settings: 'concise' (default) folds the
+   * changed header into the focused cell's name on plain grid
+   * cells; 'standard' keeps header roles and described headers.
+   * See conciseCellLabel.
+   */
+  headerSpeech?: HeaderSpeechMode;
 }
 
 function copyWorkbook(workbook: SpreadsheetWorkbook): SpreadsheetWorkbook {
@@ -117,23 +126,25 @@ export default function SpreadsheetView({
   spreadsheetSaveRef,
   spreadsheetSheetRef,
   onFileCreated,
+  headerSpeech = 'concise',
 }: Props) {
+  const concise = headerSpeech === 'concise';
   const [workbook, setWorkbook] = useState<SpreadsheetWorkbook | null>(null);
   const [error, setError] = useState('');
   const [sheetIndex, setSheetIndex] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
-  // The cell focus came from, for changed-only header speech: the
-  // active cell's aria-describedby names only the header axis that
-  // changed since this baseline, while every other cell describes
-  // both axes, so a click or programmatic focus landing on it hears
-  // both. Null means focus is arriving fresh (opening, first focus
-  // into the grid, a click, Ctrl+Home/Ctrl+End, a menu or dialog
-  // return) and both headers describe. Navigation sets the baseline
-  // and the selection in the same batch, so the new description is
-  // committed to the DOM before the focus effect moves focus; a
-  // description updated after focus lands would be read stale or
-  // not at all. See headerDescriptionIdsIn.
+  // The cell focus came from, for changed-only header speech: in
+  // concise mode the active cell's name folds in only the header
+  // axis that changed since this baseline; in standard mode its
+  // aria-describedby names only that axis, while every other cell
+  // describes both axes. Null means focus is arriving fresh
+  // (opening, first focus into the grid, a click, Ctrl+Home/
+  // Ctrl+End, a menu or dialog return). Navigation sets the
+  // baseline and the selection in the same batch, so the new name
+  // or description is committed to the DOM before the focus effect
+  // moves focus; one updated after focus lands would be read stale
+  // or not at all. See conciseCellLabel and headerDescriptionIdsIn.
   const [headerBaseline, setHeaderBaseline] = useState<GridPosition | null>(null);
   const [editing, setEditing] = useState<GridPosition | null>(null);
   const [editText, setEditText] = useState('');
@@ -532,12 +543,13 @@ export default function SpreadsheetView({
     if (!gridHasFocusRef.current && !pendingFocusRef.current) return;
     pendingFocusRef.current = false;
     cellRefs.current.get(`${selection.active.row}:${selection.active.column}`)?.focus();
-    // headerIdentityKey: assigning or removing headers remounts the
+    // headerIdentityKey and headerSpeech: assigning or removing
+    // headers, or switching header speech in Settings, remounts the
     // focused cell between td and th, dropping focus; restoring it
     // here, after the commit, lands on the new element. The editing
     // cell renders as a td until commit, so an open editor and its
     // caret never remount.
-  }, [selection, editing, cellMenu, headerIdentityKey]);
+  }, [selection, editing, cellMenu, headerIdentityKey, headerSpeech]);
 
   // The editor input takes focus when it opens, caret at the end.
   useEffect(() => {
@@ -557,12 +569,12 @@ export default function SpreadsheetView({
       const normalized = normalizeSelectionValue(next);
       // Changed-only header speech: record where focus is coming
       // from in the same batch as the selection, so the target
-      // cell's description is correct in the DOM before the focus
-      // effect lands focus on it. A move that stays put (an arrow
-      // at the edge) leaves the baseline alone, so the focused
-      // cell's description never mutates under it. Fresh arrivals
-      // (click, Ctrl+Home/Ctrl+End, select-all) describe both
-      // headers instead.
+      // cell's name (concise) or description (standard) is correct
+      // in the DOM before the focus effect lands focus on it. A
+      // move that stays put (an arrow at the edge) leaves the
+      // baseline alone, so the focused cell never mutates under
+      // it. Fresh arrivals (click, Ctrl+Home/Ctrl+End, select-all)
+      // take the fresh-arrival form instead.
       if (options.bothHeaders) {
         setHeaderBaseline(null);
       } else if (
@@ -619,7 +631,7 @@ export default function SpreadsheetView({
   };
 
   const openCellMenu = (row: number, column: number, x: number, y: number) => {
-    // Returning from the menu is a fresh arrival: both headers.
+    // Returning from the menu is a fresh arrival.
     setHeaderBaseline(null);
     setCellMenu({ row, column, x, y });
     setSelection({ anchor: { row, column }, active: { row, column } });
@@ -638,7 +650,14 @@ export default function SpreadsheetView({
     const menu = cellMenu;
     setCellMenu(null);
     const target = focusTarget === undefined ? menu : focusTarget;
-    if (target) cellRefs.current.get(`${target.row}:${target.column}`)?.focus();
+    if (target) {
+      // Focus through the effect, after this commit: a menu action
+      // that changed the cell (a header toggle, a removed dropdown)
+      // must land focus on the new name or description, not read
+      // the old one synchronously and mutate under the reader.
+      pendingFocusRef.current = true;
+      gridHasFocusRef.current = true;
+    }
   };
 
   // Alt+Shift+C / Alt+Shift+R and the cell menu toggle a header row
@@ -1218,7 +1237,12 @@ export default function SpreadsheetView({
       }
       if (!changed) pushUndoStep();
       growRow();
-      announce(`Row ${rowCount + 1} added.`);
+      // No "Row N added" announcement: it raced the landing cell's
+      // readout and was heard instead of its header (December 30,
+      // 2026 retest). The landing name states the new row. The
+      // same suppression applies to every growth move below, in
+      // both header-speech modes; the toolbar Add row/Add column
+      // buttons keep their confirmations, as focus stays put.
       setHeaderBaseline({ row, column });
       setSelection({ anchor: { row: rowCount, column: 0 }, active: { row: rowCount, column: 0 } });
       return true;
@@ -1229,14 +1253,8 @@ export default function SpreadsheetView({
         return changed;
       }
       if (!changed) pushUndoStep();
-      if (move.column >= columnCount) {
-        growColumn();
-        announce(`Column ${columnLabel(move.column)} added.`);
-      }
-      if (move.row >= rowCount) {
-        growRow();
-        announce(`Row ${move.row + 1} added.`);
-      }
+      if (move.column >= columnCount) growColumn();
+      if (move.row >= rowCount) growRow();
       setHeaderBaseline({ row, column });
       setSelection({ anchor: move, active: move });
       return true;
@@ -1510,7 +1528,6 @@ export default function SpreadsheetView({
             break;
           }
           growRow();
-          announce(`Row ${rowCount + 1} added.`);
           pendingFocusRef.current = true;
           setHeaderBaseline({ ...selection.active });
           setSelection({
@@ -1562,7 +1579,6 @@ export default function SpreadsheetView({
           }
           event.preventDefault();
           growColumn();
-          announce(`Column ${columnLabel(columnCount)} added.`);
           pendingFocusRef.current = true;
           setHeaderBaseline({ ...selection.active });
           setSelection({
@@ -1673,11 +1689,14 @@ export default function SpreadsheetView({
     const next = event.shiftKey
       ? { anchor: selection.anchor, active: { row, column } }
       : { anchor: { row, column }, active: { row, column } };
-    // A click is a fresh arrival: both headers. The target cell
-    // already describes both before this handler runs, so the
-    // synchronous focus below never lands on a stale description.
+    // A click is a fresh arrival. Focus lands through the effect,
+    // after the active cell's fresh-arrival name (concise) or
+    // both-headers description (standard) is committed; the
+    // mousedown default is prevented on the cell so native focus
+    // cannot read the static non-active name first.
     applySelection(next, event.shiftKey, { bothHeaders: true });
-    cellRefs.current.get(`${row}:${column}`)?.focus();
+    pendingFocusRef.current = true;
+    gridHasFocusRef.current = true;
   };
 
   const addRow = () => {
@@ -1880,11 +1899,13 @@ export default function SpreadsheetView({
   };
 
   const focusCell = (row: number, column: number) => {
-    // A dialog or dropdown-list return is a fresh arrival.
+    // A dialog or dropdown-list return is a fresh arrival. Focus
+    // lands through the effect, after the fresh-arrival name or
+    // description is committed, never on the static non-active one.
     setHeaderBaseline(null);
     pendingFocusRef.current = true;
+    gridHasFocusRef.current = true;
     setSelection({ anchor: { row, column }, active: { row, column } });
-    cellRefs.current.get(`${row}:${column}`)?.focus();
   };
 
   /**
@@ -1944,28 +1965,36 @@ export default function SpreadsheetView({
   if (!workbook || !sheet) return <p>Loading spreadsheet…</p>;
 
   const getCellText = (row: number, column: number): string => sheet.rows[row]?.[column]?.text ?? '';
-  // Every sheet describes each cell's computed headers through
+  // Standard mode describes each cell's computed headers through
   // aria-describedby instead of relying on native scope association,
   // which did not speak column headers in the December 29, 2026
-  // retest while this describedby path did. See buildHeaderContext.
-  const headerSpans = headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, getCellText);
+  // retest while this describedby path did. Concise mode renders
+  // none of these spans: the changed header is in the active
+  // cell's name and nothing else may speak. See conciseCellLabel.
+  const headerSpans = concise
+    ? []
+    : headerDescriptionSpans(headerContext, rowCount, columnCount, headerCellIdPrefix, getCellText);
 
   return (
     <div>
-      <span id={columnHeaderId} className="sr-only">
-        Column header
-      </span>
-      <span id={rowHeaderId} className="sr-only">
-        Row header
-      </span>
-      <span id={dropdownDescriptionId} className="sr-only">
-        Has a dropdown. Press Alt+Down Arrow to choose a value.
-      </span>
-      {headerSpans.map((span) => (
-        <span key={span.id} id={span.id} className="sr-only">
-          {span.text}
-        </span>
-      ))}
+      {concise ? null : (
+        <>
+          <span id={columnHeaderId} className="sr-only">
+            Column header
+          </span>
+          <span id={rowHeaderId} className="sr-only">
+            Row header
+          </span>
+          <span id={dropdownDescriptionId} className="sr-only">
+            Has a dropdown. Press Alt+Down Arrow to choose a value.
+          </span>
+          {headerSpans.map((span) => (
+            <span key={span.id} id={span.id} className="sr-only">
+              {span.text}
+            </span>
+          ))}
+        </>
+      )}
       {/*
         Polite confirmations (header assignment and removal, insert,
         dropdown created/updated/removed): cleared immediately and
@@ -2039,27 +2068,34 @@ export default function SpreadsheetView({
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             gridHasFocusRef.current = false;
             // Focus left the grid: the next entry is a first focus
-            // and describes both headers, not a changed-only subset
-            // measured from a cell the user left long ago.
+            // and takes the fresh-arrival form, not a changed-only
+            // subset measured from a cell the user left long ago.
             setHeaderBaseline(null);
           }
         }}
       >
         {/*
-          The grid states its own size and every cell its own position:
-          the letter/number header row and column are hidden from
-          assistive technology, and Tab grows columns dynamically, so a
-          screen reader must not infer a cell's position from the DOM —
-          a grown column past 50 would otherwise be announced at the
-          start of the sheet again. The indexes are spreadsheet
-          coordinates (A1 is row 1, column 1), matching the coordinate
-          in each cell's label.
+          In standard mode the grid states its own size and every
+          cell its own position: the letter/number header row and
+          column are hidden from assistive technology, and Tab grows
+          columns dynamically, so a screen reader must not infer a
+          cell's position from the DOM — a grown column past 50
+          would otherwise be announced at the start of the sheet
+          again. The indexes are spreadsheet coordinates (A1 is row
+          1, column 1), matching the coordinate in each cell's
+          label. Concise mode omits the counts and indexes entirely:
+          the name already states the coordinate, and the indexes
+          are what made NVDA append its own "column 2" after it.
+          Every row is rendered (no virtualization), so nothing
+          needs the indexes to know where it sits; a screen reader
+          may still infer a position from the table structure,
+          which markup alone cannot reliably suppress.
         */}
         <table
           role="grid"
           aria-label={`${sheet.name} — ${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`}
-          aria-rowcount={rowCount}
-          aria-colcount={columnCount}
+          aria-rowcount={concise ? undefined : rowCount}
+          aria-colcount={concise ? undefined : columnCount}
           onKeyDown={onGridKeyDown}
           onContextMenu={(event) => {
             // Right-click opens the cell menu for the cell under the
@@ -2115,7 +2151,7 @@ export default function SpreadsheetView({
               // cells of the displayed grid.
               const row = sheet.rows[rowIndex];
               return (
-                <tr key={rowIndex} role="row" aria-rowindex={rowIndex + 1}>
+                <tr key={rowIndex} role="row" aria-rowindex={concise ? undefined : rowIndex + 1}>
                   <td role="presentation" aria-hidden="true">
                     {rowIndex + 1}
                   </td>
@@ -2126,23 +2162,25 @@ export default function SpreadsheetView({
                     const inSelection = isCellInSelection(selection, rowIndex, columnIndex);
                     const isActive = selection.active.row === rowIndex && selection.active.column === columnIndex;
                     const label = describeCell(rowIndex, columnIndex, cell, merged);
-                    // A header cell is identified to the screen reader
-                    // through its description, not its name: the name
-                    // stays exactly "[contents], C1", and the
-                    // description adds "Column header" or "Row header"
-                    // after it. It is also a real columnheader or
-                    // rowheader, and every cell describes the headers
-                    // that head it through aria-describedby — the
-                    // mechanism that spoke in the December 29, 2026
-                    // retest, where native scope association did not —
-                    // changed-only for the active cell, both axes for
-                    // every other cell, dropdown text after the
-                    // headers. No scope, no headers attribute, so
-                    // nothing double-speaks. The letter header row and
-                    // row-number column stay aria-hidden above, so
-                    // their letters and numbers never add a second
-                    // readout on top of the coordinate the cell's own
-                    // label already carries.
+                    // Standard mode: a header cell is identified
+                    // through its description, not its name — the
+                    // name stays exactly "[contents], C1" and the
+                    // description adds "Column header" or "Row
+                    // header" after it. It is also a real
+                    // columnheader or rowheader, and every cell
+                    // describes the headers that head it through
+                    // aria-describedby, changed-only for the active
+                    // cell and both axes for every other cell, with
+                    // no scope and no headers attribute so nothing
+                    // double-speaks. Concise mode: every cell is a
+                    // plain gridcell with no description; only the
+                    // active cell's name is dynamic, folding in the
+                    // changed header ("Cost, 1200, B2"), while
+                    // non-active cells keep the static name for
+                    // browse mode. The letter header row and
+                    // row-number column stay aria-hidden above in
+                    // both modes, so their letters and numbers never
+                    // add a second readout.
                     const flags = headerFlagsIn(headerContext, rowIndex, columnIndex);
                     const definition = dropdownAt(headerOverrides.dropdowns, rowIndex, columnIndex);
                     const hasDropdown = definition !== undefined;
@@ -2155,30 +2193,64 @@ export default function SpreadsheetView({
                       !cell?.text && definition
                         ? describeCell(rowIndex, columnIndex, { ...cell, text: definition.defaultValue }, merged)
                         : label;
-                    const cellLabel = hasDropdown ? `${displayLabel}, has dropdown` : displayLabel;
-                    const describedBy =
-                      [
-                        flags.columnHeader ? columnHeaderId : '',
-                        flags.rowHeader ? rowHeaderId : '',
-                        ...headerDescriptionIdsIn(
-                          headerContext,
-                          rowIndex,
-                          columnIndex,
-                          headerCellIdPrefix,
-                          isActive ? headerBaseline : null,
-                        ),
-                        hasDropdown ? dropdownDescriptionId : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ') || undefined;
+                    const staticLabel = hasDropdown ? `${displayLabel}, has dropdown` : displayLabel;
+                    const notes: string[] = [];
+                    if (span && (span.rowSpan > 1 || span.columnSpan > 1)) {
+                      notes.push(
+                        span.rowSpan > 1 && span.columnSpan > 1
+                          ? `merged across ${span.columnSpan} columns and ${span.rowSpan} rows`
+                          : span.columnSpan > 1
+                            ? `merged across ${span.columnSpan} columns`
+                            : `merged across ${span.rowSpan} rows`,
+                      );
+                    }
+                    if (cell?.formula) notes.push('formula');
+                    const cellLabel =
+                      concise && isActive
+                        ? conciseCellLabel(headerContext, rowIndex, columnIndex, getCellText, {
+                            surface: 'spreadsheet',
+                            previous: headerBaseline,
+                            valueText: displayText,
+                            notes,
+                            dropdown: hasDropdown,
+                          })
+                        : staticLabel;
+                    const describedBy = concise
+                      ? undefined
+                      : [
+                          flags.columnHeader ? columnHeaderId : '',
+                          flags.rowHeader ? rowHeaderId : '',
+                          ...headerDescriptionIdsIn(
+                            headerContext,
+                            rowIndex,
+                            columnIndex,
+                            headerCellIdPrefix,
+                            isActive ? headerBaseline : null,
+                          ),
+                          hasDropdown ? dropdownDescriptionId : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ') || undefined;
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
                     // The editing cell renders as a td until commit,
                     // even when it is a header cell, so the editor
                     // and its caret never remount mid-edit; on commit
-                    // it becomes a th again and focus returns to it.
-                    const identity = isEditing
-                      ? null
-                      : headerCellIdentityIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
+                    // it becomes a th again (standard mode) and focus
+                    // returns to it. Concise mode has no header
+                    // identity at all: plain gridcells everywhere,
+                    // header cells keeping only their bold styling.
+                    const identity =
+                      concise || isEditing
+                        ? null
+                        : headerCellIdentityIn(headerContext, rowIndex, columnIndex, headerCellIdPrefix);
+                    const onCellMouseDown = (event: React.MouseEvent) => {
+                      // Keep native mousedown focus from reading the
+                      // static non-active name before the click's
+                      // fresh-arrival name commits; the click handler
+                      // focuses through the effect. The editor input
+                      // keeps its own mousedown for caret placement.
+                      if (!(event.target as HTMLElement).closest('input')) event.preventDefault();
+                    };
                     const contents = isEditing ? (
                       <input
                         ref={editorRef}
@@ -2217,6 +2289,7 @@ export default function SpreadsheetView({
                           colSpan={span?.columnSpan}
                           rowSpan={span?.rowSpan}
                           ref={cellRef}
+                          onMouseDown={onCellMouseDown}
                           onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
                           onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
                         >
@@ -2232,12 +2305,14 @@ export default function SpreadsheetView({
                         aria-selected={inSelection}
                         aria-label={cellLabel}
                         aria-describedby={describedBy}
-                        aria-colindex={columnIndex + 1}
+                        aria-colindex={concise ? undefined : columnIndex + 1}
                         data-row={rowIndex}
                         data-column={columnIndex}
+                        className={flags.columnHeader || flags.rowHeader ? 'spreadsheet-header-cell' : undefined}
                         colSpan={span?.columnSpan}
                         rowSpan={span?.rowSpan}
                         ref={cellRef}
+                        onMouseDown={onCellMouseDown}
                         onClick={(event) => onCellClick(rowIndex, columnIndex, event)}
                         onDoubleClick={() => beginEdit(rowIndex, columnIndex)}
                       >

@@ -414,6 +414,24 @@ export default function SettingsDialog({
           automatically, without needing to enter forms mode first. The Ctrl+1, Ctrl+2, and Ctrl+3 shortcuts
           always land in the grid; this setting covers other ways of switching views.
         </p>
+        <label>
+          Spreadsheet and grid header speech
+          <select
+            value={draft.headerSpeech ?? 'concise'}
+            onChange={(event) =>
+              setDraft({ ...draft, headerSpeech: event.target.value as NotebookSettings['headerSpeech'] })
+            }
+          >
+            <option value="concise">Concise</option>
+            <option value="standard">Standard table headers</option>
+          </select>
+        </label>
+        <p>
+          Concise speaks only the header that changed, first: “Cost, 1200, B2” moving across a spreadsheet, “Delta,
+          4, row 4” moving down a grid. Cells are plain grid cells in this mode, so browse-mode table navigation and
+          header commands lose their header markup. Standard table headers keeps that markup — header cells are real
+          column and row headers and each cell describes its headers — with the longer speech that comes with it.
+        </p>
         <fieldset>
           <legend>
             <h3>Transcription model</h3>

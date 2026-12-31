@@ -10994,6 +10994,7 @@ export default function App() {
                     // focus move back to the cell, and a plain write
                     // then is spoken over by the focused cell.
                     announce={announceStatus}
+                    headerSpeech={settings.headerSpeech ?? 'concise'}
                     assetSaveRef={assetSaveRef}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
@@ -11215,6 +11216,7 @@ export default function App() {
                     const entry = findEntry(vault?.entries ?? [], transcriptPath);
                     if (entry) void openEntry(entry);
                   }}
+                  headerSpeech={settings.headerSpeech ?? 'concise'}
                   spreadsheetSaveRef={spreadsheetSaveRef}
                   spreadsheetSheetRef={spreadsheetSheetRef}
                   ocrSaveRef={ocrSaveRef}

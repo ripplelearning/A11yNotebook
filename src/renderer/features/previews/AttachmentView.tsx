@@ -5,6 +5,7 @@ import { isAudioPath } from '../../../shared/audio';
 import PlainTextDocument from '../vault/PlainTextDocument';
 import DocumentReader, { type PdfBookmarkApi } from './DocumentReader';
 import SpreadsheetView, { type SpreadsheetSheetApi } from './SpreadsheetView';
+import type { HeaderSpeechMode } from '../../../shared/spreadsheet-grid';
 import SlideDeckView from './SlideDeckView';
 
 interface Props {
@@ -31,6 +32,8 @@ interface Props {
   onSpreadsheetFileCreated?: (relativePath: string) => void;
   /** The open PDF reader registers its bookmark API here; see DocumentReader. */
   pdfBookmarkRef?: MutableRefObject<PdfBookmarkApi | null>;
+  /** Spreadsheet header speech from Settings; concise unless standard is chosen. */
+  headerSpeech?: HeaderSpeechMode;
 }
 
 export default function AttachmentView({
@@ -48,6 +51,7 @@ export default function AttachmentView({
   ocrSaveRef,
   onSpreadsheetFileCreated,
   pdfBookmarkRef,
+  headerSpeech,
 }: Props) {
   const [description, setDescription] = useState(alt);
   const image = /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(preview.path);
@@ -147,6 +151,7 @@ export default function AttachmentView({
           spreadsheetSaveRef={spreadsheetSaveRef}
           spreadsheetSheetRef={spreadsheetSheetRef}
           onFileCreated={onSpreadsheetFileCreated}
+          headerSpeech={headerSpeech}
         />
       ) : slides ? (
         <SlideDeckView key={preview.path} path={preview.path} announce={announce} />

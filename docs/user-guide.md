@@ -1322,7 +1322,14 @@ End, and Ctrl+Home/End move; Shift+Arrow selects more cells; typing or
 F2 edits a cell, Enter saves the edit and moves to the first column of
 the next row, Shift+Enter adds a line break inside a cell, and Escape
 cancels. Ctrl+S saves the grid, including an edit still open in a
-cell. Tab moves to the next cell, Delete or Backspace clears the
+cell. Header speech follows the same concise default as
+spreadsheets, using row and column numbers instead of coordinates:
+moving across announces the new column header, the value, and the
+column, for example "City, Bath, column 2"; moving down announces
+the new row header, the value, and the row, for example
+"Delta, 4, row 4". The **Spreadsheet and grid header speech**
+setting in Settings switches both surfaces to standard table
+headers. Tab moves to the next cell, Delete or Backspace clears the
 selected cells, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, and
 Ctrl+Z undoes. Space pressed in a
 header cell sorts by that header column or row; Space elsewhere types,
@@ -1534,18 +1541,28 @@ lands on the last filled cell of that row. Tab moves to the next cell
 and wraps to the next row; Shift+Tab goes back. Tab in the last column
 adds another column, and Enter in the last row adds another row, so
 the sheet grows as you use it (up to 10,000 rows, 256 columns, and
-500,000 cells). Hold Shift with the arrow keys to select a range of
+500,000 cells). Growing the sheet this way does not announce that a
+row or column was added; the landing cell announcement states the
+new position. Hold Shift with the arrow keys to select a range of
 cells — the app tells you the range and how big it is, for example
 "B2 to D4, 3 rows by 3 columns". Press **Ctrl+A** to select the whole
 sheet: the app announces "Entire sheet selected" with the range and
 size, for example "Entire sheet selected. A1 to C3, 3 rows by 3
 columns." When a workbook has more than one sheet, pick the sheet from the **Sheet** list, or press
-**Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Each
-cell announces its value first and then its coordinate, for example
-"Rent, A1". The first row and column with text are the sheet's
-headers: when you move into a cell, the screen reader also announces
-the column header and the row header for that cell, for example the
-column header "Amount" and the row header "Rent". A sheet can hold
+**Ctrl+PageDown** and **Ctrl+PageUp** to move between sheets. Header
+speech is concise by default: moving across announces the new column
+header, the value, and the coordinate, for example "Cost, $1200, B2";
+moving down announces the new row header instead, for example
+"Food, 300, B3". Enter to the first column of the next row announces
+the row header and row, for example "Food, row 3", and a blank cell
+announces "empty" with its coordinate. The first row and column with
+text are the sheet's headers. If you prefer standard table headers,
+change **Spreadsheet and grid header speech** in Settings to
+**Standard table headers**: header cells then carry header roles and
+each cell describes its column and row headers, which supports
+browse-mode table navigation but makes speech longer. Concise speech
+uses plain grid cells, so browse-mode table navigation and header
+markup are not available in that mode. A sheet can hold
 several tables separated by a blank row or column, each with its own
 headers: press **Alt+Shift+C** to add the current row as a header row
 or **Alt+Shift+R** to add the current column as a header column,

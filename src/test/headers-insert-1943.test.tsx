@@ -13,7 +13,10 @@ import type { SpreadsheetWorkbook } from '../shared/spreadsheet';
 // coordinate, and the Cognitive Grid insert-column regression
 // contract. Speech itself is Tristen's screen-reader retest; these
 // tests pin the DOM description present at the moment focus lands,
-// which is what the screen reader reads.
+// which is what the screen reader reads. Since 1.9.44 this
+// describedby contract is the standard header-speech setting, so
+// the harnesses below select it explicitly; the concise default
+// is pinned in header-speech-1944.test.tsx.
 
 function describedText(cell: HTMLElement): string {
   return (cell.getAttribute('aria-describedby') ?? '')
@@ -61,6 +64,7 @@ function renderSheet() {
       onExternal={vi.fn()}
       announce={vi.fn()}
       onSpreadsheetFileCreated={vi.fn()}
+      headerSpeech="standard"
     />,
   );
 }
@@ -245,7 +249,16 @@ function GridHarness({
   announce?: (message: string) => void;
 }) {
   const [value, setValue] = useState<GridData>(initial);
-  return <GridEditor value={value} onChange={setValue} path={path} announce={announce} format="markdown" />;
+  return (
+    <GridEditor
+      value={value}
+      onChange={setValue}
+      path={path}
+      announce={announce}
+      format="markdown"
+      headerSpeech="standard"
+    />
+  );
 }
 
 const GRID: GridData = {

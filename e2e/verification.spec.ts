@@ -13,6 +13,7 @@ import {
   openNotebook,
   pressShortcut,
   runPaletteCommand,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   switchView,
@@ -160,6 +161,8 @@ interface LaunchedApp {
 
 async function launchVerificationApp(): Promise<LaunchedApp> {
   const paths = seedVerificationLibrary();
+  // Spreadsheet cells are queried by their standard header roles.
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));

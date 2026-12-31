@@ -8,7 +8,9 @@ import type { SpreadsheetWorkbook } from '../shared/spreadsheet';
 // now Alt+Shift+C (current row becomes the header row) and
 // Alt+Shift+R (current column becomes the header column), grid-local
 // and the same on Windows and Mac; the Windows keyboard hook that
-// caught the NVDA chords is gone.
+// caught the NVDA chords is gone. The description assertions pin
+// the standard header-speech setting (the concise default since
+// 1.9.44 is pinned in header-speech-1944.test.tsx).
 
 const workbook: SpreadsheetWorkbook = {
   sourceFormat: 'xlsx',
@@ -49,6 +51,7 @@ function renderSheet() {
       onExternal={vi.fn()}
       announce={announce}
       onSpreadsheetFileCreated={vi.fn()}
+      headerSpeech="standard"
     />,
   );
   return { announce };

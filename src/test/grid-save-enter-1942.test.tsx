@@ -146,7 +146,9 @@ describe('Grid Ctrl+S (save-current)', () => {
       GRID_SOURCE,
     );
     expect(screen.queryByRole('textbox', { name: 'Edit row 1, column 1' })).not.toBeInTheDocument();
-    expect(screen.getByRole('gridcell', { name: 'Gamma' })).toHaveFocus();
+    // Concise default fresh arrival: column header, value, row
+    // and column (no header column is assigned in this grid).
+    expect(screen.getByRole('gridcell', { name: 'Name, Gamma, row 1, column 1' })).toHaveFocus();
     expect(announce).toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 
@@ -224,7 +226,7 @@ describe('Grid Ctrl+S (save-current)', () => {
 
 function GridHarness({ announce }: { announce?: (message: string) => void }) {
   const [value, setValue] = useState<GridData>(INITIAL);
-  return <GridEditor value={value} onChange={setValue} announce={announce} format="markdown" />;
+  return <GridEditor headerSpeech="standard" value={value} onChange={setValue} announce={announce} format="markdown" />;
 }
 
 describe('Grid Enter from the cell editor', () => {
@@ -240,7 +242,7 @@ describe('Grid Enter from the cell editor', () => {
     expect(screen.getByRole('gridcell', { name: 'Alpha' })).toHaveFocus();
   });
 
-  it('grows a row at the bottom, announces it, and undoes edit and growth as one step', async () => {
+  it('grows a row at the bottom without a growth announcement, and undoes edit and growth as one step', async () => {
     const announce = vi.fn();
     render(<GridHarness announce={announce} />);
     const bath = screen.getByRole('gridcell', { name: 'Bath' });
@@ -252,7 +254,8 @@ describe('Grid Enter from the cell editor', () => {
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
     expect(document.activeElement).toHaveAttribute('data-row', '3');
     expect(document.activeElement).toHaveAttribute('data-column', '0');
-    await waitFor(() => expect(announce).toHaveBeenCalledWith('Row 4 added.'));
+    // 1.9.44: suppressed so it cannot race the landing readout.
+    expect(announce).not.toHaveBeenCalledWith('Row 4 added.');
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '3');
     expect(screen.getByRole('gridcell', { name: 'Bath' })).toBeInTheDocument();
@@ -265,7 +268,7 @@ describe('Grid Enter from the cell editor', () => {
       const [value, setValue] = useState<GridData>(INITIAL);
       return (
         <div onKeyDown={onKeyDown}>
-          <GridEditor value={value} onChange={setValue} format="markdown" />
+          <GridEditor headerSpeech="standard" value={value} onChange={setValue} format="markdown" />
         </div>
       );
     }

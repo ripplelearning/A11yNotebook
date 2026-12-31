@@ -11,7 +11,10 @@ import { CONFIRMATION_ANNOUNCE_DELAY_MS, useConfirmationAnnouncer } from '../ren
 // polite delayed focus-first confirmations, and insert focus
 // following the original content. Speech itself is verified by
 // Tristen's screen-reader retest; these tests pin the DOM inputs and
-// the timing/order the mechanism depends on.
+// the timing/order the mechanism depends on. Since 1.9.44 this
+// describedby contract is the standard header-speech setting, so
+// the harnesses below select it explicitly; the concise default
+// is pinned in header-speech-1944.test.tsx.
 
 describe('confirmation announcer timing and order', () => {
   afterEach(() => {
@@ -114,6 +117,7 @@ function renderSheet() {
       onExternal={vi.fn()}
       announce={vi.fn()}
       onSpreadsheetFileCreated={vi.fn()}
+      headerSpeech="standard"
     />,
   );
 }
@@ -182,7 +186,7 @@ describe('multiple tables in the Cognitive Grid', () => {
         ['January', '1500'],
       ],
     });
-    return <GridEditor value={value} onChange={setValue} announce={announce} path={path} />;
+    return <GridEditor value={value} onChange={setValue} announce={announce} path={path} headerSpeech="standard" />;
   }
 
   it('adds a second header row, gates Space-sort with the reason, and removes on repeat', async () => {

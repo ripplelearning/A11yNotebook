@@ -11,6 +11,7 @@ import {
   openGridEntry,
   openNotebook,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   waitForApp,
@@ -78,6 +79,7 @@ interface LaunchedApp {
 
 async function launchSheetApp(fileName = 'Budget.xlsx', content: Buffer = buildWorkbook()): Promise<LaunchedApp> {
   const paths = seedLibrary([{ name: 'Data', files: [{ name: fileName, content }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -562,6 +564,7 @@ test('D6: copying a dropdown cell and pasting into a selected range duplicates a
 test('D9: a dropdown and its chosen value survive save, close, and reopen', async () => {
   test.setTimeout(240000);
   const paths = seedLibrary([{ name: 'Data', files: [{ name: 'Budget.xlsx', content: buildWorkbook() }] }]);
+  seedHeaderSpeech(paths, 'standard');
   let { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));

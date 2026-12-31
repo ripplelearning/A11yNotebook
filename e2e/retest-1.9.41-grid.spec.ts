@@ -5,6 +5,7 @@ import {
   dismissTutorial,
   launchApp,
   pressShortcut,
+  seedHeaderSpeech,
   seedLibrary,
   statusLine,
   switchView,
@@ -50,6 +51,7 @@ interface LaunchedGrid {
  */
 async function launchGrid(): Promise<LaunchedGrid> {
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: GRID_SOURCE }] }]);
+  seedHeaderSpeech(paths, 'standard');
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));

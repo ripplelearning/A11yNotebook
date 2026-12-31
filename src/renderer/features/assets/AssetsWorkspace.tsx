@@ -17,6 +17,7 @@ import {
 import type { VaultAsset } from '../../../shared/asset-bridge';
 import type { AssetDraft, AssetDraftRecovery } from '../../../shared/asset-drafts';
 import { OutlineEditor, MindMapEditor, GridEditor, FlashcardReview } from './index';
+import type { HeaderSpeechMode } from '../../../shared/spreadsheet-grid';
 
 /** One place a new cognitive tool can be saved: a notebook, a sub-section, Templates, or the library root (path ''). */
 export interface AssetSaveLocation {
@@ -54,6 +55,8 @@ interface Props {
    * active, mirroring the spreadsheet save ref.
    */
   assetSaveRef?: MutableRefObject<(() => Promise<void>) | null>;
+  /** Grid header speech from Settings; concise unless standard is chosen. */
+  headerSpeech?: HeaderSpeechMode;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -92,6 +95,7 @@ export default function AssetsWorkspace({
   defaultSaveLocation = '',
   onCurrentAsset,
   assetSaveRef,
+  headerSpeech,
 }: Props) {
   const [path, setPath] = useState(initialPath ?? '');
   const [asset, setAsset] = useState<VaultAsset | null>(null);
@@ -737,6 +741,7 @@ export default function AssetsWorkspace({
             openRequestVersion={selectionVersion}
             announce={announce}
             commitEditRef={gridCommitRef}
+            headerSpeech={headerSpeech}
             format="markdown"
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {
