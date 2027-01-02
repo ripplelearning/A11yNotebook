@@ -71,6 +71,12 @@ interface Props {
   announceSaveConfirmation?: (message: string) => void;
   /** Grid header speech from Settings; concise unless standard is chosen. */
   headerSpeech?: HeaderSpeechMode;
+  /**
+   * The "Show command/action buttons in the UI" setting, passed to
+   * the Grid editor's button strip. Defaults to shown; the app
+   * passes the resolved setting.
+   */
+  showCommandButtons?: boolean;
 }
 
 const registry = createAssetRegistry(assetTypes);
@@ -111,6 +117,7 @@ export default function AssetsWorkspace({
   assetSaveRef,
   announceSaveConfirmation,
   headerSpeech,
+  showCommandButtons,
 }: Props) {
   const announceSave = announceSaveConfirmation ?? announce;
   const [path, setPath] = useState(initialPath ?? '');
@@ -790,6 +797,7 @@ export default function AssetsWorkspace({
             announce={announce}
             commitEditRef={gridCommitRef}
             headerSpeech={headerSpeech}
+            showCommandButtons={showCommandButtons}
             format="markdown"
             readOnly={busy || !!recovery?.draft}
             onChange={(value) => {

@@ -68,7 +68,7 @@ Listening and validation feedback are announced; successful capture focuses the 
 focus to the capture button (Tab instead continues navigation). App shortcuts and native accelerators are suspended
 while listening. Operating-system-reserved combinations may not reach the app and cannot always be intercepted.
 
-Under **Appearance and interface**, **Show command/action buttons in the UI** restores the button-rich layout.
+Under **Appearance and interface**, **Show command/action buttons in the UI** restores the button-rich layout, including the Grid editor and spreadsheet button strips; with it off, those actions stay on the cell context menu and the keyboard, including Ctrl+S.
 It defaults off (also for older settings), keeps the native menu in either mode, and applies on Save settings.
 Browser-only development retains accessible command buttons without a native menu.
 `;

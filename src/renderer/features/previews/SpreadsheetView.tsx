@@ -106,6 +106,15 @@ interface Props {
    * See conciseCellLabel.
    */
   headerSpeech?: HeaderSpeechMode;
+  /**
+   * The "Show command/action buttons in the UI" setting. When false,
+   * the Save spreadsheet / Add row / Add column / Delete row /
+   * Delete column button strip is not rendered; the cell context
+   * menu, keyboard growth, and Ctrl+S still reach every one of
+   * those actions. Defaults to shown, like the other command-button
+   * surfaces; the app passes the resolved setting.
+   */
+  showCommandButtons?: boolean;
 }
 
 function copyWorkbook(workbook: SpreadsheetWorkbook): SpreadsheetWorkbook {
@@ -135,6 +144,7 @@ export default function SpreadsheetView({
   onFileCreated,
   announceSaveConfirmation,
   headerSpeech = 'concise',
+  showCommandButtons = true,
 }: Props) {
   const announceSave = announceSaveConfirmation ?? announce;
   const concise = headerSpeech === 'concise';
@@ -2125,27 +2135,29 @@ export default function SpreadsheetView({
           </label>
         </p>
       ) : null}
-      <p>
-        <button type="button" onClick={() => void save()} disabled={(!dirty && !editing) || saving}>
-          {saving
-            ? 'Saving…'
-            : workbook.sourceFormat === 'xls'
-              ? 'Save as .xlsx (Ctrl+S)'
-              : 'Save spreadsheet (Ctrl+S)'}
-        </button>{' '}
-        <button type="button" onClick={addRow}>
-          Add row
-        </button>{' '}
-        <button type="button" onClick={addColumn}>
-          Add column
-        </button>{' '}
-        <button type="button" onClick={deleteRow} disabled={modelRowCount <= 1}>
-          Delete row {selection.active.row + 1}
-        </button>{' '}
-        <button type="button" onClick={deleteColumn} disabled={modelColumnCount <= 1}>
-          Delete column {columnLabel(selection.active.column)}
-        </button>
-      </p>
+      {showCommandButtons ? (
+        <p>
+          <button type="button" onClick={() => void save()} disabled={(!dirty && !editing) || saving}>
+            {saving
+              ? 'Saving…'
+              : workbook.sourceFormat === 'xls'
+                ? 'Save as .xlsx (Ctrl+S)'
+                : 'Save spreadsheet (Ctrl+S)'}
+          </button>{' '}
+          <button type="button" onClick={addRow}>
+            Add row
+          </button>{' '}
+          <button type="button" onClick={addColumn}>
+            Add column
+          </button>{' '}
+          <button type="button" onClick={deleteRow} disabled={modelRowCount <= 1}>
+            Delete row {selection.active.row + 1}
+          </button>{' '}
+          <button type="button" onClick={deleteColumn} disabled={modelColumnCount <= 1}>
+            Delete column {columnLabel(selection.active.column)}
+          </button>
+        </p>
+      ) : null}
       {dirty ? <p>Unsaved changes.</p> : null}
       <div
         className="table-scroll"

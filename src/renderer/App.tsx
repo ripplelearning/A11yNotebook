@@ -11080,6 +11080,7 @@ export default function App() {
                     announce={announceStatus}
                     announceSaveConfirmation={announceSaveConfirmation}
                     headerSpeech={settings.headerSpeech ?? 'concise'}
+                    showCommandButtons={showCommandButtons}
                     assetSaveRef={assetSaveRef}
                     onDirty={setAssetDirty}
                     onBusy={setAssetBusy}
@@ -11302,6 +11303,7 @@ export default function App() {
                     if (entry) void openEntry(entry);
                   }}
                   headerSpeech={settings.headerSpeech ?? 'concise'}
+                  showCommandButtons={showCommandButtons}
                   spreadsheetSaveRef={spreadsheetSaveRef}
                   spreadsheetSheetRef={spreadsheetSheetRef}
                   ocrSaveRef={ocrSaveRef}

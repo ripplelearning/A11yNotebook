@@ -36,6 +36,12 @@ interface Props {
   announceSaveConfirmation?: (message: string) => void;
   /** Spreadsheet header speech from Settings; concise unless standard is chosen. */
   headerSpeech?: HeaderSpeechMode;
+  /**
+   * The "Show command/action buttons in the UI" setting, passed to
+   * the spreadsheet button strip. Defaults to shown; the app passes
+   * the resolved setting.
+   */
+  showCommandButtons?: boolean;
 }
 
 export default function AttachmentView({
@@ -55,6 +61,7 @@ export default function AttachmentView({
   pdfBookmarkRef,
   announceSaveConfirmation,
   headerSpeech,
+  showCommandButtons,
 }: Props) {
   const [description, setDescription] = useState(alt);
   const image = /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(preview.path);
@@ -156,6 +163,7 @@ export default function AttachmentView({
           announceSaveConfirmation={announceSaveConfirmation}
           onFileCreated={onSpreadsheetFileCreated}
           headerSpeech={headerSpeech}
+          showCommandButtons={showCommandButtons}
         />
       ) : slides ? (
         <SlideDeckView key={preview.path} path={preview.path} announce={announce} />

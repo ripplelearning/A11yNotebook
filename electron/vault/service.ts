@@ -768,12 +768,18 @@ export function createVaultService(
         // zero birthtime stays unset, and the grid shows "Unknown".
         const dirStat = await lstat(childPath).catch(() => null);
         const createdMs = dirStat && dirStat.birthtimeMs > 0 ? dirStat.birthtimeMs : null;
+        // The Last Updated column reads this mtime. A sub-section
+        // folder reports its own mtime: it moves when items are
+        // added, removed, or renamed inside it, not when a contained
+        // item is edited.
+        const modifiedMs = dirStat && dirStat.mtimeMs > 0 ? dirStat.mtimeMs : null;
         result.push({
           name: entry.name,
           path: childRelative,
           kind: 'notebook',
           ...(dirIdentity && dirIdentity in protectionRecords ? { protected: true } : {}),
           ...(createdMs !== null ? { createdMs } : {}),
+          ...(modifiedMs !== null ? { modifiedMs } : {}),
           children: await scanDirectory(childPath, childRelative, origins, supersededRecords, live, protectionRecords),
         });
       } else if (entry.isFile()) {
@@ -786,6 +792,7 @@ export function createVaultService(
         if (fileIdentity) live.add(fileIdentity);
         const fileStat = await lstat(childPath).catch(() => null);
         const createdMs = fileStat && fileStat.birthtimeMs > 0 ? fileStat.birthtimeMs : null;
+        const modifiedMs = fileStat && fileStat.mtimeMs > 0 ? fileStat.mtimeMs : null;
         const record: VaultEntry = {
           name: entry.name,
           path: childRelative,
@@ -794,6 +801,7 @@ export function createVaultService(
           ...(fileIdentity && fileIdentity in supersededRecords ? { superseded: true } : {}),
           ...(fileIdentity && fileIdentity in protectionRecords ? { protected: true } : {}),
           ...(createdMs !== null ? { createdMs } : {}),
+          ...(modifiedMs !== null ? { modifiedMs } : {}),
         };
         if (isAlius) {
           // Resolve the original for the grid (Type "Alius", broken
@@ -811,6 +819,13 @@ export function createVaultService(
                 targetStat = null;
               }
               record.aliusBroken = !targetStat || !targetStat.isFile() || targetStat.isSymbolicLink();
+              // Last Updated for an Alius record is the original
+              // file's mtime — when the thing it points at last
+              // changed. A broken record keeps the record's own
+              // mtime set above.
+              if (!record.aliusBroken && targetStat && targetStat.mtimeMs > 0) {
+                record.modifiedMs = targetStat.mtimeMs;
+              }
             }
           } catch {
             // Unreadable record: no target, not marked broken.
