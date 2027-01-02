@@ -127,13 +127,24 @@ export function seedLibrary(notebooks: SeedNotebook[], baseDir?: string): SeedPa
  * every other setting takes its default.
  */
 export function seedHeaderSpeech(paths: SeedPaths, mode: 'concise' | 'standard'): void {
+  seedSettings(paths, { headerSpeech: mode });
+}
+
+/**
+ * Seed settings overrides (header speech, command buttons) in the
+ * same user-data settings mirror seedHeaderSpeech writes. The file
+ * carries only the fields validateSettings requires plus the
+ * overrides, so every other setting takes its default — in
+ * particular showCommandButtons defaults to false, so the Grid and
+ * spreadsheet button strips are hidden unless a spec seeds true.
+ */
+export function seedSettings(
+  paths: SeedPaths,
+  overrides: { headerSpeech?: 'concise' | 'standard'; showCommandButtons?: boolean },
+): void {
   writeFileSync(
     path.join(paths.userDataDir, 'settings.json'),
-    JSON.stringify(
-      { autosaveDelay: 900, theme: 'dark', fontSize: 16, shortcuts: {}, headerSpeech: mode },
-      null,
-      2,
-    ),
+    JSON.stringify({ autosaveDelay: 900, theme: 'dark', fontSize: 16, shortcuts: {}, ...overrides }, null, 2),
     'utf8',
   );
 }

@@ -3,11 +3,12 @@ import type { ElectronApplication } from '@playwright/test';
 import { closeApp, dismissTutorial, launchApp, openNotebook, seedLibrary, waitForApp } from './helpers';
 
 /**
- * Date Created column in the Notes and Files grid: it sits to the right
- * of Type, shows MM/DD/YYYY dates from the filesystem birthtime, and
- * sorts like Name when its header is activated.
+ * Date Created and Last Updated columns in the Notes and Files grid:
+ * Date Created sits to the right of Type, Last Updated directly to
+ * its right; both show MM/DD/YYYY dates (birthtime and mtime) and
+ * sort like Name when their headers are activated.
  */
-test('the Notes and Files grid shows a sortable Date Created column', async () => {
+test('the Notes and Files grid shows sortable Date Created and Last Updated columns', async () => {
   let app: ElectronApplication | null = null;
   const paths = seedLibrary([
     {
@@ -31,7 +32,12 @@ test('the Notes and Files grid shows a sortable Date Created column', async () =
     await openNotebook(page, 'Research');
     const grid = page.getByRole('grid', { name: 'Notes and files' });
     await expect(grid).toBeVisible({ timeout: 30000 });
-    expect(await grid.getByRole('columnheader').allTextContents()).toEqual(['Name', 'Type', 'Date Created']);
+    expect(await grid.getByRole('columnheader').allTextContents()).toEqual([
+      'Name',
+      'Type',
+      'Date Created',
+      'Last Updated',
+    ]);
     const today = new Date();
     const todayText = `${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getDate()).padStart(2, '0')}/${today.getFullYear()}`;
     await expect(grid.getByRole('gridcell', { name: todayText, exact: true }).first()).toBeVisible({
@@ -43,6 +49,12 @@ test('the Notes and Files grid shows a sortable Date Created column', async () =
     await expect(createdHeader).toHaveAttribute('aria-sort', 'ascending');
     await grid.getByRole('button', { name: 'Date Created' }).click();
     await expect(createdHeader).toHaveAttribute('aria-sort', 'descending');
+    const updatedHeader = grid.getByRole('columnheader', { name: 'Last Updated' });
+    await expect(updatedHeader).toHaveAttribute('aria-sort', 'none');
+    await grid.getByRole('button', { name: 'Last Updated' }).click();
+    await expect(updatedHeader).toHaveAttribute('aria-sort', 'ascending');
+    await grid.getByRole('button', { name: 'Last Updated' }).click();
+    await expect(updatedHeader).toHaveAttribute('aria-sort', 'descending');
     expect(pageErrors).toEqual([]);
   } finally {
     await closeApp(app, paths);

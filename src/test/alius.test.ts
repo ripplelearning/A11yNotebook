@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { validateAliusTarget } from '../../electron/vault/alius';
@@ -117,6 +117,20 @@ describe('Alius service behavior', () => {
     expect(entry.kind).toBe('link');
     expect(entry.aliusTarget).toBe(target);
     expect(entry.aliusBroken).toBe(false);
+  });
+
+  it('reports the original file last-updated time, falling back to the record when broken', async () => {
+    const target = await makeTarget('Outside.md', '# Outside');
+    const created = await service.createAlius({ source: target, notebookPath: '' });
+    const targetModified = new Date(Date.UTC(2026, 10, 15, 12, 0, 0));
+    await utimes(target, targetModified, targetModified);
+    const entry = await findEntry(created.path);
+    expect(entry.modifiedMs).toBe(targetModified.getTime());
+    await rm(target);
+    const broken = await findEntry(created.path);
+    expect(broken.aliusBroken).toBe(true);
+    const recordStat = await stat(path.join(root, created.path));
+    expect(broken.modifiedMs).toBe(recordStat.mtimeMs);
   });
 
   it('numbers the record name when one already exists', async () => {

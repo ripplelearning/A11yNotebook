@@ -101,7 +101,7 @@ export default function NotesFilesScreen({
         {...details}
         label="Notes and files"
         items={notesAndFiles}
-        columns={['name', 'kind', 'created']}
+        columns={['name', 'kind', 'created', 'updated']}
         typeLabelOverride={notesFilesTypeLabel}
         emptyMessage={
           !hasLibrary
@@ -135,7 +135,7 @@ export default function NotesFilesScreen({
             {...details}
             label="Library root cognitive tools"
             items={rootAssets}
-            columns={['name', 'kind', 'created']}
+            columns={['name', 'kind', 'created', 'updated']}
             typeLabelOverride={notesFilesTypeLabel}
             emptyMessage="No cognitive tools at the library root."
           />

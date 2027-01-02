@@ -144,9 +144,14 @@ Alt+LeftArrow closes it and returns focus to the sub-section row. The
 Type column shows the file's real type — PDF, ePub, Word document, Excel
 spreadsheet, Spreadsheet, CSV, PowerPoint presentation — instead of the generic
 "Attachment". A Date Created column sits to the right of Type and shows
-each item's creation date as MM/DD/YYYY; activate its header to sort by
-it, like Name or Type. Documents from outside the app, or of unknown origin, use
-Open With rather than being quietly treated as app-made notes. F2 opens
+each item's creation date as MM/DD/YYYY, and a Last Updated column sits
+directly to its right and shows when the item was last changed, also as
+MM/DD/YYYY; activate either header to sort by it, like Name or Type. A
+sub-section's Last Updated date is the folder's own: it changes when
+items are added, removed, or renamed inside it, not when an item inside
+it is edited. An Alius record shows its original file's last-updated
+date, or the record's own when the original cannot be found.
+Documents from outside the app, or of unknown origin, use Open With rather than being quietly treated as app-made notes. F2 opens
 a rename dialog. Delete asks before moving an item to the Recycle Bin;
 Shift+Delete deletes permanently. Deleting a note or notebook that holds
 tasks first warns you how many tasks will go with it, since tasks live
@@ -710,7 +715,12 @@ font size, which grows text only, Zoom grows buttons, spacing, and
 everything else with it. **Focus indicator** offers a high-visibility
 option with thicker, more offset outlines, and **Reduce motion** turns
 off interface animations and transitions. **Show command/action buttons
-in the UI** brings back the button-rich layout. It is off by default,
+in the UI** brings back the button-rich layout, including the Grid
+editor's Add row, Delete selected row, Add column, Delete selected
+column, and Save grid buttons and the spreadsheet's Save, Add row, Add
+column, Delete row, and Delete column buttons. With it off, those
+buttons are hidden and the same actions stay on the cell context menu
+and the keyboard, including Ctrl+S to save. It is off by default,
 including for older settings files, to favor the menu-first design.
 
 **Interaction**, in the same section, offers two options, both off by

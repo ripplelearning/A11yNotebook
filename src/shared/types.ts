@@ -63,6 +63,16 @@ export interface VaultEntry {
   protected?: boolean;
   /** Creation time in milliseconds, from the filesystem birthtime; null or missing when the filesystem does not report one. */
   createdMs?: number | null;
+  /**
+   * Last-updated time in milliseconds, from the filesystem mtime;
+   * null or missing when the filesystem does not report one. A
+   * sub-section folder reports its own mtime (it moves when items
+   * are added, removed, or renamed inside it, not when a contained
+   * item is edited). An Alius record reports its original file's
+   * mtime, falling back to the record's own when the original
+   * cannot be found.
+   */
+  modifiedMs?: number | null;
   /** Absolute path of the original file, for Alius records only. */
   aliusTarget?: string;
   /** True when an Alius record's original file cannot be found. */
