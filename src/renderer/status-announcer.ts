@@ -120,9 +120,28 @@ export function createStatusAnnouncer(
       // confirmation beats one the user never hears.
     }
     pending = null;
+    const writtenBefore = lastWritten;
     lastDelivered = current.message;
     lastWritten = current.message;
-    setMessage(current.message);
+    if (current.base === null) {
+      setMessage(current.message);
+    } else {
+      // The reader check above can still miss a direct write that is
+      // queued in React state but has not rendered yet: the reader
+      // shows the old text, so the guard passes, and a plain set would
+      // land after the newer write in the update queue and overwrite
+      // it (PR #362 CI: a pending "Notes and Files in Seeded"
+      // navigation announcement, held back while the paste dialog was
+      // open, overwrote the paste confirmation). A functional update
+      // is applied against the latest queued value, so it sees that
+      // write even before it renders and leaves it standing. App also
+      // updates its reader ref synchronously on every direct write;
+      // this is the backstop for any write that bypasses it.
+      const { base, message } = current;
+      setMessage((previous) =>
+        previous !== base && previous !== writtenBefore && previous !== message ? previous : message,
+      );
+    }
   };
 
   const announce = ((message: string) => {
