@@ -64,7 +64,8 @@ test('Grid creation saves .grid.md in the current notebook and root tools can mo
     expect(existsSync(path.join(paths.libraryDir, 'Recipes', 'Shopping.grid.md'))).toBe(true);
     await expect(page.getByRole('combobox', { name: 'Asset file' })).toBeFocused();
 
-    // Alt+Shift+R assigns the header column in the Cognitive grid.
+    // Alt+Shift+R adds column B as a header column in the Cognitive
+    // grid; column A is already the automatic header column (1.9.45).
     // The confirmation lands in the grid's polite confirmation
     // region, cleared immediately and set ~450 ms after focus
     // returns so it queues behind the cell readout (December 28,
@@ -74,7 +75,7 @@ test('Grid creation saves .grid.md in the current notebook and root tools can mo
     await pressShortcut(page, 'Alt+Shift+R');
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).locator('span[aria-live="polite"][aria-atomic="true"]'),
-    ).toHaveText('Column B is now the header column.', { timeout: 10000 });
+    ).toHaveText('Column B is now a header column. Header columns are columns A and B.', { timeout: 10000 });
 
     // Back in Notes and Files, both Grids show type Grid.
     await switchView(page, 'Control+3', async () =>

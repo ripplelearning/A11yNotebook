@@ -177,7 +177,9 @@ test('grid: second header row gates Space-sort, removal announces', async () => 
 
     // Assign the second table's header row (row 4 of the grid).
     for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowDown');
-    await expect(editor.getByRole('gridcell', { name: 'Month' })).toBeFocused();
+    // Month is in column A, the automatic header column (1.9.45),
+    // so in standard mode it is a rowheader before row 4 is assigned.
+    await expect(editor.getByRole('rowheader', { name: 'Month' })).toBeFocused();
     await pressShortcut(page, 'Alt+Shift+KeyC');
     await expect(editor.locator('span[aria-live="polite"][aria-atomic="true"]')).toHaveText(
       'Row 4 is now a header row. Header rows are rows 1 and 4.',
