@@ -29,8 +29,8 @@ import {
  *   Name  | Count | City
  *   Beta  | 2     | York
  *   Alpha | 1     | Bath
- * Row 1 is the automatic header row; there is no header column until
- * one is assigned.
+ * Row 1 is the automatic header row and column A the automatic
+ * header column (1.9.45); Alt+Shift+R removes or re-adds it.
  */
 
 const GRID_SOURCE = '| Name | Count | City |\n| --- | --- | --- |\n| Beta | 2 | York |\n| Alpha | 1 | Bath |\n';
@@ -254,9 +254,13 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     ).toBeFocused();
     await expect(page.getByRole('region', { name: 'Grid editor' }).getByRole('textbox')).toHaveCount(0);
 
-    // G5: Alt+Shift+R makes column A the header column, same shape.
+    // G5: Alt+Shift+R on column A removes the automatic header
+    // column, same shape. (Before 1.9.45 this assigned it.)
     await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(confirmationRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
+    await expect(confirmationRegion(page)).toHaveText(
+      'Column A is no longer a header column. There are no header columns.',
+      { timeout: 10000 },
+    );
     await expect(cell(page, 'Beta')).toBeFocused();
     await expect(page.getByRole('region', { name: 'Grid editor' }).getByRole('textbox')).toHaveCount(0);
 
@@ -267,7 +271,7 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await expect(menu).toBeVisible();
     await expect(page.getByRole('menu')).toHaveCount(1);
     await expect(menu.getByRole('menuitem', { name: 'Remove row 2 as header row' })).toBeFocused();
-    await expect(menu.getByRole('menuitem', { name: 'Remove column A as header column' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Set column A as header column' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Reset automatic headers' })).toHaveAttribute(
       'aria-disabled',
       'false',
@@ -286,8 +290,18 @@ test('G5, G6, I4: Alt+Shift+C/R assign headers, the Shift+F10 menu sets and rese
     await expect(cell(page, 'Beta')).toBeFocused();
     await expect(page.getByRole('columnheader', { name: 'Column 1: Name' })).toBeVisible();
 
-    // G6: Set column A as header column from the menu; Beta becomes
-    // the row header and focus returns to it.
+    // G6: Remove column A as header column from the menu, then set
+    // it again; Beta becomes the row header and focus returns to it.
+    await page.keyboard.press('Shift+F10');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Remove column A as header column' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(confirmationRegion(page)).toHaveText(
+      'Column A is no longer a header column. There are no header columns.',
+      { timeout: 10000 },
+    );
     await page.keyboard.press('Shift+F10');
     await expect(menu).toBeVisible();
     await page.keyboard.press('ArrowDown');
@@ -377,34 +391,37 @@ test('G7: Space first in a header cell sorts by that header and announces it; Sp
     await expect(cellAt(page, 2, 0)).toHaveText('Alpha');
 
     // Space in a non-header cell types a space instead of sorting.
+    // (Beta is a row header now, so use its Count cell.)
     await page.keyboard.press('ArrowDown');
-    await expect(cell(page, 'Beta')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(cell(page, '2')).toBeFocused();
     await page.keyboard.press('Space');
-    const editor = page.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    const editor = page.getByRole('textbox', { name: 'Edit row 1, column 2' });
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(' ');
     await page.keyboard.press('Escape');
-    await expect(cell(page, 'Beta')).toBeFocused();
+    await expect(cell(page, '2')).toBeFocused();
     await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
 
     // Space while editing types a space into the edit; no sort, and
     // Escape leaves the cell unchanged.
+    await page.keyboard.press('ArrowLeft');
+    await expect(cell(page, 'Beta')).toBeFocused();
     await page.keyboard.press('F2');
-    await expect(editor).toBeFocused();
-    await expect(editor).toHaveValue('Beta');
+    const betaEditor = page.getByRole('textbox', { name: 'Edit row 1, column 1' });
+    await expect(betaEditor).toBeFocused();
+    await expect(betaEditor).toHaveValue('Beta');
     await page.keyboard.press('End');
     await page.keyboard.press('Space');
-    await expect(editor).toBeFocused();
-    await expect(editor).toHaveValue('Beta ');
+    await expect(betaEditor).toBeFocused();
+    await expect(betaEditor).toHaveValue('Beta ');
     await page.keyboard.press('Escape');
     await expect(cell(page, 'Beta')).toBeFocused();
     await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
 
     // Space first in a row header sorts the columns by that row:
-    // assign column A as the header column so Beta heads row 2, then
-    // Space on Beta orders the columns by Beta, 2, York.
-    await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(confirmationRegion(page)).toHaveText('Column A is now the header column.', { timeout: 10000 });
+    // column A is automatic, so Beta already heads row 2, and Space
+    // on Beta orders the columns by Beta, 2, York.
     await expect(
       page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
     ).toBeFocused();

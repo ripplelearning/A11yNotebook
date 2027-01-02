@@ -382,11 +382,11 @@ describe('single-table Cognitive Grid describedby headers (1.9.43)', () => {
       />,
     );
     const cell = screen.getByRole('gridcell', { name: '1200' });
-    // No header column assigned in a grid by default, so only the
-    // column axis describes — by coordinate, since B1 is empty.
-    expect(describedText(cell)).toBe('Column header: B1');
+    // Column A is the automatic header column, so both axes
+    // describe — the column axis by coordinate, since B1 is empty.
+    expect(describedText(cell)).toBe('Column header: B1, Row header: Rent');
     fireEvent.click(cell);
-    expect(describedText(cell)).toBe('Column header: B1');
+    expect(describedText(cell)).toBe('Column header: B1, Row header: Rent');
   });
 });
 

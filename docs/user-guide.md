@@ -1323,11 +1323,14 @@ F2 edits a cell, Enter saves the edit and moves to the first column of
 the next row, Shift+Enter adds a line break inside a cell, and Escape
 cancels. Ctrl+S saves the grid, including an edit still open in a
 cell. Header speech follows the same concise default as
-spreadsheets, using row and column numbers instead of coordinates:
-moving across announces the new column header, the value, and the
-column, for example "City, Bath, column 2"; moving down announces
-the new row header, the value, and the row, for example
-"Delta, 4, row 4". The **Spreadsheet and grid header speech**
+spreadsheets, using row and column numbers instead of coordinates.
+Row 1 and column A are the automatic headers, so no assignment is
+needed first: moving across announces the new column header, the
+value, and the column, for example "City, Bath, column 3" in a
+Name, Count, City grid; moving down announces the new row header,
+the value, and the row, for example "Delta, 4, row 4". A blank row
+below the last data row keeps its column headers, for example
+"Count, empty, column 2". The **Spreadsheet and grid header speech**
 setting in Settings switches both surfaces to standard table
 headers. Tab moves to the next cell, Delete or Backspace clears the
 selected cells, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, and
@@ -1554,8 +1557,10 @@ speech is concise by default: moving across announces the new column
 header, the value, and the coordinate, for example "Cost, $1200, B2";
 moving down announces the new row header instead, for example
 "Food, 300, B3". Enter to the first column of the next row announces
-the row header and row, for example "Food, row 3", and a blank cell
-announces "empty" with its coordinate. The first row and column with
+the row header and row, for example "Food, row 3". A blank row below
+the last data row keeps its column headers, for example "Cost,
+empty, B4"; a blank separator row between tables announces only
+"empty" with its coordinate. The first row and column with
 text are the sheet's headers. If you prefer standard table headers,
 change **Spreadsheet and grid header speech** in Settings to
 **Standard table headers**: header cells then carry header roles and

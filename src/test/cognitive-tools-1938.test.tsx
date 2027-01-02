@@ -213,7 +213,7 @@ describe('Grid header assignment', () => {
         announce={announce}
       />,
     );
-    const beta = screen.getByRole('gridcell', { name: 'Beta' });
+    const beta = screen.getByRole('rowheader', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
     expect(await screen.findByText('Row 3 is now a header row. Header rows are rows 1 and 3.')).toBeInTheDocument();
@@ -222,7 +222,9 @@ describe('Grid header assignment', () => {
     const two = screen.getByRole('columnheader', { name: '2' });
     act(() => two.focus());
     fireEvent.keyDown(two, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(await screen.findByText('Column B is now the header column.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Column B is now a header column. Header columns are columns A and B.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
   });
 
@@ -237,7 +239,7 @@ describe('Grid header assignment', () => {
         announce={announce}
       />,
     );
-    const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
+    const alpha = screen.getByRole('rowheader', { name: 'Alpha' });
     act(() => alpha.focus());
     fireEvent.keyDown(alpha, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });

@@ -46,7 +46,9 @@ function Harness({
 }
 
 function cell(name: string) {
-  return screen.getByRole('gridcell', { name });
+  // Column A is the automatic header column, so its data cells are
+  // rowheaders in standard mode; other data cells are gridcells.
+  return screen.queryByRole('rowheader', { name }) ?? screen.getByRole('gridcell', { name });
 }
 
 afterEach(() => {
@@ -127,17 +129,18 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.keyDown(header, { key: ' ' });
     expect(header).toHaveAttribute('aria-sort', 'ascending');
     const rows = screen.getAllByRole('row');
-    expect(within(rows[1]).getByRole('gridcell', { name: 'Alpha' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('rowheader', { name: 'Alpha' })).toBeInTheDocument();
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Sorted by column A, Name, ascending.'));
     // Space again toggles to descending.
     fireEvent.keyDown(header, { key: ' ' });
     expect(header).toHaveAttribute('aria-sort', 'descending');
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Sorted by column A, Name, descending.'));
-    // Space in a data cell types a space.
-    const beta = cell('Beta');
-    act(() => beta.focus());
-    fireEvent.keyDown(beta, { key: ' ' });
-    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 1' })).toHaveValue(' ');
+    // Space in a data cell types a space. (Beta is a row header —
+    // column A automatic — so Space there sorts; see the next test.)
+    const count = cell('2');
+    act(() => count.focus());
+    fireEvent.keyDown(count, { key: ' ' });
+    expect(screen.getByRole('textbox', { name: 'Edit row 1, column 2' })).toHaveValue(' ');
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
     // Space while editing types a space too (native textarea behavior:
     // the editor stays open and no sort happens).
@@ -151,12 +154,10 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
   it('Space first in a row header sorts the columns by that row', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
-    // Assign column A as the header column, so Beta/Alpha are row headers.
-    const beta = cell('Beta');
-    act(() => beta.focus());
-    fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
+    // Column A is the automatic header column, so Beta/Alpha are
+    // row headers with no assignment step.
     const rowHeader = screen.getByRole('rowheader', { name: 'Beta' });
+    act(() => rowHeader.focus());
     expect(rowHeader).toHaveFocus();
     fireEvent.keyDown(rowHeader, { key: ' ' });
     // Columns reorder by the Beta row (Beta, 2, York): Count, Name, City.
@@ -178,17 +179,17 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     const beta = cell('Beta');
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'Delete' });
-    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: 'Beta' })).not.toBeInTheDocument();
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Cleared A2.'));
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
     expect(cell('Beta')).toBeInTheDocument();
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Undid the last grid change.'));
     fireEvent.keyDown(cell('Beta'), { key: 'Z', ctrlKey: true, shiftKey: true });
-    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: 'Beta' })).not.toBeInTheDocument();
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Redid the grid change.'));
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
     fireEvent.keyDown(cell('Beta'), { key: 'Backspace' });
-    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: 'Beta' })).not.toBeInTheDocument();
   });
 
   it('Tab moves between cells and grows a column at the right edge', async () => {
@@ -243,15 +244,15 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.keyDown(alpha, { key: 'v', ctrlKey: true });
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Pasted A3 to B3.'));
     const rows = screen.getAllByRole('row');
-    expect(within(rows[2]).getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+    expect(within(rows[2]).getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
     // Cut clears and is undoable.
-    const pasted = within(rows[2]).getByRole('gridcell', { name: 'Beta' });
+    const pasted = within(rows[2]).getByRole('rowheader', { name: 'Beta' });
     fireEvent.click(pasted);
     fireEvent.keyDown(pasted, { key: 'x', ctrlKey: true });
     await waitFor(() => expect(announce).toHaveBeenCalledWith('Cut A3.'));
-    expect(within(screen.getAllByRole('row')[2]).queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(within(screen.getAllByRole('row')[2]).queryByRole('rowheader', { name: 'Beta' })).not.toBeInTheDocument();
     fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
-    expect(within(screen.getAllByRole('row')[2]).getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+    expect(within(screen.getAllByRole('row')[2]).getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
   });
 
   it('paste grows the grid to fit and announces the pasted range', async () => {
@@ -280,7 +281,7 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
     fireEvent.keyDown(beta, { key: 'F10', shiftKey: true });
     const menu = screen.getByRole('menu', { name: 'Grid cell actions' });
     expect(within(menu).getByRole('menuitem', { name: 'Set row 2 as header row' })).toHaveFocus();
-    expect(within(menu).getByRole('menuitem', { name: 'Set column A as header column' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Remove column A as header column' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Reset automatic headers' })).toHaveAttribute(
       'aria-disabled',
       'true',
@@ -337,11 +338,11 @@ describe('Grid spreadsheet keyboard parity (1.9.41)', () => {
   it('Insert column to the left shifts content and headers right, focus follows, and undoes', async () => {
     const announce = vi.fn();
     render(<Harness announce={announce} />);
-    const beta = cell('Beta');
+    // Column A is the automatic header column; inserting left of it
+    // keeps the header with Beta's content in column B.
+    const beta = screen.getByRole('rowheader', { name: 'Beta' });
     act(() => beta.focus());
-    fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-    expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('rowheader', { name: 'Beta' }), { key: 'F10', shiftKey: true });
+    fireEvent.keyDown(beta, { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Insert column to the left' }));
     expect(await screen.findByText('Inserted column to the left')).toBeInTheDocument();
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');

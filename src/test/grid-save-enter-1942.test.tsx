@@ -64,7 +64,7 @@ function setupWorkspace(options: { recoveryDraft?: boolean; refresh?: () => Prom
 }
 
 async function openGrid() {
-  const beta = await screen.findByRole('gridcell', { name: 'Beta' });
+  const beta = await screen.findByRole('gridcell', { name: 'Beta, row 1, column 1' });
   await waitFor(() =>
     expect(screen.getByRole('grid', { name: 'Editable grid' })).toHaveAttribute('aria-readonly', 'false'),
   );
@@ -90,7 +90,7 @@ describe('Grid Ctrl+S (save-current)', () => {
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     fireEvent.change(editor, { target: { value: 'Gamma' } });
     fireEvent.keyDown(editor, { key: 'Enter' });
-    const gamma = screen.getByRole('gridcell', { name: 'Gamma' });
+    const gamma = screen.getByRole('gridcell', { name: 'Gamma, row 1, column 1' });
     act(() => gamma.focus());
     fireEvent.keyDown(gamma, { key: 'F2' });
     const editorAgain = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
@@ -146,9 +146,9 @@ describe('Grid Ctrl+S (save-current)', () => {
       GRID_SOURCE,
     );
     expect(screen.queryByRole('textbox', { name: 'Edit row 1, column 1' })).not.toBeInTheDocument();
-    // Concise default fresh arrival: column header, value, row
-    // and column (no header column is assigned in this grid).
-    expect(screen.getByRole('gridcell', { name: 'Name, Gamma, row 1, column 1' })).toHaveFocus();
+    // Concise default: Gamma is in the automatic header column, so
+    // its name is the value and its row.
+    expect(screen.getByRole('gridcell', { name: 'Gamma, row 1' })).toHaveFocus();
     expect(announce).toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 
@@ -242,7 +242,7 @@ describe('Grid Enter from the cell editor', () => {
     fireEvent.change(editor, { target: { value: '5' } });
     fireEvent.keyDown(editor, { key: 'Enter' });
     expect(screen.getByRole('gridcell', { name: '5' })).toBeInTheDocument();
-    expect(screen.getByRole('gridcell', { name: 'Alpha' })).toHaveFocus();
+    expect(screen.getByRole('rowheader', { name: 'Alpha' })).toHaveFocus();
   });
 
   it('grows a row at the bottom without a growth announcement, and undoes edit and growth as one step', async () => {
@@ -276,7 +276,7 @@ describe('Grid Enter from the cell editor', () => {
       );
     }
     render(<Wrapper />);
-    const beta = screen.getByRole('gridcell', { name: 'Beta' });
+    const beta = screen.getByRole('rowheader', { name: 'Beta' });
     act(() => beta.focus());
     fireEvent.keyDown(beta, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });

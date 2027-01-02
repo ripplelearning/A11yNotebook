@@ -77,7 +77,11 @@ test('spreadsheet: concise labels across, down, and on Enter, on plain grid cell
     await page.keyboard.press('Enter');
     await expect.poll(() => focusedName(page)).toBe('Food, row 3');
     await page.keyboard.press('Enter');
-    await expect.poll(() => focusedName(page)).toBe('empty, A4');
+    // The grown trailing blank row keeps its column headers, each
+    // cell with its own coordinate (1.9.45).
+    await expect.poll(() => focusedName(page)).toBe('Item, empty, A4');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => focusedName(page)).toBe('Cost, empty, B4');
     await expect(statusLine(page)).not.toContainText('added.');
     expect(pageErrors).toEqual([]);
   } finally {
@@ -86,7 +90,7 @@ test('spreadsheet: concise labels across, down, and on Enter, on plain grid cell
 });
 
 test('grid: concise labels with column and row numbers, on plain grid cells', async () => {
-  const source = '| Name | City |\n| --- | --- |\n| Beta | York |\n| Alpha | Bath |\n';
+  const source = '| Name | Count | City |\n| --- | --- | --- |\n| Beta | 2 | York |\n| Alpha | 1 | Bath |\n';
   const paths = seedLibrary([{ name: 'Recipes', files: [{ name: 'Plan.grid.md', content: source }] }]);
   const { app, page } = await launchApp(paths.userDataDir);
   const pageErrors: string[] = [];
@@ -113,21 +117,23 @@ test('grid: concise labels with column and row numbers, on plain grid cells', as
     await expect(editor.locator('[aria-describedby]')).toHaveCount(0);
     await expect(editor.locator('[aria-rowindex], [aria-colindex], [aria-sort]')).toHaveCount(0);
 
-    // Assign the header column, then move across and down.
-    await pressShortcut(page, 'Alt+Shift+KeyR');
-    await expect(editor.locator('span[aria-live="polite"][aria-atomic="true"]')).toHaveText(
-      'Column A is now the header column.',
-      { timeout: 30000 },
-    );
+    // No assignment step: row 1 and column A are automatic headers
+    // (1.9.45), and every data cell already carries a static label.
+    await expect(editor.getByRole('gridcell', { name: 'Bath, row 2, column 3', exact: true })).toBeVisible();
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => focusedName(page)).toBe('Beta, row 1');
     await page.keyboard.press('ArrowRight');
-    await expect.poll(() => focusedName(page)).toBe('City, York, column 2');
+    await expect.poll(() => focusedName(page)).toBe('Count, 2, column 2');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => focusedName(page)).toBe('Alpha, Bath, row 2');
-    // Enter grows a row at the bottom and lands silently.
+    await expect.poll(() => focusedName(page)).toBe('Alpha, 1, row 2');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => focusedName(page)).toBe('City, Bath, column 3');
+    // Enter grows a trailing blank row at the bottom, lands
+    // silently, and the blank row keeps its column header.
     await page.keyboard.press('Enter');
-    await expect.poll(() => focusedName(page)).toBe('empty, row 3');
+    await expect.poll(() => focusedName(page)).toBe('Name, empty, row 3, column 1');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => focusedName(page)).toBe('Count, empty, column 2');
     await expect(statusLine(page)).not.toContainText('added.');
     expect(pageErrors).toEqual([]);
   } finally {

@@ -192,7 +192,7 @@ describe('multiple tables in the Cognitive Grid', () => {
   it('adds a second header row, gates Space-sort with the reason, and removes on repeat', async () => {
     const announce = vi.fn();
     render(<GridHarness announce={announce} />);
-    const month = screen.getByRole('gridcell', { name: 'Month' });
+    const month = screen.getByRole('rowheader', { name: 'Month' });
     fireEvent.click(month);
     fireEvent.keyDown(month, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
     expect(await screen.findByText('Row 4 is now a header row. Header rows are rows 1 and 4.')).toBeInTheDocument();

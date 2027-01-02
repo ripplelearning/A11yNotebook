@@ -50,7 +50,7 @@ function setupWorkspace(options: { refresh?: () => Promise<void> } = {}) {
 }
 
 async function openGrid() {
-  const beta = await screen.findByRole('gridcell', { name: 'Beta' });
+  const beta = await screen.findByRole('rowheader', { name: 'Beta' });
   await waitFor(() =>
     expect(screen.getByRole('grid', { name: 'Editable grid' })).toHaveAttribute('aria-readonly', 'false'),
   );
@@ -93,7 +93,7 @@ describe('Grid save confirmations (1.9.44 Area C)', () => {
       expect.stringContaining('| Gamma | 2 | York |'),
       GRID_SOURCE,
     );
-    expect(screen.getByRole('gridcell', { name: 'Gamma' })).toHaveFocus();
+    expect(screen.getByRole('rowheader', { name: 'Gamma' })).toHaveFocus();
     expect(announceSaveConfirmation).toHaveBeenCalledWith('Grid "Plan" saved.');
   });
 

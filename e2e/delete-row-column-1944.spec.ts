@@ -185,9 +185,32 @@ test('grid: Delete row and Delete column from the cell menu by keyboard, row 1 g
     await expect(grid).toHaveAttribute('aria-rowcount', '3');
     await expect(cellAt(2, 1)).toHaveText('3');
 
+    // Delete column A, the automatic header column: the
+    // confirmation says it was a header column (1.9.45). Undo
+    // restores it before the Count delete below.
+    await page.keyboard.press('ArrowLeft');
+    await expect(cellAt(2, 0)).toBeFocused();
+    await expect(cellAt(2, 0)).toHaveText('Gamma');
+    await page.keyboard.press('Shift+F10');
+    menu = page.getByRole('menu', { name: 'Grid cell actions' });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('End');
+    await expect(menu.getByRole('menuitem', { name: 'Delete column' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(grid).toHaveAttribute('aria-colcount', '2');
+    await expect(gridConfirmation).toHaveText('Deleted column 1, which was a header column.', {
+      timeout: 10000,
+    });
+    await pressShortcut(page, 'Control+Z');
+    await expect(grid).toHaveAttribute('aria-colcount', '3');
+    // Undo restores the selection the delete was invoked from.
+    await expect(cellAt(2, 0)).toBeFocused();
+
     // Delete the Count column from its header cell; focus lands
     // right, on the City header, and the confirmation names the
     // column by number.
+    await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowUp');
     await expect(cellAt(0, 1)).toBeFocused();

@@ -131,13 +131,13 @@ test('grid single table: describedby headers, insert column shifts every row and
     await expect(page.getByRole('columnheader', { name: 'Column 1: Name' })).toBeFocused({ timeout: 30000 });
     await expect(grid).toHaveAttribute('aria-readonly', 'false', { timeout: 30000 });
 
-    // Assign column A as the header column, then check the contract.
+    // Column A is the automatic header column (1.9.45): Beta is a
+    // row header with no assignment step. Check the contract.
     await page.keyboard.press('ArrowDown');
     await expect(gridCell(page, 'Beta')).toBeFocused();
-    await pressShortcut(page, 'Alt+Shift+KeyR');
     await expect(
-      page.getByRole('region', { name: 'Grid editor' }).locator('span[aria-live="polite"][aria-atomic="true"]'),
-    ).toHaveText('Column A is now the header column.', { timeout: 10000 });
+      page.getByRole('region', { name: 'Grid editor' }).getByRole('rowheader', { name: 'Beta' }),
+    ).toBeVisible();
     await expect(grid.locator('th[scope]')).toHaveCount(0);
     await expect(grid.locator('[headers]')).toHaveCount(0);
     expect(await descriptionOf(gridCell(page, '2'), page)).toBe('Column header: Count, Row header: Beta');

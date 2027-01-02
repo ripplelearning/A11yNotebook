@@ -215,7 +215,8 @@ describe('concise spreadsheet header speech (default)', () => {
     const c3 = await screen.findByLabelText('y, C3');
     fireEvent.click(c3);
     press('Enter');
-    expect(activeLabel()).toBe('empty, A4');
+    // The grown trailing blank row keeps its column header.
+    expect(activeLabel()).toBe('Item, empty, A4');
     expect(announce).not.toHaveBeenCalledWith(expect.stringContaining('added'));
     // Tab in the last column grows a column the same quiet way.
     press('ArrowUp');
@@ -271,28 +272,22 @@ function GridHarness({
   );
 }
 
-function stubGridHeaders() {
-  vi.stubGlobal('a11yNotebook', {
-    vault: {
-      getSpreadsheetHeaders: vi.fn(async () => ({ Budget: { columns: [0] } })),
-      saveSpreadsheetHeaders: vi.fn(async () => undefined),
-    },
-  });
-}
-
 describe('concise Cognitive Grid header speech (default)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     delete window.a11yNotebook;
   });
 
-  it('speaks the changed header first with column and row numbers, on plain grid cells', async () => {
-    stubGridHeaders();
-    const { container } = render(<GridHarness path="Data/Budget.csv" />);
-    // The stored header column arrives; Beta is a plain grid cell.
-    await waitFor(() =>
-      expect(container.querySelector('[data-row="1"][data-column="0"]')).toHaveClass('spreadsheet-header-cell'),
-    );
+  it('speaks the changed header first with column and row numbers, on plain grid cells', () => {
+    // No header assignment at all: row 1 and column A are automatic.
+    // (The 1.9.44 tests pre-assigned the header column, masking the
+    // January 1, 2027 retest failure.)
+    const { container } = render(<GridHarness />);
+    expect(container.querySelector('[data-row="1"][data-column="0"]')).toHaveClass('spreadsheet-header-cell');
+    // Every non-active data cell carries a static label, so the
+    // active name mutates an existing label instead of appearing.
+    expect(screen.getByRole('gridcell', { name: '2, row 1, column 2' })).toBeInTheDocument();
+    expect(screen.getByRole('gridcell', { name: 'Bath, row 2, column 3' })).toBeInTheDocument();
     const grid = screen.getByRole('grid');
     expect(container.querySelectorAll('th')).toHaveLength(0);
     expect(grid).not.toHaveAttribute('aria-rowcount');
@@ -325,15 +320,14 @@ describe('concise Cognitive Grid header speech (default)', () => {
     press('Enter');
     expect(activeLabel()).toBe('Delta, row 4');
     // A fresh arrival states the row header, then row and column.
-    fireEvent.click(screen.getByRole('gridcell', { name: 'Hull' }));
+    fireEvent.click(screen.getByRole('gridcell', { name: 'Hull, row 4, column 3' }));
     expect(activeLabel()).toBe('Delta, Hull, row 4, column 3');
     press('Home', { ctrlKey: true });
     expect(activeLabel()).toBe('Name, column 1');
   });
 
-  it('matches the retest example verbatim: City, Bath, column 2', async () => {
-    stubGridHeaders();
-    const { container } = render(
+  it('a two-column grid speaks City, Bath, column 2 with no assignment', () => {
+    render(
       <GridHarness
         initial={{
           columns: ['Name', 'City'],
@@ -342,13 +336,9 @@ describe('concise Cognitive Grid header speech (default)', () => {
             ['Alpha', 'Bath'],
           ],
         }}
-        path="Data/Budget.csv"
       />,
     );
-    await waitFor(() =>
-      expect(container.querySelector('[data-row="1"][data-column="0"]')).toHaveClass('spreadsheet-header-cell'),
-    );
-    fireEvent.click(screen.getByRole('gridcell', { name: 'Alpha' }));
+    fireEvent.click(screen.getByRole('gridcell', { name: 'Alpha, row 2, column 1' }));
     press('ArrowRight');
     expect(activeLabel()).toBe('City, Bath, column 2');
   });
@@ -363,12 +353,8 @@ describe('concise Cognitive Grid header speech (default)', () => {
     expect(activeLabel()).toBe('1200, column 2');
   });
 
-  it('folds sort state into the header name in place of aria-sort', async () => {
-    stubGridHeaders();
-    const { container } = render(<GridHarness path="Data/Budget.csv" />);
-    await waitFor(() =>
-      expect(container.querySelector('[data-row="1"][data-column="0"]')).toHaveClass('spreadsheet-header-cell'),
-    );
+  it('folds sort state into the header name in place of aria-sort', () => {
+    render(<GridHarness />);
     const city = screen.getByLabelText('Column 3: City');
     fireEvent.click(city);
     expect(activeLabel()).toBe('City, column 3');
@@ -381,14 +367,11 @@ describe('concise Cognitive Grid header speech (default)', () => {
 
   it('growing by Enter lands silently, with no added-row announcement', async () => {
     const announce = vi.fn();
-    stubGridHeaders();
-    const { container } = render(<GridHarness path="Data/Budget.csv" announce={announce} />);
-    await waitFor(() =>
-      expect(container.querySelector('[data-row="1"][data-column="0"]')).toHaveClass('spreadsheet-header-cell'),
-    );
-    fireEvent.click(screen.getByRole('gridcell', { name: 'Hull' }));
+    render(<GridHarness announce={announce} />);
+    fireEvent.click(screen.getByRole('gridcell', { name: 'Hull, row 4, column 3' }));
     press('Enter');
-    expect(activeLabel()).toBe('empty, row 5');
+    // The grown trailing blank row keeps its column header.
+    expect(activeLabel()).toBe('Name, empty, row 5, column 1');
     await waitFor(() => expect(announce).not.toHaveBeenCalledWith(expect.stringContaining('added')));
   });
 });
@@ -415,10 +398,11 @@ describe('standard table headers (the setting)', () => {
     expect(describedText(document.activeElement as HTMLElement)).toBe('Column header: Cost');
   });
 
-  it('reproduces the 1.9.43 grid markup, descriptions, and aria-sort', async () => {
-    stubGridHeaders();
-    render(<GridHarness path="Data/Budget.csv" headerSpeech="standard" />);
-    expect(await screen.findByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
+  it('reproduces the 1.9.43 grid markup, descriptions, and aria-sort', () => {
+    // Column A is the automatic header column: Beta is a rowheader
+    // with no assignment, in standard mode too.
+    render(<GridHarness headerSpeech="standard" />);
+    expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
     const count = screen.getByRole('columnheader', { name: 'Column 2: Count' });
     expect(count).toHaveAttribute('aria-sort', 'none');
     expect(count).toHaveAttribute('aria-colindex', '2');

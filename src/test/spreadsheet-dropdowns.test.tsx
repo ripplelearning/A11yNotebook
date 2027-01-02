@@ -453,7 +453,9 @@ describe('cell dropdowns', () => {
     await expectConfirmation('Cleared A2 to B3 and removed 2 dropdowns.');
     expect(screen.getByLabelText('empty, A2')).toBeInTheDocument();
     expect(screen.getByLabelText('empty, B2')).toBeInTheDocument();
-    expect(screen.getByLabelText('empty, B3')).toBeInTheDocument();
+    // B3 is the active cell in the now-blank trailing row, so its
+    // concise name keeps the column header (1.9.45).
+    expect(screen.getByLabelText('Status, empty, B3')).toBeInTheDocument();
     expect(saveSpreadsheetHeaders).toHaveBeenLastCalledWith('Sheets/Budget.xlsx', {});
     // One undo restores values and dropdowns together.
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'z', ctrlKey: true });

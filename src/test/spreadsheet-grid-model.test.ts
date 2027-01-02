@@ -307,9 +307,18 @@ describe('multiple tables per sheet', () => {
     // A set pointing past the sheet falls back to automatic, as the
     // single-header model did; an explicit empty set does not.
     expect(resolveHeaderSets(twoTables, { rows: [99] }).headerRows).toEqual([0]);
-    // Grid mode: row 1 is the automatic header row, no automatic column.
-    expect(resolveHeaderSets(twoTables, {}, 'grid')).toEqual({ headerRows: [0], headerColumns: [] });
-    expect(resolveHeaderSets(twoTables, { rows: [] }, 'grid')).toEqual({ headerRows: [], headerColumns: [] });
+    // Grid mode: row 1 is the automatic header row and column A the
+    // automatic header column. Explicit none on one axis leaves the
+    // other axis automatic; explicit none on both suppresses both.
+    expect(resolveHeaderSets(twoTables, {}, 'grid')).toEqual({ headerRows: [0], headerColumns: [0] });
+    expect(resolveHeaderSets(twoTables, { rows: [] }, 'grid')).toEqual({ headerRows: [], headerColumns: [0] });
+    expect(resolveHeaderSets(twoTables, { columns: [] }, 'grid')).toEqual({ headerRows: [0], headerColumns: [] });
+    expect(resolveHeaderSets(twoTables, { rows: [], columns: [] }, 'grid')).toEqual({
+      headerRows: [],
+      headerColumns: [],
+    });
+    // An explicit header column replaces the automatic one.
+    expect(resolveHeaderSets(twoTables, { columns: [1] }, 'grid')).toEqual({ headerRows: [0], headerColumns: [1] });
   });
 
   it('canonicalizes with dual-write and deep-clones sets and dropdowns', () => {
