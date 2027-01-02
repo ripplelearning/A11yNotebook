@@ -122,7 +122,9 @@ test('Grid Ctrl+S with the cell menu open saves to disk, then announces already 
     await openNotebook(page, 'Recipes');
     await openGridEntry(page, 'Plan.grid.md');
     const editor = page.getByRole('region', { name: 'Grid editor' });
-    const beta = editor.getByRole('gridcell', { name: 'Beta', exact: true });
+    // Standard header speech (seeded above): column A is the automatic
+    // header column (1.9.45 Area A), so its cells are row headers.
+    const beta = editor.getByRole('rowheader', { name: 'Beta', exact: true });
     await expect(beta).toBeVisible({ timeout: 30000 });
     await expect(page.getByRole('grid', { name: 'Editable grid' })).toHaveAttribute('aria-readonly', 'false', {
       timeout: 30000,
@@ -133,7 +135,7 @@ test('Grid Ctrl+S with the cell menu open saves to disk, then announces already 
     const cellEditor = page.getByRole('textbox', { name: 'Edit row 1, column 1' });
     await cellEditor.fill('Gamma');
     await page.keyboard.press('Enter');
-    const gamma = editor.getByRole('gridcell', { name: 'Gamma', exact: true });
+    const gamma = editor.getByRole('rowheader', { name: 'Gamma', exact: true });
     await expect(gamma).toBeVisible({ timeout: 30000 });
     await gamma.click();
     await page.keyboard.press('Shift+F10');

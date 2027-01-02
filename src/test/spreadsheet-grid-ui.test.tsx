@@ -242,9 +242,7 @@ describe('spreadsheet grid', () => {
     const a1 = await screen.findByLabelText('Rent, A1');
     a1.focus();
     fireEvent.keyDown(a1, { key: 'a', ctrlKey: true });
-    await vi.waitFor(() =>
-      expect(status).toHaveTextContent('Entire sheet selected. A1 to C3, 3 rows by 3 columns.'),
-    );
+    await vi.waitFor(() => expect(status).toHaveTextContent('Entire sheet selected. A1 to C3, 3 rows by 3 columns.'));
     // The announcement is the last status write of the interaction:
     // nothing after it clears or replaces it before a screen reader
     // can read it.
@@ -470,7 +468,8 @@ describe('spreadsheet grid', () => {
     fireEvent.change(input, { target: { value: '1600' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByLabelText('1600, B3')).toBeInTheDocument();
-    expect(activeCell()).toHaveAttribute('aria-label', 'empty, A4');
+    // The grown trailing blank row keeps its column header (1.9.45).
+    expect(activeCell()).toHaveAttribute('aria-label', 'Rent, empty, A4');
     // No growth announcement races the landing readout (1.9.44).
     expect(announce).not.toHaveBeenCalledWith('Row 4 added.');
     // One undo step removes the edit and the grown row's content.

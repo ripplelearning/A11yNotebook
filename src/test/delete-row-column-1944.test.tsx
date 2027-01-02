@@ -451,17 +451,17 @@ describe('Cognitive Grid Delete row / Delete column context menu (1.9.44)', () =
   it('refuses to delete the only column, and read-only delete items do nothing', async () => {
     const change = vi.fn();
     const { rerender } = render(<GridEditor value={{ columns: ['Only'], rows: [['Alpha']] }} onChange={change} />);
-    let menu = openGridMenu(screen.getByRole('gridcell', { name: 'Alpha' }));
+    let menu = openGridMenu(screen.getByRole('gridcell', { name: 'Alpha, row 1, column 1' }));
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete column' }));
     expect(change).not.toHaveBeenCalled();
     expect(await screen.findByText('Cannot delete the only column in the grid.')).toBeInTheDocument();
 
     rerender(<GridEditor value={GRID} onChange={change} readOnly />);
-    menu = openGridMenu(screen.getByRole('gridcell', { name: '1' }));
+    menu = openGridMenu(screen.getByRole('gridcell', { name: '1, row 2, column 2' }));
     const deleteRow = within(menu).getByRole('menuitem', { name: 'Delete row' });
     expect(deleteRow).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(deleteRow);
     expect(change).not.toHaveBeenCalled();
-    expect(screen.getByRole('gridcell', { name: 'Alpha' })).toBeInTheDocument();
+    expect(screen.getByRole('gridcell', { name: 'Alpha, row 2, column 1' })).toBeInTheDocument();
   });
 });

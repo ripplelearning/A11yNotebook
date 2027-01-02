@@ -373,9 +373,13 @@ function resolveAxis(
 /**
  * The header row and column sets in force. A spreadsheet auto-detects
  * the first row and column with text; a Cognitive Tools grid's
- * structural columns row (row 1) is its automatic header row and it
- * has no automatic header column. An explicit assignment wins over
- * the automatic header on its own axis only.
+ * structural columns row (row 1) is its automatic header row and
+ * column A is its automatic header column (January 1, 2027 decision:
+ * a grid speaks its row headers without Alt+Shift+R first, like a
+ * spreadsheet). An explicit assignment wins over the automatic
+ * header on its own axis only: Alt+Shift+R on column A removes it
+ * (an explicit empty set, preserved until reset or re-assignment),
+ * and Alt+Shift+R on another column adds that column alongside A.
  */
 export function resolveHeaderSets(
   rows: SpreadsheetCell[][],
@@ -394,7 +398,7 @@ export function resolveHeaderSets(
       overrides.columns,
       overrides.column,
       width,
-      mode === 'grid' ? undefined : detectHeaderColumn(rows),
+      mode === 'grid' ? (width > 0 ? 0 : undefined) : detectHeaderColumn(rows),
     ),
   };
 }
@@ -419,11 +423,16 @@ export function resolveHeaders(
  *
  * A blank row or column (no text anywhere in it, and not itself an
  * assigned header — an assigned empty interior row is a header, not a
- * separator) separates two tables. A cell's column header is the
- * nearest header row at or above it in its own segment, its row
- * header the nearest header column at or left of it in its segment;
- * separator cells have no headers, a header cell has only its
- * perpendicular header, and an intersection cell has neither.
+ * separator) separates two tables when content sits beyond it. A
+ * blank row with no text below it is a trailing blank row, not a
+ * separator: it still belongs to the table above it, so its cells
+ * keep their column headers ("Cost, empty, B4" — January 1, 2027
+ * decision; the 1.9.44 retest heard only "empty, A4" across such a
+ * row). A cell's column header is the nearest header row at or above
+ * it in its own segment, its row header the nearest header column at
+ * or left of it in its segment; separator cells have no headers, a
+ * header cell has only its perpendicular header, and an intersection
+ * cell has neither.
  *
  * Header speech is the aria-describedby mechanism on every sheet,
  * single-table and multi-table alike: each cell's computed headers
@@ -444,6 +453,13 @@ export interface HeaderContext {
   headerColumns: number[];
   isBlankRow: (row: number) => boolean;
   isBlankColumn: (column: number) => boolean;
+  /**
+   * A blank row with no text below it (rows past the model's end
+   * count): the trailing blank row under a table, whose cells keep
+   * their column headers, as opposed to a blank separator row with
+   * another table below it, whose cells have no headers.
+   */
+  isTrailingBlankRow: (row: number) => boolean;
 }
 
 export function buildHeaderContext(
@@ -465,7 +481,9 @@ export function buildHeaderContext(
     if (column < 0 || column >= width) return true;
     return !rows.some((row) => hasText(row[column]));
   };
-  return { headerRows, headerColumns, isBlankRow, isBlankColumn };
+  const lastTextRow = rows.reduce((last, row, index) => ((row ?? []).some((cell) => hasText(cell)) ? index : last), -1);
+  const isTrailingBlankRow = (row: number): boolean => row > lastTextRow && isBlankRow(row);
+  return { headerRows, headerColumns, isBlankRow, isBlankColumn, isTrailingBlankRow };
 }
 
 /** Whether this cell is in a header row, a header column, or both. */
@@ -579,7 +597,10 @@ export function headerCellIdentity(
  * to the left in the same segment. Separator cells get neither, a
  * header cell gets only its perpendicular header, and an
  * intersection cell gets neither. Cells above the first header row
- * or left of the first header column get no header on that axis.
+ * or left of the first header column get no header on that axis. A
+ * trailing blank row is not a separator (see buildHeaderContext):
+ * its cells keep their column header, and get no row header, because
+ * the row-header cell itself is empty.
  */
 export function computedHeadersForCell(
   context: HeaderContext,
@@ -595,7 +616,10 @@ export function computedHeadersForCell(
     }
     if (best === undefined) return undefined;
     for (let between = best + 1; between < row; between += 1) {
-      if (context.isBlankRow(between)) return undefined;
+      // A blank separator row withholds the header; a trailing
+      // blank row does not — further trailing rows below the table
+      // still belong to it.
+      if (context.isBlankRow(between) && !context.isTrailingBlankRow(between)) return undefined;
     }
     return { row: best, column };
   };
@@ -614,9 +638,12 @@ export function computedHeadersForCell(
     return context.isBlankColumn(column) ? {} : { rowHeader: nearestColumn() };
   }
   if (flags.rowHeader) {
-    return context.isBlankRow(row) ? {} : { columnHeader: nearestRow() };
+    return context.isBlankRow(row) && !context.isTrailingBlankRow(row) ? {} : { columnHeader: nearestRow() };
   }
-  if (context.isBlankRow(row) || context.isBlankColumn(column)) return {};
+  if (context.isBlankColumn(column)) return {};
+  if (context.isBlankRow(row)) {
+    return context.isTrailingBlankRow(row) ? { columnHeader: nearestRow() } : {};
+  }
   return { columnHeader: nearestRow(), rowHeader: nearestColumn() };
 }
 
@@ -639,8 +666,11 @@ function coordinateDescriptionSpanId(kind: 'column' | 'row', index: number, idPr
  * where the cell sits instead of going silent. Header cells get no
  * coordinate fallback: perpendicular header only, as
  * computedHeadersForCell resolves it. An axis with no headers at
- * all (explicit none, or a grid with no header column assigned)
- * describes nothing on that axis.
+ * all (explicit none) describes nothing on that axis. A trailing
+ * blank row's cells describe their column header only: the row
+ * axis has no header to name (its header cell is empty) and a
+ * "Row 4" coordinate fallback after "Column header: Cost" would
+ * only repeat where the cell's own name already puts it.
  */
 type AxisDescription = { kind: 'header'; position: GridPosition } | { kind: 'coordinate'; index: number } | undefined;
 
@@ -660,7 +690,7 @@ function axisDescriptions(
         : undefined,
     row: computed.rowHeader
       ? { kind: 'header', position: computed.rowHeader }
-      : !isHeaderCell && context.headerColumns.length > 0
+      : !isHeaderCell && context.headerColumns.length > 0 && !context.isTrailingBlankRow(row)
         ? { kind: 'coordinate', index: row }
         : undefined,
   };
@@ -693,7 +723,11 @@ function sameAxisDescription(a: AxisDescription, b: AxisDescription): boolean {
  * fallback that replaced the withheld header. Entering the data
  * from a header cell does not repeat the header just heard: moving
  * right from a row header speaks the column header only, moving
- * down from a column header the row header only. The caller must
+ * down from a column header the row header only. One exception: a
+ * trailing blank row's column header describes on every arrival,
+ * including moving down into it, because that row has no row header
+ * to speak and the column header is the only header it has. The
+ * caller must
  * have this description in the DOM before focus lands on the cell,
  * or the screen reader reads a stale or missing description; the
  * views render every non-active cell with both axes and the active
@@ -712,6 +746,7 @@ export function headerDescriptionIdsIn(
     current.column !== undefined &&
     (!previous ||
       previous.column !== column ||
+      context.isTrailingBlankRow(row) ||
       (before?.column !== undefined && !sameAxisDescription(before.column, current.column)));
   const includeRow =
     current.row !== undefined &&
@@ -811,7 +846,8 @@ export interface ConciseCellLabelOptions {
  * header speech since 1.9.44): the header that changed, then the
  * value, then where the cell sits — "Cost, 1200, B2" moving across
  * a spreadsheet, "Food, 300, B3" moving down, "City, Bath, column
- * 2" across a Cognitive Grid, "Delta, 4, row 4" down one. The
+ * 3" across a Cognitive Grid (Name, Count, City), "Delta, 4, row 4"
+ * down one. The
  * December 30, 2026 retest found the standard name + description +
  * native role/position stack far too verbose, in the wrong order,
  * and sometimes stale; a single computed name cannot go stale
@@ -832,9 +868,14 @@ export interface ConciseCellLabelOptions {
  *   jump example: "Rent, 1200, B2, has dropdown. Press Alt+Down
  *   Arrow to choose a value."
  * - An empty header speaks no fragment at all: "1200, B2" across,
- *   "1200, column 2" in a grid. A blank separator cell is "empty,
- *   B3". A blank data cell keeps its changed header: "Cost, empty,
- *   B2".
+ *   "1200, column 2" in a grid. A blank separator cell (another
+ *   table below it) is "empty, B3". A blank data cell keeps its
+ *   changed header: "Cost, empty, B2". A trailing blank row below
+ *   the table keeps its column header on every arrival, across and
+ *   down alike — "Item, empty, A4", "Cost, empty, B4", "Note,
+ *   empty, C4" — because that row has no row header of its own to
+ *   speak; the January 1, 2027 retest heard only "empty, A4" with
+ *   the coordinate stuck as she arrowed across it.
  * - A header cell itself is its value and position, with no role
  *   text and no perpendicular header: "Cost, B1", "Rent, A2",
  *   "City, column 3", "Delta, row 4". The one exception is landing
@@ -852,9 +893,13 @@ export interface ConciseCellLabelOptions {
  *   in place of the aria-sort a plain gridcell cannot carry.
  *
  * Only the active cell carries this dynamic name; non-active cells
- * keep their static name ("1200, B2", the grid cell's text) for
- * browse mode, and the views commit the active name before focus
- * lands so a click or jump never reads the static one.
+ * keep a static aria-label ("1200, B2" in a spreadsheet, "2, row 1,
+ * column 2" in a grid) for browse mode, so the active name mutates
+ * an existing label instead of appearing from nothing in the focus
+ * commit — the January 1, 2027 grid retest, where non-active grid
+ * cells had no label at all, heard no headers. The views commit the
+ * active name before focus lands so a click or jump never reads the
+ * static one.
  */
 export function conciseCellLabel(
   context: HeaderContext,
@@ -880,6 +925,10 @@ export function conciseCellLabel(
     if (options.dropdown) label += ', has dropdown. Press Alt+Down Arrow to choose a value.';
     return label;
   };
+  const fresh = !previous || (previous.row === row && previous.column === column);
+  const rowChanged = Boolean(previous && previous.row !== row);
+  const columnChanged = Boolean(previous && previous.column !== column);
+  const trailingBlankRow = context.isTrailingBlankRow(row);
   if (isHeaderCell) {
     if (
       surface === 'spreadsheet' &&
@@ -891,6 +940,20 @@ export function conciseCellLabel(
     ) {
       return finish([value, `row ${row + 1}`]);
     }
+    if (trailingBlankRow && columnHeaderText !== '') {
+      // The empty row-header cell of a trailing blank row speaks
+      // its column header, like the rest of that row: "Item, empty,
+      // A4" in a spreadsheet, "Name, empty, row 5" in a grid.
+      const position =
+        surface === 'spreadsheet'
+          ? [cellReference(row, column)]
+          : fresh || (rowChanged && columnChanged)
+            ? [`row ${gridRow}`, `column ${column + 1}`]
+            : columnChanged
+              ? [`column ${column + 1}`]
+              : [`row ${gridRow}`];
+      return finish([columnHeaderText, value, ...position]);
+    }
     const position =
       surface === 'spreadsheet'
         ? cellReference(row, column)
@@ -899,9 +962,6 @@ export function conciseCellLabel(
           : `row ${gridRow}`;
     return finish([value, position]);
   }
-  const fresh = !previous || (previous.row === row && previous.column === column);
-  const rowChanged = Boolean(previous && previous.row !== row);
-  const columnChanged = Boolean(previous && previous.column !== column);
   let includeColumn = false;
   let includeRow = false;
   if (fresh) {
@@ -924,6 +984,12 @@ export function conciseCellLabel(
       computed.rowHeader.column === previous.column;
     includeColumn = columnHeaderText !== '' && (columnChanged || columnIdentityChanged) && !leftColumnHeader;
     includeRow = rowHeaderText !== '' && (rowChanged || rowIdentityChanged) && !leftRowHeader;
+  }
+  if (trailingBlankRow) {
+    // No row header exists on this row, so the column header speaks
+    // on every arrival, including moving down into the row.
+    includeColumn = columnHeaderText !== '';
+    includeRow = false;
   }
   const headers: string[] = [];
   if (includeRow && includeColumn) headers.push(rowHeaderText, columnHeaderText);

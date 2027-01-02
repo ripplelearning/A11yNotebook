@@ -5,8 +5,10 @@ import {
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
+  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
+  type SetStateAction,
 } from 'react';
 import {
   COMMANDS,
@@ -576,9 +578,23 @@ export default function App() {
   const lastOpenFilePathRef = useRef<string | null>(null);
   const [rightPaneOpen, setRightPaneOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
-  const [focusAnnouncement, setFocusAnnouncement] = useState('');
+  const [focusAnnouncement, setFocusAnnouncementState] = useState('');
   const focusAnnouncementRef = useRef(focusAnnouncement);
-  focusAnnouncementRef.current = focusAnnouncement;
+  // The status announcer's stale-write guard reads this ref to tell
+  // whether a newer write landed during its delay (see
+  // status-announcer.ts). A ref refreshed only at render time lags a
+  // direct write that has not rendered yet, so the guard mistook a
+  // just-written paste confirmation for no write at all and let a
+  // pending navigation announcement overwrite it (PR #362 CI). Every
+  // write therefore updates the ref synchronously, before the state
+  // update is even queued; the same wrapper guards the status bar
+  // message below.
+  const setFocusAnnouncement = useCallback<Dispatch<SetStateAction<string>>>((update) => {
+    const next =
+      typeof update === 'function' ? (update as (previous: string) => string)(focusAnnouncementRef.current) : update;
+    focusAnnouncementRef.current = next;
+    setFocusAnnouncementState(next);
+  }, []);
   const focusModeRef = useRef(focusMode);
   focusModeRef.current = focusMode;
   // A Focus Mode announcement is transient: clear it once it has had time
@@ -588,7 +604,7 @@ export default function App() {
     if (!focusAnnouncement) return undefined;
     const timer = setTimeout(() => setFocusAnnouncement(''), 3000);
     return () => clearTimeout(timer);
-  }, [focusAnnouncement]);
+  }, [focusAnnouncement, setFocusAnnouncement]);
   const [activeDialog, setActiveDialog] = useState<DialogId | null>(null);
   /** Front-matter target for the metadata dialog: an open note edits in place, a closed one saves on apply. */
   const [metadataTarget, setMetadataTarget] = useState<{
@@ -635,9 +651,17 @@ export default function App() {
   // The search box lives in the search dialog now: search state only
   // exists while the dialog is open, and closing it clears the search.
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('Ready');
+  const [statusMessage, setStatusMessageState] = useState('Ready');
   const statusMessageRef = useRef(statusMessage);
-  statusMessageRef.current = statusMessage;
+  // Synchronous ref, as on setFocusAnnouncement above: the announcer
+  // guard must see a direct status write the moment it is made, not
+  // once React gets around to rendering it on a slow machine.
+  const setStatusMessage = useCallback<Dispatch<SetStateAction<string>>>((update) => {
+    const next =
+      typeof update === 'function' ? (update as (previous: string) => string)(statusMessageRef.current) : update;
+    statusMessageRef.current = next;
+    setStatusMessageState(next);
+  }, []);
   // One shared announcer for navigation and editor status messages: a
   // fresh message is set after a short delay (so it lands after any
   // focus move), and a repeated message clears the region first so it
@@ -1464,7 +1488,7 @@ export default function App() {
       }
       return settingsPersisterRef.current!.persist(update);
     },
-    [settingsLoadFailed],
+    [settingsLoadFailed, setStatusMessage],
   );
 
   // Record the last notebook in this library's settings as notebooks are
@@ -1960,7 +1984,7 @@ export default function App() {
       Math.max(0, remaining),
     );
     return () => window.clearTimeout(timer);
-  }, [currentNote, settings.noteEditLockMinutes, vault?.path]);
+  }, [currentNote, settings.noteEditLockMinutes, vault?.path, setStatusMessage]);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const navigationRef = useRef<HTMLElement>(null);
@@ -2157,7 +2181,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vault?.path, securityLocked]);
+  }, [vault?.path, securityLocked, setStatusMessage]);
 
   // Seed the built-in templates into this library's Templates folder on
   // first open: new libraries get fresh copies, and existing libraries
@@ -2280,7 +2304,7 @@ export default function App() {
     void runIfDue();
     const timer = window.setInterval(() => void runIfDue(), 60 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [vault, securityLocked, switchingVault, settings, persistSettings]);
+  }, [vault, securityLocked, switchingVault, settings, persistSettings, setStatusMessage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2303,7 +2327,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentNote?.path, vault]);
+  }, [currentNote?.path, vault, setStatusMessage]);
 
   useEffect(() => {
     const status = window.a11yNotebook?.vault.isNoteEncrypted;
@@ -2354,7 +2378,7 @@ export default function App() {
           if (generation === vaultGenerationRef.current) setRecentLibraries(recent);
         })
         .catch(() => undefined);
-  }, []);
+  }, [setStatusMessage]);
 
   // Fresh-launch reopen landing, first mount only: in-app switches are
   // restored by openLibrary, so this must not run again. A passive
@@ -2394,7 +2418,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vault?.path]);
+  }, [vault?.path, setStatusMessage]);
 
   useEffect(() => {
     const unsubscribe = window.a11yNotebook?.vault.onSecurityLocked?.(() => {
@@ -2438,7 +2462,7 @@ export default function App() {
       setStatusMessage('Library locked. Unlock it to continue.');
     });
     return unsubscribe;
-  }, [clearAllConflicts]);
+  }, [clearAllConflicts, setStatusMessage]);
 
   useEffect(() => {
     let lastPing = 0;
@@ -2511,7 +2535,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vault]);
+  }, [vault, setStatusMessage]);
 
   // Every task links to the note it lives in, unless the user removed
   // that link. Reconciling on the task list (not on the links) covers
@@ -2584,7 +2608,7 @@ export default function App() {
     // reloads it; a library change (a save, a watcher refresh)
     // reloads it too.
     void refreshTags().catch(() => setStatusMessage('Could not load tags.'));
-  }, [vault, selectedNotebookPath, refreshTags]);
+  }, [vault, selectedNotebookPath, refreshTags, setStatusMessage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2633,7 +2657,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vault]);
+  }, [vault, setStatusMessage]);
 
   useEffect(() => {
     try {
@@ -2718,6 +2742,7 @@ export default function App() {
     settings.showOriginalFiles,
     tasks,
     reminderState.reminders,
+    setStatusMessage,
   ]);
 
   // Clearing the search empties the text and the filters, so the
@@ -2852,7 +2877,7 @@ export default function App() {
       }
       return true;
     },
-    [getFocusElement, searchDialogOpen, vault],
+    [getFocusElement, searchDialogOpen, vault, setStatusMessage],
   );
 
   // Focus requests are applied after render so that targets which are about to
@@ -6151,7 +6176,7 @@ export default function App() {
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [pendingBookmarkAnchor, selectedTab, attachment?.path]);
+  }, [pendingBookmarkAnchor, selectedTab, attachment?.path, setStatusMessage]);
 
   // Resume a note in reading mode at the heading the reader had reached.
   // A bookmark jump takes precedence: when one is pending, this stays out
@@ -8129,6 +8154,7 @@ export default function App() {
     vault?.path,
     saveNoteTracked,
     refreshTags,
+    setStatusMessage,
   ]);
 
   const navigateScreen = (screen: string) => {
@@ -8337,7 +8363,7 @@ export default function App() {
     setSelectedTab('reminders');
     setPendingWakeFocusId(wakeFocus.reminderId);
     setWakeFocus(null);
-  }, [wakeFocus, vault, securityLocked, reminderState.loaded, reminderState.reminders]);
+  }, [wakeFocus, vault, securityLocked, reminderState.loaded, reminderState.reminders, setStatusMessage]);
 
   // Focus the due reminder's row once the Reminders view has rendered.
   // Rows already carry data-reminder-id and tabIndex -1 in both the
@@ -8389,7 +8415,7 @@ export default function App() {
     if (!(row instanceof HTMLElement)) return;
     row.focus();
     setStatusMessage(announce);
-  }, [pendingSearchFocus, selectedTab, tasks, reminderState.reminders]);
+  }, [pendingSearchFocus, selectedTab, tasks, reminderState.reminders, setStatusMessage]);
 
   const createContextual = () => {
     if (selectedTab === 'libraries') {
@@ -10202,7 +10228,7 @@ export default function App() {
     if (updater.announcement && activeDialogRef.current !== 'updates') {
       setStatusMessage(updater.announcement);
     }
-  }, [updater.announcement]);
+  }, [updater.announcement, setStatusMessage]);
 
   const closeDialog = () => setActiveDialog(null);
 

@@ -248,6 +248,50 @@ describe('vault-backed cognitive workspace', () => {
     await waitFor(() => expect(vault.saveAsset).toHaveBeenCalledWith('Plan.outline.md', '- Recovered\n', '- One\n'));
   });
 
+  it('does not render the grid editor until the recovery-draft check resolves', async () => {
+    // PR #362 CI: the grid rendered and took focus while the draft
+    // check still held busy, so it was read-only — arrows moved but
+    // Enter in the last row silently failed to grow a row. The editor
+    // must not appear until it is actually editable.
+    const vault = vaultExtensions();
+    vault.readAsset.mockResolvedValue({
+      path: 'Plan.grid.md',
+      type: 'markdown-grid',
+      content: '| Name | Count | City |\n| --- | --- | --- |\n| Beta | 2 | York |\n| Alpha | 1 | Bath |\n',
+    });
+    let finishDraftCheck: (value: { enabled: boolean; token: string; draft: null }) => void = () => undefined;
+    window.a11yNotebook = {
+      vault: {
+        ...vault,
+        readAssetDraft: vi.fn(
+          () =>
+            new Promise<{ enabled: boolean; token: string; draft: null }>((resolve) => {
+              finishDraftCheck = resolve;
+            }),
+        ),
+      },
+    } as unknown as NotebookBridge;
+    render(
+      <AssetsWorkspace
+        paths={['Plan.grid.md']}
+        initialPath="Plan.grid.md"
+        refresh={async () => undefined}
+        announce={vi.fn()}
+        onDirty={vi.fn()}
+        onBusy={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(vault.readAsset).toHaveBeenCalled());
+    // Let the asset read land; only the draft check is still pending.
+    await act(async () => undefined);
+    expect(screen.queryByRole('gridcell', { name: /Bath/ })).not.toBeInTheDocument();
+    await act(async () => finishDraftCheck({ enabled: false, token: '', draft: null }));
+    const bath = await screen.findByRole('gridcell', { name: 'Bath, row 2, column 3' });
+    bath.focus();
+    fireEvent.keyDown(bath, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByRole('gridcell', { name: 'Name, empty, row 3, column 1' })).toHaveFocus());
+  });
+
   it('loads a newly requested asset instead of retaining the previous file', async () => {
     const { props, rerender } = setup();
     await screen.findByText('Alpha');

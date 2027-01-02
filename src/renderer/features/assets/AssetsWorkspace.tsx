@@ -276,11 +276,27 @@ export default function AssetsWorkspace({
           setSchedules(stored);
           setReviewReady(true);
         }
+        // The editor renders only once the recovery-draft check has
+        // also resolved. Rendering it as soon as the asset read lands
+        // put a focusable, navigable grid on screen while busy still
+        // made it read-only: arrows moved, but Enter growth, typing,
+        // and Tab growth were silently swallowed until the draft read
+        // finished (PR #362 CI, where that read lagged behind the
+        // arrow keys on a slow runner). A draft-read failure must not
+        // keep the file closed, so it falls back to recovery off.
+        let recoverable: AssetDraftRecovery | undefined;
+        let draftReadFailed = false;
+        try {
+          recoverable = await window.a11yNotebook!.vault.readAssetDraft?.(path);
+        } catch (failure) {
+          draftReadFailed = true;
+          if (!cancelled) setError((failure as Error).message);
+        }
+        if (cancelled) return;
+        setRecovery(recoverable ?? { enabled: false, token: '', draft: null });
         setAsset(value);
         setDirty(false);
-        setError('');
-        const recoverable = await window.a11yNotebook!.vault.readAssetDraft?.(path);
-        if (!cancelled) setRecovery(recoverable ?? { enabled: false, token: '', draft: null });
+        if (!draftReadFailed) setError('');
       })
       .catch((failure: Error) => {
         if (!cancelled) setError(failure.message);

@@ -247,6 +247,29 @@ describe('createStatusAnnouncer', () => {
     }
   });
 
+  it('drops a pending announcement when a newer direct write has not rendered yet', () => {
+    vi.useFakeTimers();
+    try {
+      // The PR #362 CI paste failure: a navigation announcement queued
+      // before the paste dialog opened was held back by the dialog,
+      // the paste then wrote its confirmation directly, and the retry
+      // fired before that write rendered — the render-lagged reader
+      // still showed the old text, so the guard passed and the stale
+      // navigation text overwrote the confirmation. The delivery must
+      // check the latest queued value, not only the reader.
+      const state = createLaggedState('Ready');
+      const announce = createStatusAnnouncer(state.set, () => state.flushed);
+      announce('Notes and Files in Seeded');
+      state.set('Pasted Pasted image.png into Seeded.');
+      // No flush: the direct write is queued but unrendered when the
+      // announcement's timer fires.
+      vi.advanceTimersByTime(50);
+      expect(state.value).toBe('Pasted Pasted image.png into Seeded.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops a pending announcement when a newer status write lands during the delay', () => {
     vi.useFakeTimers();
     try {

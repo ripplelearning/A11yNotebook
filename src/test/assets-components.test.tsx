@@ -120,7 +120,7 @@ describe('MindMapEditor', () => {
 describe('GridEditor', () => {
   it('preserves multiline cell edits and commits when leaving the textarea', () => {
     render(<GridHarness />);
-    const cell = screen.getByRole('gridcell', { name: 'Beta' });
+    const cell = screen.getByRole('rowheader', { name: 'Beta' });
     fireEvent.click(cell);
     fireEvent.keyDown(cell, { key: 'F2' });
     const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
@@ -129,14 +129,14 @@ describe('GridEditor', () => {
     fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
     expect(editor).toBeInTheDocument();
     fireEvent.blur(editor);
-    expect(screen.getByRole('gridcell', { name: /Two\s+lines/ })).toBeInTheDocument();
+    expect(screen.getByRole('rowheader', { name: /Two\s+lines/ })).toBeInTheDocument();
   });
   it('navigates headers and cells, enters edit, commits, cancels and restores focus', () => {
     render(<GridHarness />);
     const header = screen.getByRole('columnheader', { name: 'Column 1: Name' });
     header.focus();
     fireEvent.keyDown(header, { key: 'ArrowDown' });
-    const beta = screen.getByRole('gridcell', { name: 'Beta' });
+    const beta = screen.getByRole('rowheader', { name: 'Beta' });
     expect(beta).toHaveFocus();
     fireEvent.keyDown(beta, { key: 'F2' });
     let input = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
@@ -144,16 +144,18 @@ describe('GridEditor', () => {
     fireEvent.change(input, { target: { value: 'Gamma' } });
     // Enter commits and moves to the first column of the next row.
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByRole('gridcell', { name: 'Alpha' })).toHaveFocus();
-    const gamma = screen.getByRole('gridcell', { name: 'Gamma' });
+    expect(screen.getByRole('rowheader', { name: 'Alpha' })).toHaveFocus();
+    const gamma = screen.getByRole('rowheader', { name: 'Gamma' });
     fireEvent.click(gamma);
     fireEvent.keyDown(gamma, { key: 'F2' });
     input = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
     fireEvent.change(input, { target: { value: 'Discard' } });
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(gamma).toHaveFocus();
+    // Gamma is a row header (column A automatic): cancelling the
+    // edit remounts it as a th, and focus lands on the new element.
+    expect(screen.getByRole('rowheader', { name: 'Gamma' })).toHaveFocus();
     expect(screen.queryByText('Discard')).not.toBeInTheDocument();
-    fireEvent.keyDown(gamma, { key: 'ArrowRight' });
+    fireEvent.keyDown(screen.getByRole('rowheader', { name: 'Gamma' }), { key: 'ArrowRight' });
     expect(screen.getByRole('gridcell', { name: '2' })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('gridcell', { name: '2' }), { key: 'Home', ctrlKey: true });
     expect(header).toHaveFocus();
@@ -168,15 +170,15 @@ describe('GridEditor', () => {
     const header = screen.getByRole('columnheader', { name: 'Column 1: Name' });
     fireEvent.keyDown(header, { key: ' ' });
     expect(header).toHaveAttribute('aria-sort', 'ascending');
-    expect(within(screen.getAllByRole('row')[1]).getByRole('gridcell', { name: 'Alpha' })).toBeInTheDocument();
+    expect(within(screen.getAllByRole('row')[1]).getByRole('rowheader', { name: 'Alpha' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Sort column 1: Name' }));
     expect(header).toHaveAttribute('aria-sort', 'descending');
     fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '4');
     expect(header).toHaveAttribute('aria-sort', 'none');
-    fireEvent.click(screen.getByRole('gridcell', { name: 'Beta' }));
+    fireEvent.click(screen.getByRole('rowheader', { name: 'Beta' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected row' }));
-    expect(screen.queryByRole('gridcell', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: 'Beta' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add column' }));
     expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '3');
     fireEvent.click(screen.getByRole('columnheader', { name: 'Column 3: Column 3' }));
@@ -243,7 +245,7 @@ describe('GridEditor', () => {
     it('Alt+Shift+C adds the current row as a header row, keeping row 1, and announces it', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
-      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      const beta = screen.getByRole('rowheader', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
       expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
@@ -262,44 +264,49 @@ describe('GridEditor', () => {
         shiftKey: true,
       });
       expect(await screen.findByText('Row 2 is no longer a header row. Row 1 is the header row.')).toBeInTheDocument();
-      expect(screen.getByRole('gridcell', { name: 'Beta' })).toHaveFocus();
+      expect(screen.getByRole('rowheader', { name: 'Beta' })).toHaveFocus();
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     });
 
-    it('Alt+Shift+R makes the current column the header column and announces it', async () => {
+    it('Alt+Shift+R adds the current column as a header column, keeping column A, and announces it', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
       const count = screen.getByRole('gridcell', { name: '2' });
       fireEvent.click(count);
       fireEvent.keyDown(count, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
-      expect(await screen.findByText('Column B is now the header column.')).toBeInTheDocument();
+      // Column A is already the automatic header column, so B joins it.
+      expect(
+        await screen.findByText('Column B is now a header column. Header columns are columns A and B.'),
+      ).toBeInTheDocument();
       expect(screen.getByRole('rowheader', { name: '2' })).toHaveFocus();
       expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
       // The columns row stays the header row; its corner cell heads both.
       expect(screen.getByRole('columnheader', { name: 'Column 2: Count' })).toBeInTheDocument();
-      expect(screen.getByRole('gridcell', { name: 'Beta' })).toBeInTheDocument();
+      expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeInTheDocument();
     });
 
     it('assigns on Mac-shaped events, where Option+Shift types Ç and ‰', async () => {
       announce.mockClear();
       render(<HeaderHarness />);
-      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      const beta = screen.getByRole('rowheader', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true });
       expect(await screen.findByText('Row 2 is now a header row. Header rows are rows 1 and 2.')).toBeInTheDocument();
-      fireEvent.keyDown(screen.getByRole('columnheader', { name: 'Beta' }), {
+      fireEvent.keyDown(screen.getByRole('columnheader', { name: '2' }), {
         key: '‰',
         code: 'KeyR',
         altKey: true,
         shiftKey: true,
       });
-      expect(await screen.findByText('Column A is now the header column.')).toBeInTheDocument();
+      expect(
+        await screen.findByText('Column B is now a header column. Header columns are columns A and B.'),
+      ).toBeInTheDocument();
     });
 
     it('does nothing while a cell edit is open', () => {
       announce.mockClear();
       render(<HeaderHarness />);
-      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      const beta = screen.getByRole('rowheader', { name: 'Beta' });
       fireEvent.click(beta);
       fireEvent.keyDown(beta, { key: 'F2' });
       const editor = screen.getByRole('textbox', { name: 'Edit row 1, column 1' });
@@ -323,6 +330,7 @@ describe('GridEditor', () => {
       // the columns and column B heads the rows.
       expect(await screen.findByRole('columnheader', { name: 'Beta' })).toBeInTheDocument();
       expect(screen.getByRole('rowheader', { name: '1' })).toBeInTheDocument();
+      // Column B is the stored header column, so Alpha is a plain cell.
       const alpha = screen.getByRole('gridcell', { name: 'Alpha' });
       fireEvent.click(alpha);
       fireEvent.keyDown(alpha, { key: 'C', code: 'KeyC', altKey: true, shiftKey: true });
@@ -346,12 +354,17 @@ describe('GridEditor', () => {
         },
       });
       render(<HeaderHarness path="Data/Budget.csv" />);
-      const beta = screen.getByRole('gridcell', { name: 'Beta' });
+      const beta = screen.getByRole('rowheader', { name: 'Beta' });
       fireEvent.click(beta);
+      // Alt+Shift+R on column A removes the automatic header column;
+      // the explicit-none set is what persists.
       fireEvent.keyDown(beta, { key: 'R', code: 'KeyR', altKey: true, shiftKey: true });
+      expect(
+        await screen.findByText('Column A is no longer a header column. There are no header columns.'),
+      ).toBeInTheDocument();
       await waitFor(() =>
         expect(saveSpreadsheetHeaders).toHaveBeenCalledWith('Data/Budget.csv', {
-          Budget: { columns: [0], column: 0 },
+          Budget: { columns: [] },
         }),
       );
     });

@@ -209,11 +209,13 @@ export default function GridEditor({
   const focusedPath = useRef<string | null>(null);
   const focusedOpenRequest = useRef<number | undefined>(undefined);
   // The header rows and columns in force. The columns row (row 1) is
-  // the automatic header row; Alt+Shift+C adds further header rows
-  // for further tables (separated by a blank row) or removes one,
-  // and there is no header column until Alt+Shift+R assigns one.
-  // The same sidecar record the spreadsheet view uses for a shared
-  // CSV, dropdowns included. See buildHeaderContext.
+  // the automatic header row and column A the automatic header
+  // column; Alt+Shift+C / Alt+Shift+R add further header rows or
+  // columns for further tables (separated by a blank row or column)
+  // or remove one — Alt+Shift+R on column A removes the automatic
+  // header column until reset or re-assignment. The same sidecar
+  // record the spreadsheet view uses for a shared CSV, dropdowns
+  // included. See buildHeaderContext.
   const [headerOverrides, setHeaderOverrides] = useState<HeaderOverrides>({});
   const storedHeadersRef = useRef<SpreadsheetHeadersBySheet>({});
   const assignedBeforeLoadRef = useRef(false);
@@ -456,9 +458,10 @@ export default function GridEditor({
 
   const resetHeaders = () => {
     // Resetting clears every table's headers back to the automatic
-    // row 1 header. It keeps any dropdowns in the shared record: a
-    // CSV grid's dropdowns belong to the spreadsheet view of the
-    // same file and must not be wiped from here.
+    // row 1 header row and column A header column. It keeps any
+    // dropdowns in the shared record: a CSV grid's dropdowns belong
+    // to the spreadsheet view of the same file and must not be wiped
+    // from here.
     storeHeaders(resetHeaderOverrides(headerOverrides));
     closeCellMenu();
     announceConfirmation('Automatic headers restored.');
@@ -649,11 +652,14 @@ export default function GridEditor({
   };
 
   // Space-sort is only safe in the classic single-table shape: row 1
-  // the only header row, and at most one header column. With extra
-  // header rows or columns the grid holds several tables, and
-  // sorting every row or column would scramble the other table and
-  // move its separator and headers as data, so sorting is disabled
-  // with the reason announced until block-scoped sorting exists.
+  // the only header row, and at most one header column — column A
+  // automatic, so Space on a column A cell sorts by that row out of
+  // the box, and removing the header column disables row sort until
+  // one is assigned again. With extra header rows or columns the
+  // grid holds several tables, and sorting every row or column would
+  // scramble the other table and move its separator and headers as
+  // data, so sorting is disabled with the reason announced until
+  // block-scoped sorting exists.
   const canSortByColumn = headerRows.length === 1 && headerRows[0] === 0 && headerColumns.length <= 1;
   const canSortByRow = headerRows.length === 1 && headerRows[0] === 0 && headerColumns.length === 1;
   const sortUnavailableMessage =
@@ -856,7 +862,25 @@ export default function GridEditor({
 
   const insertColumnLeft = (column: number) => {
     if (readOnly) return;
-    const shifted = shiftedAssignments('column', column, 'insert');
+    // Inserting left of column A: the automatic header column is
+    // structural (column A, whatever it holds), so the resolved
+    // header columns are materialized shifted right — the old
+    // header column stays a header column with its content instead
+    // of the new empty column silently becoming the header, the
+    // mirror of inserting above row 1.
+    let shifted = shiftedAssignments('column', column, 'insert');
+    if (
+      column === 0 &&
+      headerOverrides.columns === undefined &&
+      headerOverrides.column === undefined &&
+      headerColumns.length > 0
+    ) {
+      shifted = {
+        ...shifted,
+        columns: headerColumns.map((headerColumn) => headerColumn + 1),
+        column: headerColumns[0] + 1,
+      };
+    }
     const headersChanged = assignmentsChanged(shifted);
     pendingFocus.current = true;
     gridHasFocus.current = true;
@@ -884,8 +908,10 @@ export default function GridEditor({
    * focus follows it there, so its readout speaks before the polite
    * confirmation. Row 1 is the structural columns row and cannot be
    * deleted, the same guard the toolbar button has always had; it
-   * says so and changes nothing. Deleting the last data row is
-   * allowed and leaves the columns row.
+   * says so and changes nothing, so the ", which was a header row"
+   * suffix fires for an assigned header row below row 1, never for
+   * row 1 itself. Deleting the last data row is allowed and leaves
+   * the columns row.
    */
   const deleteRowAt = (row: number, column: number, fromMenu: boolean) => {
     if (readOnly) return;
@@ -915,8 +941,11 @@ export default function GridEditor({
   /**
    * Delete the given column; see deleteRowAt. Selection lands right,
    * or left at the edge. The only column cannot be deleted, the
-   * same guard the toolbar button has always had. The confirmation
-   * names the column by number, as Grid speech does.
+   * same guard the toolbar button has always had. Column A is
+   * deletable and, as the automatic header column, its confirmation
+   * carries the ", which was a header column" suffix; the new
+   * column A then becomes the automatic header column. The
+   * confirmation names the column by number, as Grid speech does.
    */
   const deleteColumnAt = (column: number, row: number, fromMenu: boolean) => {
     if (readOnly) return;
@@ -1297,9 +1326,15 @@ export default function GridEditor({
     // so nothing double-speaks. Concise mode: every cell is a plain
     // gridcell with no description and no indexes; only the active
     // cell's name is dynamic, folding in the changed header
-    // ("City, Bath, column 2") and a header's sort state, while
-    // non-active cells keep their static name for browse mode. The
-    // editing cell renders as a td until commit in both modes, so
+    // ("City, Bath, column 3") and a header's sort state, while
+    // every non-active data cell keeps a static aria-label ("2, row
+    // 1, column 2", "empty, row 5, column 2") for browse mode, so
+    // the dynamic name mutates an existing label in the focus commit
+    // instead of appearing from nothing — spreadsheet parity, after
+    // the January 1, 2027 grid retest heard no headers from cells
+    // that carried no label until they took focus. Standard mode
+    // keeps the content name plus described headers. The editing
+    // cell renders as a td until commit in both modes, so
     // the editor and its caret never remount; the focus effect
     // restores focus after any other td/th remount.
     const isEditing = !readOnly && editing?.row === row && editing.column === column;
@@ -1340,7 +1375,9 @@ export default function GridEditor({
           })
         : row === 0
           ? `Column ${column + 1}: ${text || 'Empty'}`
-          : undefined;
+          : concise
+            ? `${text.trim() || 'empty'}, row ${row}, column ${column + 1}`
+            : undefined;
     const CellTag = identity ? 'th' : 'td';
     return (
       <CellTag
