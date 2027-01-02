@@ -671,6 +671,34 @@ export const RELEASE_NOTES_BY_VERSION: ReleaseNotesEntry[] = [
       },
     ],
   },
+  // 1.9.45 re-fixes the 1.9.44 retest findings: Grid headers not
+  // spoken in concise mode, blank-row cells losing their column
+  // headers, Grid Delete missing its header suffix, and Ctrl+S
+  // silence on both surfaces; plus the Last Updated column and the
+  // command-buttons setting reaching the Grid/spreadsheet strips.
+  {
+    version: '1.9.45',
+    sections: [
+      {
+        heading: "What's new",
+        items: [
+          'Notes and Files has a Last Updated column directly to the right of Date Created. It shows when each item was last changed, as MM/DD/YYYY, and sorts the same way as Date Created: activate the header to sort by it. A sub-section’s Last Updated date is the folder’s own: it changes when items are added, removed, or renamed inside it, not when an item inside it is edited. An Alius record shows its original file’s last-updated date, or the record’s own date when the original cannot be found.',
+          'The "Show command/action buttons in the UI" setting now controls the Cognitive Tools Grid and spreadsheet button strips too. Unchecked, the Grid editor’s Add row, Delete selected row, Add column, Delete selected column, and Save grid buttons and the spreadsheet’s Save, Add row, Add column, Delete row, and Delete column buttons are hidden; checked, they are shown. The same actions stay on the cell context menu and the keyboard either way, including Ctrl+S to save. The setting is off by default, including for older settings files.',
+          'A Cognitive Tools Grid now gets column A as an automatic header column, matching spreadsheets: row 1 and column A are headers with no assignment needed. Alt+Shift+R on column A removes the automatic header column, and pressing it on another column makes that column a header column instead; an explicit removal is remembered for that Grid and stays until headers are reset. If a Grid from an earlier version still speaks no row headers, its saved header assignment may say explicitly that there is no header column — resetting its headers restores the automatic column A.',
+        ],
+      },
+      {
+        heading: 'What changed',
+        items: [
+          'Re-fix: Grid headers in concise mode. In the 1.9.44 retest, Grid column and row headers were not spoken at all. Two causes: a Grid had no automatic header column, so moving down had no row header to speak, and Grid cells only received their concise label when they took focus, instead of carrying a static label beforehand the way spreadsheet cells do. Column A is now the automatic header column and every Grid data cell carries its static concise label before focus, so moving across says, for example, "City, Bath, column 3" and moving down says "Delta, 4, row 4". This still needs screen-reader retest of this shipped build; speech is not claimed verified.',
+          'Re-fix: blank rows below spreadsheet and Grid data. In the 1.9.44 retest, moving across the blank row below the data spoke "empty" with a stuck coordinate and no column headers. A trailing blank row now keeps its column headers and each cell speaks its own coordinate: "Cost, empty, B4", then "Note, empty, C4". A blank separator row with another table below it still has no headers, so a separator cell still says "empty, B4" with its own coordinate.',
+          'Re-fix: Grid Delete now says when the deleted line was a header. Deleting column A confirms "Deleted column 1, which was a header column.", and deleting an assigned header row below row 1 adds ", which was a header row". Deleting a non-header line carries no suffix, and Grid row 1, the structural columns row, still cannot be deleted.',
+          'Re-fix: Ctrl+S silence in spreadsheets and Grids. In the 1.9.44 retest, Ctrl+S spoke no "saved" or "already saved" on either surface. Three menus could swallow the keystroke before it reached the save command — the spreadsheet cell menu, the app context menu, and the spreadsheet dropdown list — and one save path fell through in silence when there was nothing to save. All three menus now let Ctrl+S through, a Ctrl+S with nothing open announces "Cannot save: nothing is open to save.", and the save-confirmation live region now sits inside the main tab panel, matching the placement of the delete confirmations that were heard. A second Ctrl+S after saving announces that the file is already saved instead of staying silent.',
+          'Two races found by this release’s own testing are fixed: a Grid could render and take focus while its recovery-draft check still held it read-only, so Enter in the last row silently failed to grow a row on a slow machine — the editor now renders only once that check resolves; and a pending navigation announcement held back by the paste dialog could overwrite the paste confirmation — status writes now update the announcer immediately, with a delivery check as a backstop.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**
