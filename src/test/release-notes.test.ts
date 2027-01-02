@@ -64,7 +64,7 @@ describe('release notes by version', () => {
 
   it('returns no sections for a version with no entry, instead of another version’s notes', () => {
     expect(getReleaseNotesForVersion('9.9.9-test')).toEqual([]);
-    expect(getReleaseNotesForVersion('1.9.45')).toEqual([]);
+    expect(getReleaseNotesForVersion('1.9.46')).toEqual([]);
   });
 
   it("returns only 1.9.31's entries for 1.9.31: six new items and five fixes", () => {
@@ -278,6 +278,28 @@ describe('release notes by version', () => {
     expect(allItems(sections).join('\n')).not.toContain('Only the header that changed is described');
   });
 
+  it('1.9.45 re-fixes Grid headers, blank rows, Grid Delete suffix, and Ctrl+S silence, and adds Last Updated and command-button strips: three new items and five changes', () => {
+    const sections = getReleaseNotesForVersion('1.9.45');
+    expect(sections.map((section) => section.heading)).toEqual(["What's new", 'What changed']);
+    expect(allItems(sections)).toHaveLength(8);
+    expect(allItems(sections).join('\n')).toContain('Last Updated column directly to the right of Date Created');
+    expect(allItems(sections).join('\n')).toContain('MM/DD/YYYY');
+    expect(allItems(sections).join('\n')).toContain('Show command/action buttons in the UI');
+    expect(allItems(sections).join('\n')).toContain('column A as an automatic header column');
+    expect(allItems(sections).join('\n')).toContain('resetting its headers restores the automatic column A');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: Grid headers in concise mode');
+    expect(allItems(sections).join('\n')).toContain('"City, Bath, column 3"');
+    expect(allItems(sections).join('\n')).toContain('"Delta, 4, row 4"');
+    expect(allItems(sections).join('\n')).toContain('speech is not claimed verified');
+    expect(allItems(sections).join('\n')).toContain('"Cost, empty, B4"');
+    expect(allItems(sections).join('\n')).toContain('blank separator row with another table below it still has no headers');
+    expect(allItems(sections).join('\n')).toContain('"Deleted column 1, which was a header column."');
+    expect(allItems(sections).join('\n')).toContain('Re-fix: Ctrl+S silence in spreadsheets and Grids');
+    expect(allItems(sections).join('\n')).toContain('"Cannot save: nothing is open to save."');
+    expect(allItems(sections).join('\n')).toContain('Two races found by this release');
+    expect(allItems(sections).join('\n')).not.toContain('concise header speech is now the default');
+  });
+
   it('lists one entry per version, in ascending semver order', () => {
     const versions = RELEASE_NOTES_BY_VERSION.map((entry) => entry.version);
     expect(new Set(versions).size).toBe(versions.length);
@@ -297,11 +319,11 @@ describe('release notes by version', () => {
 
   it('keeps every historical item in the aggregate, each exactly once', () => {
     const items = allItems(RELEASE_NOTES_SECTIONS);
-    expect(items).toHaveLength(163);
+    expect(items).toHaveLength(171);
     expect(new Set(items).size).toBe(items.length);
     expect(items[0]).toContain('Insert link now works');
     expect(items[items.length - 1]).toContain(
-      'Re-fix: Grid Ctrl+S from Notes and Files',
+      'Two races found by this release',
     );
     for (const entry of RELEASE_NOTES_BY_VERSION) {
       for (const item of allItems(entry.sections)) {
