@@ -733,6 +733,13 @@ export default function SpreadsheetView({
   };
 
   const onCellMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // Ctrl+S (and Shift+Ctrl+S, save as template) still reach the
+    // app's save command with the menu open, mirroring the Grid cell
+    // menu: stopping it here made Ctrl+S silent — no save and no
+    // announcement — whenever this menu was open (January 1, 2027
+    // retest). Every other key stays here so the app's global
+    // handler does not open its own menu underneath.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') return;
     // While the cell menu is open, its keys stay here: the app's global
     // handler must not open its own menu or run a command underneath.
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {

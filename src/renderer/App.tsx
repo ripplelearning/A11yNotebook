@@ -669,10 +669,13 @@ export default function App() {
   // command (so a second Ctrl+S could cancel the first save's
   // confirmation), the status announcer's stale-write guard drops
   // its message when another status write lands in the delay, and
-  // 50 ms races the focused cell's readout. The region lives here,
+  // 50 ms races the focused cell's readout. The region renders as
+  // the first child of the tabpanel article — inside main content,
+  // like the heard Grid/spreadsheet delete confirmations, but
   // outside the Cognitive Tools workspace, so a Grid saved while
   // Notes and Files is showing still announces — a live region
-  // inside the hidden workspace would never be spoken.
+  // inside the hidden workspace would never be spoken. See the
+  // region's render site for the placement history.
   const { confirmationMessage: saveConfirmationMessage, announceConfirmation: announceSaveConfirmation } =
     useConfirmationAnnouncer();
   const focusAnnouncementTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -7788,10 +7791,25 @@ export default function App() {
         await spreadsheetSaveRef.current();
       } else if (window.a11yNotebook && ocrSaveRef.current) {
         await ocrSaveRef.current();
+      } else {
+        // Nothing above took the save: say so instead of returning
+        // in silence. Every Ctrl+S outcome is spoken — saved,
+        // already saved, or cannot save — on every surface
+        // (January 1, 2027 retest: Ctrl+S silent in both the
+        // spreadsheet and the Cognitive Grid, with no way to tell
+        // whether the edit had landed).
+        announceSaveConfirmation('Cannot save: nothing is open to save.');
       }
       return;
     }
-    if (!window.a11yNotebook || activeConflict) return;
+    if (!window.a11yNotebook || activeConflict) {
+      announceSaveConfirmation(
+        activeConflict
+          ? `Cannot save ${note.title} yet: resolve the conflict first.`
+          : `Cannot save ${note.title}.`,
+      );
+      return;
+    }
     if (pendingNoteSavesRef.current.has(note.path) && !skipPendingWait) {
       // A save for this note is still in flight (for example an
       // autosave): firing now would send the pre-save baseline, which
@@ -10163,7 +10181,14 @@ export default function App() {
       return undefined;
     }
     return bridge.onMenuCommand((command) => {
-      if (isMenuCommand(command) && !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
+      // Save is exempt from the menu guard (never from the dialog
+      // guard): choosing Save from the native File menu while a
+      // cell menu is open must save and announce, not vanish in
+      // silence — every save outcome is spoken.
+      const blocked =
+        document.querySelector('[role="dialog"], [role="alertdialog"]') ||
+        (command !== 'save-current-note' && document.querySelector('[role="menu"]'));
+      if (isMenuCommand(command) && !blocked) {
         menuCommandHandlerRef.current(command);
       }
     });
@@ -10796,20 +10821,6 @@ export default function App() {
         {focusAnnouncement}
       </p>
 
-      {/* Save confirmations, always mounted like the region above so
-          the clear-then-set text change announces every time,
-          including repeats and saves made while the Cognitive Tools
-          workspace is hidden behind another view. */}
-      <p
-        className="sr-only"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-testid="save-confirmation"
-      >
-        {saveConfirmationMessage}
-      </p>
-
       {showCommandButtons && (
         <nav className="menu-bar" aria-label="Main menu">
           {menuGroups.map((group) => {
@@ -11014,6 +11025,31 @@ export default function App() {
               tabIndex={0}
               onPaste={(event) => void handlePanelPaste(event)}
             >
+            {/* Save confirmations live inside the tabpanel, as its
+                first child — the same main-content placement as the
+                Grid and spreadsheet delete confirmations Tristen
+                hears, which render inside those editors' sections
+                in this panel. The region used to sit outside
+                <main>, before the menu bar, and Ctrl+S confirmations
+                were silent in both surfaces on the January 1, 2027
+                retest while the identical announcer inside the panel
+                was heard; placement parity is the A/B fix. As a
+                direct child of the article it stays mounted and
+                unhidden on every tab — including Notes and Files,
+                where the Cognitive Tools workspace below is hidden —
+                and in Focus Mode, which hides the panels and status
+                bar but never the document. Always mounted, so the
+                clear-then-set text change announces every time,
+                including repeats. */}
+            <p
+              className="sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              data-testid="save-confirmation"
+            >
+              {saveConfirmationMessage}
+            </p>
             {assetTabOpen ? (
               <div hidden={selectedTab !== 'assets'}>
                 {vault ? (

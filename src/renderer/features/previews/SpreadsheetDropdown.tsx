@@ -220,6 +220,10 @@ export function SpreadsheetDropdownList({
       className="global-context-menu"
       style={{ left: '50%', top: '25%', transform: 'translateX(-50%)' }}
       onKeyDown={(event) => {
+        // Ctrl+S still reaches the app's save command with the list
+        // open, like the cell menus: stopping it here made Ctrl+S
+        // silent — no save and no announcement.
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') return;
         event.stopPropagation();
         if (event.key === 'Escape' || event.key === 'Tab') {
           event.preventDefault();

@@ -53,6 +53,11 @@ export default function GlobalContextMenu({ commands, label, x, y, invoker, disa
   }, [invoker, x, y]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Ctrl+S (and Shift+Ctrl+S, save as template) still reach the
+    // app's save command with the menu open, like the Grid and
+    // spreadsheet cell menus: stopping it here made Ctrl+S silent —
+    // no save and no announcement — whenever this menu was open.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') return;
     const items = Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
     const index = items.indexOf(document.activeElement as HTMLElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
