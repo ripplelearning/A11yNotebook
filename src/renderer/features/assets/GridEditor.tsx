@@ -93,6 +93,16 @@ export interface GridEditorProps {
    * See conciseCellLabel.
    */
   headerSpeech?: HeaderSpeechMode;
+  /**
+   * The "Show command/action buttons in the UI" setting. When false,
+   * the Add row / Delete selected row / Add column / Delete selected
+   * column / Save grid button strip (and its save-format chooser) is
+   * not rendered; the cell context menu, keyboard growth, and Ctrl+S
+   * still reach every one of those actions. Defaults to shown, like
+   * the other command-button surfaces; the app passes the resolved
+   * setting.
+   */
+  showCommandButtons?: boolean;
 }
 
 interface SortState {
@@ -141,6 +151,7 @@ export default function GridEditor({
   announce,
   commitEditRef,
   headerSpeech = 'concise',
+  showCommandButtons = true,
 }: GridEditorProps) {
   const concise = headerSpeech === 'concise';
   const [selection, setSelection] = useState<GridSelection>(FIRST_CELL);
@@ -1617,7 +1628,7 @@ export default function GridEditor({
           </div>
         ) : null}
       </div>
-      {!readOnly && (
+      {!readOnly && showCommandButtons && (
         <div>
           <button
             type="button"

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -44,6 +44,7 @@ describe('vault filesystem service', () => {
         kind: 'note',
         provenance: 'created',
         createdMs: expect.any(Number),
+        modifiedMs: expect.any(Number),
       },
     ]);
   });
@@ -61,6 +62,7 @@ describe('vault filesystem service', () => {
         path: 'Research',
         kind: 'notebook',
         createdMs: expect.any(Number),
+        modifiedMs: expect.any(Number),
         children: [
           {
             name: 'Ideas.md',
@@ -68,11 +70,27 @@ describe('vault filesystem service', () => {
             kind: 'note',
             provenance: 'created',
             createdMs: expect.any(Number),
+            modifiedMs: expect.any(Number),
           },
         ],
       },
     ]);
     await expect(access(path.join(temporaryDirectory, '.a11ynotebook'))).resolves.toBeUndefined();
+  });
+
+  it('reports each item last-updated time, a folder reporting its own', async () => {
+    const service = await openService();
+    await service.createFolder('Research');
+    await service.createNote('Research/Ideas.md');
+    const folderModified = new Date(Date.UTC(2026, 10, 10, 12, 0, 0));
+    const noteModified = new Date(Date.UTC(2026, 11, 1, 12, 0, 0));
+    await utimes(path.join(temporaryDirectory, 'Research/Ideas.md'), noteModified, noteModified);
+    // Set the folder time last: touching the note does not move it,
+    // and the folder reports its own mtime, not the newest item in it.
+    await utimes(path.join(temporaryDirectory, 'Research'), folderModified, folderModified);
+    const vault = await service.getVault();
+    expect(vault.entries[0].modifiedMs).toBe(folderModified.getTime());
+    expect(vault.entries[0].children?.[0].modifiedMs).toBe(noteModified.getTime());
   });
 
   it('saves bibliography entries and reads them back, keeping other notebooks', async () => {

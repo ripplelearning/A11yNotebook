@@ -180,8 +180,12 @@ test('F2 edits, Enter commits to the first column of the next row, Escape cancel
     await expect(typed).toHaveValue('x');
     await page.keyboard.press('Escape');
     await expect(cell(page, 'Rent, A1')).toBeVisible();
-    // The committed edit survives a save back to disk.
-    await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
+    // The committed edit survives a save back to disk. The
+    // spreadsheet button strip is hidden by default (the "Show
+    // command/action buttons" setting is off), so Ctrl+S saves.
+    await expect(page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add row' })).toHaveCount(0);
+    await pressShortcut(page, 'Control+S');
     await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
     expect(saved.sheets[0].rows[0][1].text).toBe('1300');
@@ -641,8 +645,9 @@ test('Ctrl+C, Ctrl+X, and Ctrl+V copy, cut, and paste inside the sheet', async (
     await expect(cell(page, 'empty, C1')).toBeFocused();
     await pressShortcut(page, 'Control+V');
     await expect(cell(page, '1200, C1')).toBeVisible();
-    // The cut and paste survive a save back to disk.
-    await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
+    // The cut and paste survive a save back to disk. Ctrl+S saves;
+    // the button strip is hidden while the setting is off.
+    await pressShortcut(page, 'Control+S');
     await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     const saved = parseXlsxWorkbook(readFileSync(path.join(paths.libraryDir, 'Data', 'Budget.xlsx')));
     expect(saved.sheets[0].rows[0][1].text).toBe('');

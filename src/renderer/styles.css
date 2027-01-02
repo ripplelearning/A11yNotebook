@@ -349,6 +349,13 @@ a:focus-visible,
   grid-template-columns: minmax(12rem, 2fr) minmax(8rem, 1fr) minmax(7rem, auto);
 }
 
+/* A four-column grid (the Notes and Files grid with Date Created and
+ * Last Updated) needs a fourth track for the same reason: with only
+ * three tracks the Last Updated cell wraps onto a second line. */
+.details-view--four-columns [role='row'] {
+  grid-template-columns: minmax(12rem, 2fr) minmax(8rem, 1fr) minmax(7rem, auto) minmax(7rem, auto);
+}
+
 .details-view [role='columnheader'] {
   border-bottom: 1px solid rgba(148, 163, 184, 0.45);
   font-weight: 600;

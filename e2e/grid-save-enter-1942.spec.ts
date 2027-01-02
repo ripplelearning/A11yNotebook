@@ -100,6 +100,11 @@ test('Grid Ctrl+S: clean announces already saved, dirty saves, open edit commits
     await expect(grid).toBeVisible({ timeout: 30000 });
     await expect(page.getByRole('columnheader', { name: 'Column 1: Name' })).toBeFocused({ timeout: 30000 });
     await expect(grid).toHaveAttribute('aria-readonly', 'false', { timeout: 30000 });
+    // 1.9.45: the Grid button strip is hidden while the "Show
+    // command/action buttons" setting is off (its default); Ctrl+S
+    // below is the save path that remains.
+    await expect(page.getByRole('button', { name: 'Save grid' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add row' })).toHaveCount(0);
 
     // Clean: Ctrl+S says so instead of staying silent, and the
     // native Save menu item is disabled while there is nothing to save.

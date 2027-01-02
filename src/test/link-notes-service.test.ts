@@ -38,6 +38,7 @@ describe('link notes (standalone .url grid items)', () => {
         path: 'Research',
         kind: 'notebook',
         createdMs: expect.any(Number),
+        modifiedMs: expect.any(Number),
         children: [
           {
             name: 'Example Site.url',
@@ -45,6 +46,7 @@ describe('link notes (standalone .url grid items)', () => {
             kind: 'link',
             provenance: 'created',
             createdMs: expect.any(Number),
+            modifiedMs: expect.any(Number),
           },
         ],
       },
@@ -86,7 +88,7 @@ describe('link notes (standalone .url grid items)', () => {
     );
     const vault = await service.getVault();
     expect(vault.entries).toEqual([
-      { name: 'Other.url', path: 'Other.url', kind: 'link', createdMs: expect.any(Number) },
+      { name: 'Other.url', path: 'Other.url', kind: 'link', createdMs: expect.any(Number), modifiedMs: expect.any(Number) },
     ]);
   });
 
@@ -124,6 +126,7 @@ describe('link notes (standalone .url grid items)', () => {
         kind: 'link',
         provenance: 'created',
         createdMs: expect.any(Number),
+        modifiedMs: expect.any(Number),
       },
     ]);
   });

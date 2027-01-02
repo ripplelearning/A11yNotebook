@@ -16,11 +16,14 @@ export interface DetailsViewItem {
   aliusBroken?: boolean;
   /** Creation time in milliseconds, from the filesystem birthtime; null or missing when unknown. */
   createdMs?: number | null;
+  /** Last-updated time in milliseconds, from the filesystem mtime; null or missing when unknown. */
+  modifiedMs?: number | null;
 }
 
 /**
- * A creation timestamp as MM/DD/YYYY in local time, the app's standing
- * date format; "Unknown" when the filesystem reported no birthtime.
+ * A creation or last-updated timestamp as MM/DD/YYYY in local time,
+ * the app's standing date format; "Unknown" when the filesystem
+ * reported no such time.
  */
 export function formatCreatedDate(milliseconds: number | null | undefined): string {
   if (!milliseconds) return 'Unknown';
@@ -30,7 +33,7 @@ export function formatCreatedDate(milliseconds: number | null | undefined): stri
   return `${month}/${day}/${date.getFullYear()}`;
 }
 
-type Column = 'name' | 'kind' | 'path' | 'created';
+type Column = 'name' | 'kind' | 'path' | 'created' | 'updated';
 type Sort = { column: Column; direction: 'ascending' | 'descending' };
 
 export interface DetailsViewProps<T extends DetailsViewItem = VaultEntry> {
@@ -158,14 +161,18 @@ export default function DetailsView<T extends DetailsViewItem>({
           ? item.path
           : column === 'created'
             ? formatCreatedDate(item.createdMs)
-            : typeLabel(item, typeLabelOverride);
+            : column === 'updated'
+              ? formatCreatedDate(item.modifiedMs)
+              : typeLabel(item, typeLabelOverride);
     return [...items].sort((left, right) => {
-      if (sort.column === 'created') {
+      if (sort.column === 'created' || sort.column === 'updated') {
         // Dates sort by time, not by their MM/DD/YYYY text: a missing
-        // creation time sorts last ascending, first descending, like
-        // any other value reversed by a second click on the header.
-        const first = left.createdMs ?? Number.POSITIVE_INFINITY;
-        const second = right.createdMs ?? Number.POSITIVE_INFINITY;
+        // date sorts last ascending, first descending, like any other
+        // value reversed by a second click on the header. Date
+        // Created and Last Updated offer the same sorting options.
+        const dateMs = (item: T) => (sort.column === 'created' ? item.createdMs : item.modifiedMs);
+        const first = dateMs(left) ?? Number.POSITIVE_INFINITY;
+        const second = dateMs(right) ?? Number.POSITIVE_INFINITY;
         return (first - second) * (sort.direction === 'ascending' ? 1 : -1) || left.path.localeCompare(right.path);
       }
       const first = value(left, sort.column);
@@ -434,7 +441,13 @@ export default function DetailsView<T extends DetailsViewItem>({
   return (
     <div
       ref={grid}
-      className={columns.length > 2 ? 'details-view details-view--three-columns' : 'details-view'}
+      className={
+        columns.length >= 4
+          ? 'details-view details-view--four-columns'
+          : columns.length === 3
+            ? 'details-view details-view--three-columns'
+            : 'details-view'
+      }
       role="grid"
       aria-label={label}
       aria-rowcount={sortedItems.length + 1}
@@ -462,7 +475,15 @@ export default function DetailsView<T extends DetailsViewItem>({
             onKeyDown={(event) => handleHeaderKeyDown(event, column)}
           >
             <button type="button" tabIndex={-1} onClick={() => toggleSort(column)}>
-              {column === 'name' ? 'Name' : column === 'path' ? 'Path' : column === 'created' ? 'Date Created' : 'Type'}
+              {column === 'name'
+                ? 'Name'
+                : column === 'path'
+                  ? 'Path'
+                  : column === 'created'
+                    ? 'Date Created'
+                    : column === 'updated'
+                      ? 'Last Updated'
+                      : 'Type'}
             </button>
           </div>
         ))}
@@ -533,7 +554,9 @@ export default function DetailsView<T extends DetailsViewItem>({
                     ? item.path
                     : column === 'created'
                       ? formatCreatedDate(item.createdMs)
-                      : typeLabel(item, typeLabelOverride)}
+                      : column === 'updated'
+                        ? formatCreatedDate(item.modifiedMs)
+                        : typeLabel(item, typeLabelOverride)}
               </div>
             ))}
           </div>

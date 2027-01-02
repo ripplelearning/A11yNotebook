@@ -268,7 +268,10 @@ test('xlsx opens as an editable spreadsheet and saves back', async () => {
     await expect(editor).toBeVisible();
     await editor.fill('1300');
     await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' }).click();
+    // Ctrl+S saves; the spreadsheet button strip is hidden while the
+    // "Show command/action buttons" setting is off (its default).
+    await expect(page.getByRole('button', { name: 'Save spreadsheet (Ctrl+S)' })).toHaveCount(0);
+    await pressShortcut(page, 'Control+S');
     await expect(saveConfirmation(page)).toContainText('Saved Budget.xlsx.', { timeout: 30000 });
     // Prove the edit reached disk: re-read the saved file with the app's
     // own parser and check the edited value.

@@ -620,13 +620,21 @@ describe('accessible details view', () => {
     expect(rowNames()).toEqual(['Unknown.md', 'Newer.md', 'Older.md']);
   });
 
-  it('shows the Date Created column in the Notes and Files grid', () => {
+  it('shows the Date Created and Last Updated columns in the Notes and Files grid', () => {
     const entries: VaultEntry[] = [
       {
         name: 'Research',
         path: 'Research',
         kind: 'notebook',
-        children: [{ name: 'Idea.md', path: 'Research/Idea.md', kind: 'note', createdMs: Date.UTC(2026, 10, 30, 12, 0, 0) }],
+        children: [
+          {
+            name: 'Idea.md',
+            path: 'Research/Idea.md',
+            kind: 'note',
+            createdMs: Date.UTC(2026, 10, 30, 12, 0, 0),
+            modifiedMs: Date.UTC(2026, 11, 2, 12, 0, 0),
+          },
+        ],
       },
     ];
     render(
@@ -640,8 +648,78 @@ describe('accessible details view', () => {
       />,
     );
     const grid = screen.getByRole('grid', { name: 'Notes and files' });
-    expect(within(grid).getByRole('columnheader', { name: 'Date Created' })).toBeInTheDocument();
+    // Last Updated sits directly right of Date Created.
+    expect(within(grid).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Name',
+      'Type',
+      'Date Created',
+      'Last Updated',
+    ]);
     expect(within(grid).getByRole('gridcell', { name: '11/30/2026' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: '12/02/2026' })).toBeInTheDocument();
+  });
+
+  it('shows a Last Updated column right of Date Created with MM/DD/YYYY dates and the same sorting', () => {
+    const datedItems: VaultEntry[] = [
+      {
+        name: 'Newer.md',
+        path: 'Research/Newer.md',
+        kind: 'note',
+        createdMs: Date.UTC(2026, 10, 30, 12, 0, 0),
+        modifiedMs: Date.UTC(2026, 11, 5, 12, 0, 0),
+      },
+      {
+        name: 'Older.md',
+        path: 'Research/Older.md',
+        kind: 'note',
+        createdMs: Date.UTC(2026, 10, 28, 12, 0, 0),
+        modifiedMs: Date.UTC(2026, 11, 1, 12, 0, 0),
+      },
+      { name: 'Unknown.md', path: 'Research/Unknown.md', kind: 'note' },
+    ];
+    renderDetails({ items: datedItems, columns: ['name', 'kind', 'created', 'updated'] });
+    const grid = screen.getByRole('grid', { name: 'Notebook items' });
+    // Four columns need a four-track row template: with the
+    // three-track template the Last Updated cell wraps onto a second
+    // line, doubling every row's height.
+    expect(grid).toHaveClass('details-view--four-columns');
+    expect(grid).toHaveAttribute('aria-colcount', '4');
+    expect(within(grid).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Name',
+      'Type',
+      'Date Created',
+      'Last Updated',
+    ]);
+    expect(within(grid).getByRole('gridcell', { name: '12/05/2026' })).toBeInTheDocument();
+    expect(within(grid).getByRole('gridcell', { name: '12/01/2026' })).toBeInTheDocument();
+    // Both date cells of the undated row read Unknown.
+    expect(within(grid).getAllByRole('gridcell', { name: 'Unknown' })).toHaveLength(2);
+    const rowNames = () =>
+      within(grid)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('gridcell')[0].textContent);
+    expect(rowNames()).toEqual(['Newer.md', 'Older.md', 'Unknown.md']);
+    const updatedHeader = within(grid).getByRole('button', { name: 'Last Updated' });
+    fireEvent.click(updatedHeader);
+    expect(within(grid).getByRole('columnheader', { name: 'Last Updated' })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    expect(rowNames()).toEqual(['Older.md', 'Newer.md', 'Unknown.md']);
+    fireEvent.click(updatedHeader);
+    expect(within(grid).getByRole('columnheader', { name: 'Last Updated' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    expect(rowNames()).toEqual(['Unknown.md', 'Newer.md', 'Older.md']);
+    // Keyboard: Enter on the focused Last Updated header sorts again,
+    // the same options Date Created offers.
+    const updatedColumn = within(grid).getByRole('columnheader', { name: 'Last Updated' });
+    updatedColumn.focus();
+    fireEvent.keyDown(updatedColumn, { key: 'Enter' });
+    expect(updatedColumn).toHaveAttribute('aria-sort', 'ascending');
+    expect(rowNames()).toEqual(['Older.md', 'Newer.md', 'Unknown.md']);
   });
 
   it('shows nothing in notes and files until a notebook is selected (notebook silo)', () => {
